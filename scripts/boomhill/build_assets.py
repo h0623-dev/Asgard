@@ -55,9 +55,6 @@ ICONS = {
     'tile_curse': '050_item/Item__BlackDevil',
     'tile_arena': '050_item/Item__Punch',
     'tile_joker': '050_item/Item__RandomBox',
-    # 보드 꾸미기
-    'deco_fountain': '040_tile/Tile00__Fountain00',
-    'deco_windmill': '040_tile/Tile00__Windmill',
     # 이모티콘(src/shared/protocol.ts EMOTES)
     'emote_hi': '010_ui/Emoticon__ShoutSticker_Dao01',
     'emote_gg': '010_ui/Emoticon__ShoutSticker_Bazzi01',
@@ -67,6 +64,51 @@ ICONS = {
 
 CELL = 40  # 붐힐 BnB 맵 한 칸(px)
 
+# 보드 지형(src/game/village-map.ts): 이름 -> (원본 그림, 종류)
+#  ground: 한 칸 바닥(첫 프레임 그대로) · deco: 장식(첫 프레임) · anim: 장식(원본 애니메이션 전체)
+#  canal: 위아래 둑이 있는 물길 한 칸(원본 40x80 물길을 한 칸 높이로 줄여 붙임)
+MAP = {
+    # 바닥: 붐힐마을(Tile00) 잔디·찻길, 숲(Tile05) 풀밭·흙길, 바닷가(Tile07) 나무 길·바다
+    'grass0': ('Tile00__Grass00', 'ground'),
+    'grass1': ('Tile00__Grass01', 'ground'),
+    'lawn0': ('Tile05__TileA00', 'ground'),
+    'lawn1': ('Tile05__TileB01', 'ground'),
+    'meadow0': ('Tile05__TileFlower00', 'ground'),
+    'meadow1': ('Tile05__TileFlower01', 'ground'),
+    'road_h': ('Tile00__Road02', 'ground'),
+    'road_v': ('Tile00__Road01', 'ground'),
+    'road_x': ('Tile00__Road03', 'ground'),
+    'dirt': ('Tile05__Road12', 'ground'),
+    'plank_h': ('Tile07__WoodRoad02', 'ground'),
+    'plank_v': ('Tile07__WoodRoad00', 'ground'),
+    'sea_edge': ('Tile07__Tile00', 'ground'),
+    'sea': ('Tile07__Tile01', 'ground'),
+    'canal0': ('Tile39__Waterway_UTile03', 'canal'),
+    'canal1': ('Tile39__Waterway_UTile04', 'canal'),
+    # 장식
+    'house_red': ('Tile00__HouseRed', 'deco'),
+    'house_blue': ('Tile00__HouseBlue', 'deco'),
+    'house_yellow': ('Tile00__HouseYellow', 'deco'),
+    'tree': ('Tile00__Tree00', 'deco'),
+    'herb': ('Tile00__Herb00', 'deco'),
+    'crate': ('Tile07__WoodBox00', 'deco'),
+    'fountain': ('Tile00__Fountain00', 'anim'),
+    'windmill': ('Tile00__Windmill', 'anim'),
+    'flower_red': ('Tile05__Flower00', 'deco'),
+    'flower_yellow': ('Tile05__Flower01', 'deco'),
+    'mushroom_blue': ('Tile05__Mushroom00', 'deco'),
+    'mushroom_red': ('Tile05__Mushroom01', 'deco'),
+    'bigtree': ('Tile05__Tree02', 'deco'),
+    'bigtree2': ('Tile05__Tree04', 'deco'),
+    'roundtree': ('Tile61__Static01', 'deco'),
+    'stump': ('Tile05__Tree00', 'deco'),
+    'fence_white': ('Tile61__Fence00', 'deco'),
+    'fence_wood': ('Tile61__Fence01', 'deco'),
+    'ship_blue': ('Tile07__ShipBlue', 'anim'),
+    'ship_red': ('Tile07__ShipRed', 'anim'),
+}
+MAP_SHEET_W = 1024
+
 
 def list_paths():
     for code in BOMBERS.values():
@@ -75,6 +117,105 @@ def list_paths():
     for src in ICONS.values():
         print(f'/2d/{src}.png')
         print(f'/2d/{src}.json')
+    for src, _ in MAP.values():
+        print(f'/2d/040_tile/{src}.png')
+        print(f'/2d/040_tile/{src}.json')
+
+
+def atlas_frames(base, Image):
+    """원본 아틀라스의 빈 아닌 프레임: {index: (그림, center)}와 애니메이션 목록"""
+    with open(base + '.json', encoding='utf-8') as f:
+        atlas = json.load(f)
+    sheet = Image.open(base + '.png').convert('RGBA')
+    frames = {}
+    for fr in atlas['frames']:
+        if fr.get('empty') or not fr.get('w'):
+            continue
+        frames[fr['index']] = (sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h'])), fr.get('center') or {'x': 0, 'y': fr['h'] - 1})
+    return frames, atlas.get('animations') or []
+
+
+def map_piece(bnb_dir, src, kind, Image):
+    """지형 조각 하나: 같은 크기 프레임 목록과 정보(w, h, 애니메이션)"""
+    frames, anims = atlas_frames(os.path.join(bnb_dir, '2d', '040_tile', src), Image)
+    first = min(frames)
+    if kind == 'ground':
+        im = frames[first][0]
+        if im.size != (CELL, CELL):
+            im = im.resize((CELL, CELL), Image.NEAREST)
+        return [im], {'w': CELL, 'h': CELL}
+    if kind == 'canal':
+        # 40x80 물길(위 둑 0~21, 물 22~63, 아래 둑 64~79)을 40x40 으로: 둑은 살리고 물을 줄인다
+        im = frames[first][0]
+        out = Image.new('RGBA', (CELL, CELL), (0, 0, 0, 0))
+        out.paste(im.crop((0, 8, CELL, 22)), (0, 0))     # 위 둑 14
+        out.paste(im.crop((0, 30, CELL, 44)), (0, 14))   # 물 14
+        out.paste(im.crop((0, 64, CELL, 76)), (0, 28))   # 아래 둑 12
+        return [out], {'w': CELL, 'h': CELL}
+    order, ms = [first], [1000]
+    if kind == 'anim' and anims:
+        a = max(anims, key=lambda x: len(x['frames']))
+        order = [i for i in a['frames'] if i in frames]
+        ms = [m or 100 for m in a['frame_ms']][:len(order)]
+    # 프레임마다 center 로 같은 기준점에 맞춰 그린 뒤, 모든 프레임을 담는 공통 상자로 자른다
+    A = 400
+    canvases = {}
+    for i in sorted(set(order)):
+        im, c = frames[i]
+        cv = Image.new('RGBA', (A * 2, A * 2), (0, 0, 0, 0))
+        cv.alpha_composite(im, (A - c['x'], A + CELL - 1 - c['y']))
+        canvases[i] = cv
+    boxes = [cv.getbbox() for cv in canvases.values() if cv.getbbox()]
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    uniq = sorted(canvases)
+    ims = [canvases[i].crop((x0, y0, x1, y1)) for i in uniq]
+    info = {'w': x1 - x0, 'h': y1 - y0}
+    if kind == 'anim' and len(uniq) > 1:
+        info['anim'] = {'frames': [uniq.index(i) for i in order], 'frame_ms': ms}
+    return ims, info
+
+
+def build_map(bnb_dir, out_dir, Image):
+    """지형 조각을 한 장(map.png)에 모으고 Phaser 아틀라스 JSON(map.json, frames 키: '이름:번호')을 쓴다.
+    바닥 조각은 가장자리 1px 을 바깥으로 늘려(extrude) 확대해 그릴 때 이음매가 보이지 않게 한다."""
+    pieces, cells = {}, []
+    for name, (src, kind) in MAP.items():
+        ims, info = map_piece(bnb_dir, src, kind, Image)
+        info['frames'] = len(ims)
+        pieces[name] = info
+        for i, im in enumerate(ims):
+            cells.append((f'{name}:{i}', im, kind in ('ground', 'canal')))
+    pad = 2
+    x = y = row_h = 0
+    placed = []
+    for key, im, extrude in cells:
+        w, h = im.width + pad * 2, im.height + pad * 2
+        if x + w > MAP_SHEET_W:
+            x, y, row_h = 0, y + row_h, 0
+        placed.append((key, im, extrude, x + pad, y + pad))
+        x += w
+        row_h = max(row_h, h)
+    sheet = Image.new('RGBA', (MAP_SHEET_W, y + row_h), (0, 0, 0, 0))
+    frames = {}
+    for key, im, extrude, px, py in placed:
+        if extrude:
+            big = im.resize((im.width + 2, im.height + 2), Image.NEAREST)
+            big.paste(im, (1, 1))
+            big.paste(im.crop((0, 0, im.width, 1)), (1, 0))
+            big.paste(im.crop((0, im.height - 1, im.width, im.height)), (1, im.height + 1))
+            big.paste(big.crop((1, 0, 2, im.height + 2)), (0, 0))
+            big.paste(big.crop((im.width, 0, im.width + 1, im.height + 2)), (im.width + 1, 0))
+            sheet.paste(big, (px - 1, py - 1))
+        else:
+            sheet.paste(im, (px, py))
+        frames[key] = {'frame': {'x': px, 'y': py, 'w': im.width, 'h': im.height}, 'rotated': False, 'trimmed': False,
+                       'spriteSourceSize': {'x': 0, 'y': 0, 'w': im.width, 'h': im.height}, 'sourceSize': {'w': im.width, 'h': im.height}}
+    sheet.save(os.path.join(out_dir, 'map.png'), optimize=True)
+    with open(os.path.join(out_dir, 'map.json'), 'w', encoding='utf-8') as f:
+        json.dump({'frames': frames, 'meta': {'image': 'map.png', 'size': {'w': sheet.width, 'h': sheet.height}, 'scale': 1},
+                   'pieces': pieces}, f, ensure_ascii=False, indent=1)
+    return len(pieces), sheet.size
 
 
 def bomber_layers(bnb_dir, code, action):
@@ -228,10 +369,15 @@ def build(hub_dir, bnb_dir, out_dir):
     with open(os.path.join(out_dir, 'kit.json'), 'w', encoding='utf-8') as f:
         json.dump(kit_out, f, ensure_ascii=False, indent=1)
 
+    # 2) 보드 지형
+    n_map, map_size = build_map(bnb_dir, out_dir, Image)
+
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS)}, f, ensure_ascii=False, indent=1)
-    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}')
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS),
+                   'map': {name: src for name, (src, _) in MAP.items()}}, f, ensure_ascii=False, indent=1)
+    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, '
+          f'map pieces {n_map} ({map_size[0]}x{map_size[1]})')
 
 
 if __name__ == '__main__':

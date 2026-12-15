@@ -3,7 +3,8 @@
  *
  * - 붐힐마을 에셋(public/boomhill/, `npm run assets`)이 있으면 스프라이트로, 없으면 도형으로 그린다.
  * - 캔버스는 기기 픽셀 해상도(board-game.ts). 한 칸 = cell px, 붐힐 원본 한 칸(40px) 대비 배율 = S.
- * - 칸은 떨어진 발판으로 그리고, 이어진 칸 사이에만 길(다리)을 놓아 갈림길이 한눈에 보이게 한다.
+ * - 지형(map.png)이 있으면 붐힐마을 지도(찻길·흙길·운하·집·나무·분수·풍차, village-map.ts)로 그리고,
+ *   없으면 떨어진 발판과 그 사이 다리로 그린다. 어느 쪽이든 칸 표시와 말은 지형 위에 그린다.
  * - 애니메이션 Promise는 트윈이 끊겨도(화면 크기 변경 등) 정해진 시간 뒤에는 반드시 끝난다.
  */
 import Phaser from 'phaser';
@@ -11,10 +12,11 @@ import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile
 import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, wait } from '../ui/theme.ts';
-import { iconKey, kitKey, kitOrigin, queueArt, registerAnims, type Kit } from './art.ts';
+import { MAP_INFO_KEY, MAP_KEY, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, type Kit } from './art.ts';
+import { villageLayout, type MapPieceInfo } from './village-map.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
-const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
+const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, deco: -2.85e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
 type Dir = 'down' | 'up' | 'left' | 'right';
 
@@ -55,6 +57,8 @@ export class BoardScene extends Phaser.Scene {
   private view!: GameView;
   private art = false;
   private kit?: Kit;
+  /** 지형 조각 정보. 없으면 발판으로 그린다 */
+  private mapInfo: Record<string, MapPieceInfo> | null = null;
 
   private cell = 40;
   private ox = 0;
@@ -82,7 +86,11 @@ export class BoardScene extends Phaser.Scene {
   preload(): void {
     if (!this.art) return;
     queueArt(this);
-    this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, () => { this.art = false; });
+    this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
+      // 지형이 없는 예전 에셋이면 지형만 빼고 그린다
+      if (file.key === MAP_KEY || file.key === MAP_INFO_KEY) return;
+      this.art = false;
+    });
   }
 
   create(): void {
@@ -90,6 +98,10 @@ export class BoardScene extends Phaser.Scene {
       try { this.kit = registerAnims(this); } catch (err) {
         console.warn('붐힐 에셋을 읽지 못해 도형으로 그립니다', err);
         this.art = false;
+      }
+      try { this.mapInfo = this.art ? registerMap(this) : null; } catch (err) {
+        console.warn('붐힐 지형을 읽지 못해 발판으로 그립니다', err);
+        this.mapInfo = null;
       }
     }
     this.marker = this.add.graphics().setDepth(D.text - 1);
@@ -118,9 +130,10 @@ export class BoardScene extends Phaser.Scene {
     const W = this.scale.width;
     const H = this.scale.height;
     const b = this.board;
-    this.cell = Math.max(8, Math.floor(Math.min(W / (b.cols + 0.3), H / (b.rows + 1.1))));
+    // 위로 1칸(맨 윗줄 말의 차례 표시, 공원 울타리), 아래로 0.7칸(항구 바다) 여유
+    this.cell = Math.max(8, Math.floor(Math.min(W / (b.cols + 0.3), H / (b.rows + 1.7))));
     this.ox = Math.round((W - this.cell * b.cols) / 2);
-    this.oy = Math.round((H - this.cell * b.rows) / 2 + this.cell * 0.5);
+    this.oy = Math.round((H - this.cell * b.rows) * (1 / 1.7));
     this.S = this.cell / 40;
     this.buildStatic();
     this.buildTokens();
@@ -148,6 +161,68 @@ export class BoardScene extends Phaser.Scene {
   private buildStatic(): void {
     for (const o of this.statics) o.destroy();
     this.statics = [];
+    if (this.art && this.mapInfo) this.buildVillage(this.mapInfo);
+    else this.buildPads();
+    this.buildArrows();
+    // 칸 표시
+    const mg = this.keep(this.add.graphics().setDepth(D.mark));
+    for (const t of this.board.tiles) this.drawMark(mg, t);
+  }
+
+  /** 붐힐마을 지도: 바닥·길 → 장식(칸 표시와 말 아래) */
+  private buildVillage(info: Record<string, MapPieceInfo>): void {
+    const { cell, ox, oy } = this;
+    const b = this.board;
+    const W = this.scale.width;
+    const H = this.scale.height;
+    const view = {
+      x0: Math.floor(-ox / cell), x1: Math.ceil((W - ox) / cell) - 1,
+      y0: Math.floor(-oy / cell), y1: Math.ceil((H - oy) / cell) - 1,
+    };
+    const layout = villageLayout(b, view);
+    for (const gc of layout.ground) {
+      if (!info[gc.piece]) continue;
+      // 1px 겹쳐 깔아 칸 사이 이음매가 보이지 않게 한다
+      this.keep(this.add.image(ox + gc.x * cell, oy + gc.y * cell, MAP_KEY, `${gc.piece}:0`)
+        .setOrigin(0).setDisplaySize(cell + 1, cell + 1).setDepth(D.ground));
+    }
+    for (const d of layout.deco) {
+      const p = info[d.piece];
+      if (!p) continue;
+      const x = ox + d.fx * cell;
+      const y = oy + d.fy * cell;
+      const scale = (d.wc * cell) / p.w;
+      const depth = D.deco + y;
+      if (p.anim) {
+        const sp = this.keep(this.add.sprite(x, y, MAP_KEY, `${d.piece}:0`).setOrigin(0.5, 1).setScale(scale).setFlipX(!!d.flip).setDepth(depth));
+        sp.play({ key: `map:${d.piece}`, startFrame: Math.floor(Math.random() * p.anim.frames.length) });
+      } else {
+        this.keep(this.add.image(x, y, MAP_KEY, `${d.piece}:0`).setOrigin(0.5, 1).setScale(scale).setFlipX(!!d.flip).setDepth(depth));
+      }
+    }
+    // 특별한 칸: 길 위에 옅은 색판과 테두리
+    const rim = this.keep(this.add.graphics().setDepth(D.road + 1));
+    const pad = cell * 0.08;
+    for (const t of b.tiles) {
+      if (t.type === 'plain') continue;
+      const color = this.tileColor(t);
+      const [x0, y0, w] = [ox + t.x * cell + pad, oy + t.y * cell + pad, cell - pad * 2];
+      // 밝은 바닥(나무 길)에서도 표시가 보이게 어두운 바탕을 먼저 깐다
+      rim.fillStyle(0x1b2238, 0.32).fillRoundedRect(x0, y0, w, w, cell * 0.16);
+      rim.fillStyle(color, 0.26).fillRoundedRect(x0, y0, w, w, cell * 0.16);
+      rim.lineStyle(Math.max(1.5, cell * 0.06), color, 1).strokeRoundedRect(x0, y0, w, w, cell * 0.16);
+    }
+  }
+
+  private tileColor(t: Tile): number {
+    const look = TILE_LOOK[t.type];
+    if (t.type === 'warp') return WARP_COLOR[t.label ?? 'A'] ?? look.color;
+    if (t.type === 'weather' && t.el) return ELEMENT_COLOR[t.el];
+    return look.color;
+  }
+
+  /** 지형이 없을 때: 풀밭 위 떨어진 발판과 그 사이 다리 */
+  private buildPads(): void {
     const { cell, S, ox, oy } = this;
     const b = this.board;
     const W = this.scale.width;
@@ -185,11 +260,11 @@ export class BoardScene extends Phaser.Scene {
         }
         const meta = this.kit!.tiles[pick];
         const o = kitOrigin(meta, 'feet');
-        this.keep(this.add.image(px, feet, kitKey(pick), 0).setOrigin(o.x, o.y).setScale(S * 0.82).setDepth(feet));
+        this.keep(this.add.image(px, feet, kitKey(pick), 0).setOrigin(o.x, o.y).setScale(S * 0.82).setDepth(D.deco + feet));
       }
     }
 
-    // 이어진 칸 사이의 길(다리)과 방향 표시
+    // 이어진 칸 사이의 길(다리)
     const bridge = this.keep(this.add.graphics().setDepth(D.bridge));
     for (const t of b.tiles) {
       for (const n of t.next) {
@@ -197,14 +272,6 @@ export class BoardScene extends Phaser.Scene {
         const [x1, y1, x2, y2] = [this.cx(t), this.cy(t), this.cx(u), this.cy(u)];
         bridge.lineStyle(cell * 0.4, 0x8a6a3c, 1).lineBetween(x1, y1, x2, y2);
         bridge.lineStyle(cell * 0.28, 0xd9c28c, 1).lineBetween(x1, y1, x2, y2);
-        // 가운데 작은 화살표(갈림길에서는 노랗게)
-        const mx = (x1 + x2) / 2;
-        const my = (y1 + y2) / 2;
-        const a = Phaser.Math.DegToRad(ANGLE[dirOf(t, u)]);
-        const r = cell * 0.09;
-        const pt = (dx: number, dy: number): [number, number] => [mx + dx * Math.cos(a) - dy * Math.sin(a), my + dx * Math.sin(a) + dy * Math.cos(a)];
-        const [p1, p2, p3] = [pt(r, 0), pt(-r, -r), pt(-r, r)];
-        bridge.fillStyle(t.next.length > 1 ? 0xffe14d : 0x7a5a2e, 1).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
       }
     }
 
@@ -215,20 +282,38 @@ export class BoardScene extends Phaser.Scene {
       const x0 = ox + t.x * cell + pad;
       const y0 = oy + t.y * cell + pad;
       const w = cell - pad * 2;
-      const look = TILE_LOOK[t.type];
       if (this.art) {
         this.keep(this.add.image(this.cx(t), this.cy(t), kitKey('road')).setScale(w / 40).setDepth(D.road));
       } else {
         g.fillStyle(0xe8d7a7).fillRoundedRect(x0, y0, w, w, cell * 0.16);
       }
-      if (t.type !== 'plain') {
-        const color = t.type === 'warp' ? WARP_COLOR[t.label ?? 'A'] ?? look.color : t.type === 'weather' && t.el ? ELEMENT_COLOR[t.el] : look.color;
-        rim.lineStyle(Math.max(1.5, cell * 0.07), color, 1).strokeRoundedRect(x0, y0, w, w, cell * 0.16);
+      if (t.type !== 'plain') rim.lineStyle(Math.max(1.5, cell * 0.07), this.tileColor(t), 1).strokeRoundedRect(x0, y0, w, w, cell * 0.16);
+    }
+  }
+
+  /** 이어진 칸 사이 가운데의 작은 화살표(갈림길에서는 노랗게) */
+  private buildArrows(): void {
+    const { cell } = this;
+    const g = this.keep(this.add.graphics().setDepth(D.road + 2));
+    const village = !!(this.art && this.mapInfo);
+    for (const t of this.board.tiles) {
+      for (const n of t.next) {
+        const u = this.tile(n);
+        const mx = (this.cx(t) + this.cx(u)) / 2;
+        const my = (this.cy(t) + this.cy(u)) / 2;
+        const a = Phaser.Math.DegToRad(ANGLE[dirOf(t, u)]);
+        const r = cell * (village ? 0.11 : 0.09);
+        const pt = (dx: number, dy: number): [number, number] => [mx + dx * Math.cos(a) - dy * Math.sin(a), my + dx * Math.sin(a) + dy * Math.cos(a)];
+        const [p1, p2, p3] = [pt(r, 0), pt(-r, -r), pt(-r, r)];
+        const fork = t.next.length > 1;
+        if (village) {
+          g.fillStyle(fork ? 0xffe14d : 0xffffff, fork ? 1 : 0.85).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+          g.lineStyle(Math.max(1, cell * 0.025), 0x1b2238, 0.7).strokeTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+        } else {
+          g.fillStyle(fork ? 0xffe14d : 0x7a5a2e, 1).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+        }
       }
     }
-    // 칸 표시
-    const mg = this.keep(this.add.graphics().setDepth(D.mark));
-    for (const t of b.tiles) this.drawMark(mg, t);
   }
 
   private star(g: Phaser.GameObjects.Graphics, x: number, y: number, r: number, points: number, inner: number, color: number): void {

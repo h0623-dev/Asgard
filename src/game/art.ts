@@ -5,6 +5,7 @@
  */
 import Phaser from 'phaser';
 import { ART_BASE } from '../config.ts';
+import type { MapPieceInfo } from './village-map.ts';
 
 export { ART_BASE };
 const CELL = 40;
@@ -25,8 +26,11 @@ export type Kit = Record<KitGroup, Record<string, KitSprite>>;
 
 export const kitKey = (name: string) => `kit-${name}`;
 /** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
-export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker', 'deco_windmill'] as const;
+export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker'] as const;
 export const iconKey = (name: string) => `icon-${name}`;
+/** 보드 지형 아틀라스(map.png/map.json). 프레임 이름: `${조각}:${번호}` */
+export const MAP_KEY = 'bh-map';
+export const MAP_INFO_KEY = 'bh-map-info';
 
 /** preload()에서 호출 */
 export function queueArt(scene: Phaser.Scene): void {
@@ -35,6 +39,9 @@ export function queueArt(scene: Phaser.Scene): void {
   if (scene.cache.json.exists('bh-kit')) return;
   load.setPath(ART_BASE);
   for (const name of BOARD_ICONS) load.image(iconKey(name), `kit/icons/${name}.png`);
+  // 지형: 아틀라스(그림)와 같은 JSON 의 pieces(조각 크기·애니메이션)
+  load.atlas(MAP_KEY, 'map.png', 'map.json');
+  load.json(MAP_INFO_KEY, 'map.json');
   load.json('bh-kit', 'kit.json');
   // 스프라이트시트의 칸 크기는 kit.json 에 있으므로 그것을 읽은 뒤 이어서 받는다
   load.once('filecomplete-json-bh-kit', (_key: string, _type: string, kit: Kit) => {
@@ -44,6 +51,24 @@ export function queueArt(scene: Phaser.Scene): void {
       }
     }
   });
+}
+
+/** 지형 조각 정보(없으면 null: 예전 에셋이면 지형 없이 그린다). 움직이는 조각의 애니메이션 키: `map:${조각}` */
+export function registerMap(scene: Phaser.Scene): Record<string, MapPieceInfo> | null {
+  if (!scene.textures.exists(MAP_KEY) || !scene.cache.json.exists(MAP_INFO_KEY)) return null;
+  const info = (scene.cache.json.get(MAP_INFO_KEY) as { pieces?: Record<string, MapPieceInfo> }).pieces;
+  if (!info) return null;
+  scene.textures.get(MAP_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
+  for (const [name, p] of Object.entries(info)) {
+    const key = `map:${name}`;
+    if (!p.anim || scene.anims.exists(key)) continue;
+    scene.anims.create({
+      key,
+      frames: p.anim.frames.map((i, k) => ({ key: MAP_KEY, frame: `${name}:${i}`, duration: p.anim!.frame_ms[k] })),
+      repeat: -1,
+    });
+  }
+  return info;
 }
 
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
