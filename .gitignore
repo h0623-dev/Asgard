@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+coverage/
+# Android 로컬/빌드 산출물
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.idea/
+*.keystore
+*.jks
+# 넥슨 랩 트랙 원본 자료(재배포 금지 가능성) — 로컬에만 보관
+assets/ip/raw/
