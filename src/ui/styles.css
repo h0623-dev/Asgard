@@ -139,9 +139,9 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 .primary-btn { width: 100%; margin-top: 10px; border: none; border-radius: 10px; padding: 11px; font-weight: 800; background: linear-gradient(#3b7bff, #2c5fd0); box-shadow: 0 3px 0 #1d3f8f; }
 .primary-btn:disabled { background: #39425a; box-shadow: 0 3px 0 #262d40; color: #8c95ab; }
 
-.kv { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; color: var(--muted); }
-.kv span:last-child { color: var(--text); font-weight: 700; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .5px; }
+.kv { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; font-size: 13px; padding: 3px 0; color: var(--muted); }
+.kv span:last-child { margin-left: auto; color: var(--text); font-weight: 700; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .5px; white-space: nowrap; }
 .credit { font-size: 11px; color: var(--muted); margin-top: 6px; }
 .danger { width: 100%; border: 1px solid var(--danger); color: var(--danger); background: transparent; border-radius: 10px; padding: 10px; font-weight: 700; }
 
@@ -167,5 +167,5 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 .tap { margin-top: 36px; color: var(--muted); font-size: 15px; animation: blink 1.4s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: .35; } }
 .title-foot { position: absolute; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); text-align: center; }
-.content-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: #fff; }
+.content-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; }
 .source-notice { margin-top: 6px; font-size: 11px; line-height: 1.45; color: #c9d1e6; }
