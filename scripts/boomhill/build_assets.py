@@ -465,6 +465,7 @@ def build(hub_dir, bnb_dir, out_dir):
     # 1-2) 초상화: 원본(빨강)은 {id}.png, 다른 자리 색은 {id}_{자리}.png
     os.makedirs(os.path.join(out_dir, 'kit', 'portraits'), exist_ok=True)
     kit_out['team_tint'] = [list(t) if t else None for t in TEAM_TINT]
+    kit_out['char_color'] = {cid: list(t) if t else None for cid, t in CHAR_COLOR.items()}
     for cid, code in BOMBERS.items():
         sheet, meta, team = compose_bomber(bnb_dir, code, Image)
         meta = {'file': f'characters/{cid}.png', 'team': f'characters/{cid}_team.png', **meta}

@@ -14,6 +14,7 @@ import { QUEUE_SECONDS, type ClientMsg, type SeatInfo } from '../shared/protocol
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { soundToggles } from './sound-ui.ts';
+import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, icon, portrait } from './pics.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 
@@ -46,6 +47,8 @@ export class Lobby {
   private nav!: HTMLElement;
   private queueTimer: ReturnType<typeof setInterval> | null = null;
   private roomCode = '';
+  /** 대전 탭 위쪽 마을 마당(한 번 만들어 계속 쓴다: 다시 그려도 걷던 자리 그대로) */
+  private yard: LobbyYard | null = null;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -72,6 +75,7 @@ export class Lobby {
     const content = this.tab === 'play' ? this.playTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.replaceChildren(content);
     this.body.scrollTop = scroll;
+    this.yard?.wake();
     this.syncQueueTimer();
   }
 
@@ -93,7 +97,10 @@ export class Lobby {
   // ── 대전 ──────────────────────────────────────────
   private playTab(): HTMLElement {
     const box = el('div', { class: 'tab-play' });
-    box.append(this.teamCard());
+    const p = this.p;
+    this.yard ??= new LobbyYard();
+    this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]));
+    box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
     if (!this.online) {
       const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');

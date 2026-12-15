@@ -83,6 +83,10 @@ p { margin: 6px 0; font-size: 13px; line-height: 1.5; }
 .l-tab { flex: 1; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px 0; font-size: 14px; font-weight: 800; color: var(--muted); }
 .l-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+/* 로비 마을 마당(src/ui/lobby-yard.ts) */
+.yard { flex: none; height: 168px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #5aab48; }
+.yard[hidden] { display: none; }
+.yard canvas { display: block; width: 100%; height: 100%; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .team-row { display: flex; gap: 8px; margin: 6px 0; }
 .team-slot { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 13px; font-weight: 800; }
 .team-slot small { color: var(--muted); font-weight: 600; font-size: 11px; }
