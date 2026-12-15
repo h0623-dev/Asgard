@@ -30,6 +30,8 @@ interface SpriteMeta {
   columns: number;
   offset: { x: number; y: number };
   animations: Record<string, Anim>;
+  /** 서 있을 때 발바닥이 칸 아래쪽보다 몇 px 위에 있는지(예전 에셋은 없음: 6) */
+  sole?: number;
 }
 interface KitJson { characters: Record<string, SpriteMeta>; char_color?: Record<string, number[] | null> }
 interface Rect { x: number; y: number; w: number; h: number }
@@ -305,9 +307,11 @@ export class LobbyYard {
     ctx.imageSmoothingEnabled = false;
     const list = [...this.walkers].sort((a, b) => a.y - b.y);
     for (const w of list) {
-      ctx.fillStyle = 'rgba(20, 40, 20, 0.28)';
+      // 그림자는 발바닥 높이에(원본 그림은 발바닥이 칸 바닥보다 조금 위다). 만세로 뛰면 작아진다
+      const up = w.cheer > 0 ? Math.abs(Math.sin(((CHEER_MS - w.cheer) / 260) * Math.PI)) : 0;
+      ctx.fillStyle = 'rgba(20, 40, 20, 0.3)';
       ctx.beginPath();
-      ctx.ellipse(w.x, w.y - 1, 15, 5, 0, 0, Math.PI * 2);
+      ctx.ellipse(w.x, w.y - (w.meta.sole ?? 6) + 1, 15 - up * 3, 5 - up, 0, 0, Math.PI * 2);
       ctx.fill();
     }
     for (const w of list) {

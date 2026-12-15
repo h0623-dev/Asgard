@@ -24,7 +24,12 @@ export interface KitSprite {
   animations: Record<string, KitAnim>;
   /** 캐릭터: 팀 색 레이어 표시(같은 칸 배치의 흑백 그림, 흰색 = 팀 색 부분). 예전 에셋에는 없다 */
   team?: string;
+  /** 캐릭터: 서 있을 때 발바닥이 칸 아래쪽보다 몇 px 위에 있는지(원본 그림은 칸 바닥에서 조금 떠 있다) */
+  sole?: number;
 }
+
+/** 그림자·받침을 발에 맞출 때: 칸 아래쪽(kitOrigin 'feet')에서 발바닥까지 그림 px. 예전 에셋은 6(원본 기준) */
+export const soleLift = (meta: KitSprite) => meta.sole ?? 6;
 export type KitGroup = 'characters' | 'effects' | 'items' | 'tiles';
 const KIT_GROUPS: KitGroup[] = ['characters', 'effects', 'items', 'tiles'];
 export type Kit = Record<KitGroup, Record<string, KitSprite>> & {

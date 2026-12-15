@@ -411,6 +411,15 @@ def compose_bomber(bnb_dir, code, Image):
     return sheet, meta, team
 
 
+def sole_lift(sheet, meta):
+    """서 있을 때(idle_down) 발바닥이 칸 아래쪽보다 몇 px 위에 있는지. 그림자·받침을 발에 맞추는 데 쓴다"""
+    i = meta['animations']['idle_down']['frames'][0]
+    fw, fh, cols = meta['frame_w'], meta['frame_h'], meta['columns']
+    frame = sheet.crop(((i % cols) * fw, (i // cols) * fh, (i % cols) * fw + fw, (i // cols) * fh + fh))
+    bottom = frame.getchannel('A').point(lambda a: 255 if a > 128 else 0).getbbox()[3]
+    return CELL - (meta['offset']['y'] + bottom)
+
+
 def team_color(px, m, tint):
     """팀 색 레이어 픽셀(빨강 계열)을 tint 색으로. m(0~255)은 팀 색 레이어가 덮은 정도"""
     r, g, b, a = px
@@ -469,6 +478,7 @@ def build(hub_dir, bnb_dir, out_dir):
     for cid, code in BOMBERS.items():
         sheet, meta, team = compose_bomber(bnb_dir, code, Image)
         meta = {'file': f'characters/{cid}.png', 'team': f'characters/{cid}_team.png', **meta}
+        meta['sole'] = sole_lift(sheet, meta)
         sheet.save(os.path.join(out_dir, 'kit', meta['file']), optimize=True)
         team.save(os.path.join(out_dir, 'kit', meta['team']), optimize=True)
         kit_out['characters'][cid] = meta

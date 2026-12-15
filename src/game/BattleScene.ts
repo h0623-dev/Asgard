@@ -15,7 +15,7 @@ import { CHARACTERS, ITEMS, type CharId } from '../shared/data.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, kitKey, kitOrigin, registerFx, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, kitKey, kitOrigin, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
@@ -438,7 +438,11 @@ export class BattleScene extends Phaser.Scene {
     };
     // 뒤에 선 두 팀원
     const mates = mateChars.map((char, i) => {
-      const s = sprite(char, col - dir * (60 - i * 28) * u, this.Y(FEET - 46 + i * 16), MATE * u);
+      const x = col - dir * (60 - i * 28) * u;
+      const y = this.Y(FEET - 46 + i * 16);
+      // 발밑 그림자(원본 그림은 발바닥이 칸 바닥보다 조금 위라 그만큼 올린다)
+      group.add(this.add.ellipse(x, y - soleLift(this.kit!.characters[char]) * MATE * u + u, 34 * u, 9 * u, 0x14280f, 0.3));
+      const s = sprite(char, x, y, MATE * u);
       s.setTint(0xe8e8f0);
       this.tweens.add({ targets: s, y: s.y - 3 * u, duration: 520 + i * 90, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
       return { sprite: s, char };
@@ -447,8 +451,10 @@ export class BattleScene extends Phaser.Scene {
     // 싸우는 캐릭터
     const heroX = col + dir * 16 * u;
     const feet = this.Y(FEET);
-    const base = this.add.ellipse(heroX, feet, 66 * u, 18 * u, SEAT_COLORS[f.seat], 0.9).setStrokeStyle(Math.max(2, 3 * u), WHITE, 0.95);
     const heroScale = HERO * u;
+    // 받침은 발바닥 높이에(발이 받침 가운데를 딛는다)
+    const base = this.add.ellipse(heroX, feet - soleLift(this.kit!.characters[heroChar]) * heroScale + 2 * u, 66 * u, 18 * u, SEAT_COLORS[f.seat], 0.9)
+      .setStrokeStyle(Math.max(2, 3 * u), WHITE, 0.95);
     const hero = sprite(heroChar, heroX, feet, heroScale);
     group.add([base, hero]);
     this.tweens.add({ targets: hero, y: feet - 4 * u, duration: 460, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });

@@ -15,7 +15,7 @@ import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile
 import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, teamChar, type Kit } from './art.ts';
+import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
 import { WORLD_MARGIN, villageLayout, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 
@@ -619,7 +619,9 @@ export class BoardScene extends Phaser.Scene {
   private makeToken(seat: number, char: CharId, tile: number, facing: Dir): Token {
     const { cell, S } = this;
     const root = this.add.container(0, 0);
-    const base = this.add.ellipse(0, -cell * 0.02, cell * 0.66, cell * 0.26, SEAT_COLORS[seat], 0.95).setStrokeStyle(Math.max(1, cell * 0.04), 0xffffff, 0.9);
+    // 받침은 발바닥 높이에(원본 그림은 발바닥이 칸 바닥보다 조금 위라 그만큼 올린다)
+    const baseY = this.art ? -soleLift(this.kit!.characters[char]) * S * 0.95 + S : -cell * 0.02;
+    const base = this.add.ellipse(0, baseY, cell * 0.66, cell * 0.26, SEAT_COLORS[seat], 0.95).setStrokeStyle(Math.max(1, cell * 0.04), 0xffffff, 0.9);
     const hop = this.add.container(0, 0);
     root.add([base, hop]);
     let body: Phaser.GameObjects.Sprite | null = null;
