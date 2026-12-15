@@ -5,6 +5,7 @@
  */
 import Phaser from 'phaser';
 import { ART_BASE } from '../config.ts';
+import { ITEM_IDS } from '../shared/data.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 export { ART_BASE };
@@ -31,6 +32,23 @@ export const iconKey = (name: string) => `icon-${name}`;
 /** 보드 지형 아틀라스(map.png/map.json). 프레임 이름: `${조각}:${번호}` */
 export const MAP_KEY = 'bh-map';
 export const MAP_INFO_KEY = 'bh-map-info';
+/** 전투 연출 아틀라스(fx.png/fx.json). 프레임 이름: `${조각}:${번호}`. 예전 에셋에는 없다 */
+export const FX_KEY = 'bh-fx';
+export const FX_INFO_KEY = 'bh-fx-info';
+/** 전투에서 보여 주는 카드 그림. 키: iconKey(`card_${id}`) */
+export const cardKey = (id: string) => iconKey(`card_${id}`);
+/** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다) */
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey)]);
+
+export interface FxPieceInfo {
+  frames: number;
+  /** anim: 모든 프레임이 같은 크기 */
+  w?: number;
+  h?: number;
+  anim?: { frames: number[]; frame_ms: number[] };
+  /** glyphs(글자·숫자): 프레임마다 [너비, 높이] */
+  sizes?: [number, number][];
+}
 
 /** preload()에서 호출 */
 export function queueArt(scene: Phaser.Scene): void {
@@ -39,6 +57,9 @@ export function queueArt(scene: Phaser.Scene): void {
   if (scene.cache.json.exists('bh-kit')) return;
   load.setPath(ART_BASE);
   for (const name of BOARD_ICONS) load.image(iconKey(name), `kit/icons/${name}.png`);
+  for (const id of ITEM_IDS) load.image(cardKey(id), `kit/icons/card_${id}.png`);
+  load.atlas(FX_KEY, 'fx.png', 'fx.json');
+  load.json(FX_INFO_KEY, 'fx.json');
   // 지형: 아틀라스(그림)와 같은 JSON 의 pieces(조각 크기·애니메이션)
   load.atlas(MAP_KEY, 'map.png', 'map.json');
   load.json(MAP_INFO_KEY, 'map.json');
@@ -66,6 +87,23 @@ export function registerMap(scene: Phaser.Scene): Record<string, MapPieceInfo> |
       key,
       frames: p.anim.frames.map((i, k) => ({ key: MAP_KEY, frame: `${name}:${i}`, duration: p.anim!.frame_ms[k] })),
       repeat: -1,
+    });
+  }
+  return info;
+}
+
+/** 전투 연출 조각 정보(없으면 null). 애니메이션 키: `fx:${조각}`(한 번만 재생) */
+export function registerFx(scene: Phaser.Scene): Record<string, FxPieceInfo> | null {
+  if (!scene.textures.exists(FX_KEY) || !scene.cache.json.exists(FX_INFO_KEY)) return null;
+  const info = (scene.cache.json.get(FX_INFO_KEY) as { pieces?: Record<string, FxPieceInfo> }).pieces;
+  if (!info) return null;
+  for (const [name, p] of Object.entries(info)) {
+    const key = `fx:${name}`;
+    if (!p.anim || scene.anims.exists(key)) continue;
+    scene.anims.create({
+      key,
+      frames: p.anim.frames.map((i, k) => ({ key: FX_KEY, frame: `${name}:${i}`, duration: p.anim!.frame_ms[k] })),
+      repeat: 0,
     });
   }
   return info;

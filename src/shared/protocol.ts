@@ -61,8 +61,8 @@ export function animMs(events: GameEvent[]): number {
       case 'move': ms += 180 * e.path.length; break;
       case 'push': ms += 150 * e.path.length + 300; break;
       case 'jump': ms += 900; break;
-      case 'clash': ms += 1000; break;
-      case 'battle': ms += 3600; break;
+      case 'clash': ms += 1400; break;
+      case 'battle': ms += 6000; break;
       case 'out': ms += 1300; break;
       case 'fate': case 'escape': ms += 1300; break;
       case 'jail': case 'trap': case 'item': case 'joker': ms += 700; break;

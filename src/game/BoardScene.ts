@@ -14,19 +14,15 @@ import Phaser from 'phaser';
 import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile } from '../shared/data.ts';
 import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
-import { SEAT_COLORS, wait } from '../ui/theme.ts';
-import { MAP_INFO_KEY, MAP_KEY, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, type Kit } from './art.ts';
+import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
+import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, type Kit } from './art.ts';
 import { WORLD_MARGIN, villageLayout, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, deco: -2.85e6, block: -2.82e6, arrow: -2.81e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
-/** 두 색 섞기(t = b 쪽 비율) */
-function mix(a: number, b: number, t: number): number {
-  const ch = (sh: number) => Math.round(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t);
-  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
-}
+const mix = mixColor;
 
 type Dir = 'down' | 'up' | 'left' | 'right';
 
@@ -113,8 +109,8 @@ export class BoardScene extends Phaser.Scene {
     if (!this.art) return;
     queueArt(this);
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
-      // 지형이 없는 예전 에셋이면 지형만 빼고 그린다
-      if (file.key === MAP_KEY || file.key === MAP_INFO_KEY) return;
+      // 지형·전투 연출이 없는 예전 에셋이면 그것만 빼고 그린다(전투는 DOM 연출로)
+      if (OPTIONAL_KEYS.has(file.key)) return;
       this.art = false;
     });
   }

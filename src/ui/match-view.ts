@@ -6,6 +6,7 @@
  * 전투 준비 때는 덤빈 팀과 막는 팀이 동시에 고른다(waitingSeats).
  */
 import { sfx } from '../audio/sound.ts';
+import type { BattleScene, StageInfo } from '../game/BattleScene.ts';
 import type { BoardScene } from '../game/BoardScene.ts';
 import { applyEvent } from '../game/view-state.ts';
 import type { NetStatus } from '../net/connection.ts';
@@ -58,6 +59,8 @@ export class MatchView {
   private awaiting = false;
   private destroyed = false;
   private scene: BoardScene | null = null;
+  /** 보드 위 전투 무대(붐힐 에셋이 있을 때). 없으면 DOM 연출 */
+  private stageOf: () => BattleScene | null = () => null;
   private ended = false;
   private tick: ReturnType<typeof setInterval>;
 
@@ -66,6 +69,7 @@ export class MatchView {
   private roundEl!: HTMLElement;
   private weatherEl!: HTMLElement;
   private field!: HTMLElement;
+  private fieldWrap!: HTMLElement;
   private fx!: HTMLElement;
   private logEl!: HTMLElement;
   private bannerEl!: HTMLElement;
@@ -94,7 +98,10 @@ export class MatchView {
     this.build();
     this.renderAll();
     void import('../game/board-game.ts')
-      .then((m) => m.startBoard(this.field, { view: this.final, art: hasArt(), onTileTap: (id) => this.onTileTap(id) }))
+      .then((m) => {
+        this.stageOf = m.battleStage;
+        return m.startBoard(this.field, { view: this.final, art: hasArt(), onTileTap: (id) => this.onTileTap(id) });
+      })
       .then((scene) => {
         if (this.destroyed) return;
         this.scene = scene;
@@ -133,6 +140,7 @@ export class MatchView {
     this.final = m.state;
     this.deadline = Date.now() + m.timeLeft;
     this.awaiting = false;
+    this.closeStage();
     this.scene?.sync(m.state);
     this.renderAll();
   }
@@ -211,6 +219,7 @@ export class MatchView {
       mapBtn.classList.toggle('on', on);
     });
     const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, mapBtn, this.netEl);
+    this.fieldWrap = fieldWrap;
 
     this.hand = el('div', { class: 'm-hand' });
     this.skills = el('div', { class: 'm-skills' });
@@ -554,6 +563,8 @@ export class MatchView {
       this.view = structuredClone(job.state);
       this.final = job.state;
       this.deadline = job.deadline;
+      // 전투 준비가 끝났는데 무대가 남아 있으면(연출을 건너뛴 경우) 닫는다
+      if (job.state.phase !== 'battle') this.closeStage();
       this.scene.sync(job.state);
       this.renderPlayers();
     }
@@ -562,6 +573,25 @@ export class MatchView {
   }
 
   private name(seat: number): string { return this.seats[seat]?.name ?? '?'; }
+
+  /** 전투 무대에 세울 두 팀(지금 보고 있는 상태 기준) */
+  private stageInfo(a: number, b: number, forced: boolean, ready?: [boolean, boolean]): StageInfo {
+    const f = (seat: number) => {
+      const p = this.view.players[seat];
+      return { seat, name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp };
+    };
+    return { a: f(a), b: f(b), forced, mySeat: this.seat, ready };
+  }
+
+  private setStageOpen(on: boolean): void {
+    this.fieldWrap.classList.toggle('battling', on);
+  }
+
+  private closeStage(): void {
+    const st = this.stageOf();
+    if (st?.isOpen) st.close();
+    this.setStageOpen(false);
+  }
 
   private log(text: string): void {
     this.logEl.textContent = text;
@@ -668,13 +698,30 @@ export class MatchView {
         break;
       case 'clash':
         this.log(`${this.name(e.a)} → ${this.name(e.b)} 결투!${e.forced ? ' (결투장)' : ''}`);
-        await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, SEAT_CSS, ms(980))]);
+        {
+          const stage = this.stageOf();
+          if (stage) {
+            this.setStageOpen(true);
+            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced, e.ready), ms(1350))]);
+          } else {
+            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, SEAT_CSS, ms(1350))]);
+          }
+        }
         break;
       case 'ready':
+        this.stageOf()?.ready(e.seat);
         if (e.seat !== this.seat) sc.floatSeat(e.seat, '준비 완료', '#cfe6ff');
         break;
       case 'battle': {
-        await showBattle(this.fx, e, this.seats, SEAT_CSS, this.seat, ms(3450));
+        const stage = this.stageOf();
+        if (stage) {
+          this.setStageOpen(true);
+          const arena = BOARDS[this.view.board].tiles[e.tile]?.type === 'arena';
+          await stage.fight(e, this.stageInfo(e.a.seat, e.b.seat, arena), ms(5900));
+          this.setStageOpen(false);
+        } else {
+          await showBattle(this.fx, e, this.seats, SEAT_CSS, this.seat, ms(5900));
+        }
         const loser = e.winner === 'a' ? e.b : e.a;
         if (loser.damage) sc.hurt(loser.seat);
         break;

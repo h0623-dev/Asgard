@@ -342,6 +342,8 @@ p { margin: 6px 0; font-size: 13px; line-height: 1.5; }
 /* 전체 지도 단추(판 오른쪽 아래)와 소리 단추 */
 .m-mapbtn { position: absolute; right: 8px; bottom: 8px; z-index: 3; font-size: 12px; font-weight: 800; color: #fff; background: rgba(10,16,30,.72); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 7px 12px; }
 .m-mapbtn.on { background: #ffcf3d; color: #1b2238; border-color: #fff; }
+/* 전투 무대(Phaser)가 보드를 덮는 동안: 지도 버튼과 알림 줄은 숨긴다 */
+.m-field-wrap.battling .m-mapbtn, .m-field-wrap.battling .m-log { display: none; }
 .m-net { right: 112px; }
 .sound-toggles { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .sound-btn.off { opacity: .6; }

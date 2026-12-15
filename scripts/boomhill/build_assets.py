@@ -109,6 +109,25 @@ MAP = {
 }
 MAP_SHEET_W = 1024
 
+# 전투 장면(src/game/BattleScene.ts): 이름 -> (원본 그림, 종류, 쓸 프레임 순서, 프레임 ms)
+#  anim: 원본 center 로 맞춘 같은 크기 애니메이션(순서·ms 가 None 이면 원본 애니메이션, 없으면 전부 80ms)
+#  glyphs: 글자·숫자처럼 프레임마다 따로 쓰는 그림(각자 크기 그대로)
+FX = {
+    'splash': ('060_effect/Bomb__Bubble00', 'anim', [1, 2, 3, 4, 5], [60, 60, 80, 100, 120]),
+    'bubbles': ('060_effect/Bomb__BombExplosion004', 'anim', None, None),
+    'confetti': ('060_effect/Bomb__BombExplosion015', 'anim', None, None),
+    'starburst': ('060_effect/Bomb__BombExplosion017', 'anim', None, None),
+    'help': ('060_effect/Bomb__HELP!', 'anim', None, None),
+    'star_trail': ('060_effect/MotionBlur__Blur_BigStar03_Right', 'anim', None, None),
+    'bubble_trail': ('060_effect/MotionBlur__Blur_Buble03_Right', 'anim', None, None),
+    'sparkle': ('010_ui/Bonus__Star00', 'anim', None, None),
+    'twinkle': ('010_ui/Bonus__Star01', 'anim', None, None),
+    'hit': ('010_ui/Game__InGameEffect_AttackCount', 'anim', None, None),
+    'digits': ('010_ui/Game__InGameEffect_AttackCountNum', 'glyphs', None, None),
+    'win': ('010_ui/Game__Win', 'glyphs', None, None),
+    'lose': ('010_ui/Game__Lose', 'glyphs', None, None),
+}
+
 
 def list_paths():
     for code in BOMBERS.values():
@@ -120,6 +139,9 @@ def list_paths():
     for src, _ in MAP.values():
         print(f'/2d/040_tile/{src}.png')
         print(f'/2d/040_tile/{src}.json')
+    for src, *_ in FX.values():
+        print(f'/2d/{src}.png')
+        print(f'/2d/{src}.json')
 
 
 def atlas_frames(base, Image):
@@ -157,7 +179,11 @@ def map_piece(bnb_dir, src, kind, Image):
         a = max(anims, key=lambda x: len(x['frames']))
         order = [i for i in a['frames'] if i in frames]
         ms = [m or 100 for m in a['frame_ms']][:len(order)]
-    # 프레임마다 center 로 같은 기준점에 맞춰 그린 뒤, 모든 프레임을 담는 공통 상자로 자른다
+    return align_frames(frames, order, ms, kind == 'anim', Image)
+
+
+def align_frames(frames, order, ms, animate, Image):
+    """프레임마다 center 로 같은 기준점에 맞춰 그린 뒤, 모든 프레임을 담는 공통 상자로 자른다"""
     A = 400
     canvases = {}
     for i in sorted(set(order)):
@@ -171,32 +197,25 @@ def map_piece(bnb_dir, src, kind, Image):
     uniq = sorted(canvases)
     ims = [canvases[i].crop((x0, y0, x1, y1)) for i in uniq]
     info = {'w': x1 - x0, 'h': y1 - y0}
-    if kind == 'anim' and len(uniq) > 1:
+    if animate and len(uniq) > 1:
         info['anim'] = {'frames': [uniq.index(i) for i in order], 'frame_ms': ms}
     return ims, info
 
 
-def build_map(bnb_dir, out_dir, Image):
-    """지형 조각을 한 장(map.png)에 모으고 Phaser 아틀라스 JSON(map.json, frames 키: '이름:번호')을 쓴다.
-    바닥 조각은 가장자리 1px 을 바깥으로 늘려(extrude) 확대해 그릴 때 이음매가 보이지 않게 한다."""
-    pieces, cells = {}, []
-    for name, (src, kind) in MAP.items():
-        ims, info = map_piece(bnb_dir, src, kind, Image)
-        info['frames'] = len(ims)
-        pieces[name] = info
-        for i, im in enumerate(ims):
-            cells.append((f'{name}:{i}', im, kind in ('ground', 'canal')))
+def pack_atlas(cells, sheet_w, Image):
+    """(키, 그림, 늘리기) 목록을 한 장에 줄줄이 담고 Phaser 아틀라스(JSON hash) frames 를 돌려준다.
+    늘리기(extrude): 가장자리 1px 을 바깥으로 늘려 확대해 그릴 때 이음매가 보이지 않게 한다."""
     pad = 2
     x = y = row_h = 0
     placed = []
     for key, im, extrude in cells:
         w, h = im.width + pad * 2, im.height + pad * 2
-        if x + w > MAP_SHEET_W:
+        if x + w > sheet_w:
             x, y, row_h = 0, y + row_h, 0
         placed.append((key, im, extrude, x + pad, y + pad))
         x += w
         row_h = max(row_h, h)
-    sheet = Image.new('RGBA', (MAP_SHEET_W, y + row_h), (0, 0, 0, 0))
+    sheet = Image.new('RGBA', (sheet_w, y + row_h), (0, 0, 0, 0))
     frames = {}
     for key, im, extrude, px, py in placed:
         if extrude:
@@ -211,10 +230,56 @@ def build_map(bnb_dir, out_dir, Image):
             sheet.paste(im, (px, py))
         frames[key] = {'frame': {'x': px, 'y': py, 'w': im.width, 'h': im.height}, 'rotated': False, 'trimmed': False,
                        'spriteSourceSize': {'x': 0, 'y': 0, 'w': im.width, 'h': im.height}, 'sourceSize': {'w': im.width, 'h': im.height}}
-    sheet.save(os.path.join(out_dir, 'map.png'), optimize=True)
-    with open(os.path.join(out_dir, 'map.json'), 'w', encoding='utf-8') as f:
-        json.dump({'frames': frames, 'meta': {'image': 'map.png', 'size': {'w': sheet.width, 'h': sheet.height}, 'scale': 1},
+    return sheet, frames
+
+
+def write_atlas(out_dir, name, sheet, frames, pieces):
+    sheet.save(os.path.join(out_dir, f'{name}.png'), optimize=True)
+    with open(os.path.join(out_dir, f'{name}.json'), 'w', encoding='utf-8') as f:
+        json.dump({'frames': frames, 'meta': {'image': f'{name}.png', 'size': {'w': sheet.width, 'h': sheet.height}, 'scale': 1},
                    'pieces': pieces}, f, ensure_ascii=False, indent=1)
+
+
+def build_map(bnb_dir, out_dir, Image):
+    """지형 조각을 한 장(map.png)에 모으고 Phaser 아틀라스 JSON(map.json, frames 키: '이름:번호')을 쓴다.
+    바닥 조각은 가장자리를 늘려(extrude) 확대해 그릴 때 이음매가 보이지 않게 한다."""
+    pieces, cells = {}, []
+    for name, (src, kind) in MAP.items():
+        ims, info = map_piece(bnb_dir, src, kind, Image)
+        info['frames'] = len(ims)
+        pieces[name] = info
+        for i, im in enumerate(ims):
+            cells.append((f'{name}:{i}', im, kind in ('ground', 'canal')))
+    sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
+    write_atlas(out_dir, 'map', sheet, frames, pieces)
+    return len(pieces), sheet.size
+
+
+def build_fx(bnb_dir, out_dir, Image):
+    """전투 연출 그림을 한 장(fx.png)에 모은다. frames 키: '이름:번호'.
+    pieces: anim 은 {w, h, frames, anim{frames, frame_ms}}, glyphs 는 {frames, sizes[[w, h]...]}"""
+    pieces, cells = {}, []
+    for name, (src, kind, order, ms) in FX.items():
+        frames, anims = atlas_frames(os.path.join(bnb_dir, '2d', src), Image)
+        if kind == 'glyphs':
+            ims = [frames[i][0] for i in sorted(frames)]
+            info = {'sizes': [[im.width, im.height] for im in ims]}
+        else:
+            if order is None:
+                if anims:
+                    a = max(anims, key=lambda x: len(x['frames']))
+                    order = [i for i in a['frames'] if i in frames]
+                    ms = [m or 100 for m in a['frame_ms']][:len(order)]
+                else:
+                    order = sorted(frames)
+                    ms = [80] * len(order)
+            ims, info = align_frames(frames, order, ms, True, Image)
+        info['frames'] = len(ims)
+        pieces[name] = info
+        for i, im in enumerate(ims):
+            cells.append((f'{name}:{i}', im, False))
+    sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
+    write_atlas(out_dir, 'fx', sheet, frames, pieces)
     return len(pieces), sheet.size
 
 
@@ -371,13 +436,16 @@ def build(hub_dir, bnb_dir, out_dir):
 
     # 2) 보드 지형
     n_map, map_size = build_map(bnb_dir, out_dir, Image)
+    # 3) 전투 연출
+    n_fx, fx_size = build_fx(bnb_dir, out_dir, Image)
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
                    'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS),
-                   'map': {name: src for name, (src, _) in MAP.items()}}, f, ensure_ascii=False, indent=1)
+                   'map': {name: src for name, (src, _) in MAP.items()},
+                   'fx': {name: src for name, (src, *_) in FX.items()}}, f, ensure_ascii=False, indent=1)
     print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, '
-          f'map pieces {n_map} ({map_size[0]}x{map_size[1]})')
+          f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]})')
 
 
 if __name__ == '__main__':
