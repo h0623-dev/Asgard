@@ -457,7 +457,6 @@ export class BattleScene extends Phaser.Scene {
       .setStrokeStyle(Math.max(2, 3 * u), WHITE, 0.95);
     const hero = sprite(heroChar, heroX, feet, heroScale);
     group.add([base, hero]);
-    this.tweens.add({ targets: hero, y: feet - 4 * u, duration: 460, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     const tag = this.label(heroX, feet + 17 * u, CHARACTERS[heroChar].name, 12, '#ffffff');
     group.add(tag);
 
