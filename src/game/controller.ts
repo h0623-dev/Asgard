@@ -16,6 +16,8 @@ export class GameController {
   state: GameState;
   battle: Battle;
   buyMode: BuyMode = 1;
+  /** 시작 화면 등에서 시뮬레이션 정지 */
+  paused = true;
   private rng = createRng(Date.now() & 0xffffffff);
   private acc = 0;
   private sinceSave = 0;
@@ -28,6 +30,7 @@ export class GameController {
 
   /** 실시간 delta(초)를 받아 고정 스텝으로 시뮬레이션을 진행한다. */
   advance(deltaSec: number): void {
+    if (this.paused) return;
     this.acc += Math.min(deltaSec, 0.25);
     while (this.acc >= SIM_STEP) {
       step(this.state, this.battle, SIM_STEP, this.rng);

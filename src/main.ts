@@ -6,6 +6,7 @@ import { localSaveStorage } from './platform/storage';
 import { mountHud } from './ui/hud';
 import { mountPanel } from './ui/panel';
 import { showModal } from './ui/modal';
+import { runBootSequence } from './ui/boot';
 import { formatDuration, formatNumber } from './core/format';
 
 const ctrl = new GameController(localSaveStorage);
@@ -45,9 +46,15 @@ function offerOfflineReward(): void {
   // 같은 시간에 대해 중복 지급되지 않도록 기준 시각을 즉시 갱신
   ctrl.save();
 }
-offerOfflineReward();
+let started = false;
+runBootSequence(document.getElementById('boot')!).then(() => {
+  started = true;
+  ctrl.paused = false;
+  offerOfflineReward();
+});
 
 document.addEventListener('visibilitychange', () => {
+  if (!started) return;
   if (document.visibilityState === 'hidden') ctrl.save();
   else offerOfflineReward();
 });

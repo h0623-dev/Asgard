@@ -5,14 +5,36 @@
 export const GAME_TITLE = '아스가르드 디펜스 (가제)';
 export const GAME_VERSION = '0.1.0';
 
-/** NEXON Replay 랩 트랙에서 발급받은 콘텐츠 고유번호 */
+// ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
+
+/** 발급받은 콘텐츠 고유번호. 하이픈까지 그대로 한 줄로 표기해야 하며 줄이거나 바꿀 수 없다. */
 export const CONTENT_ID = 'RL-26G-BH-ZC251-5';
+/**
+ * 화면 표기용. 가이드의 형식 예시("REPLAY No. RL-26G-BH-1A1AA-0")를 따른다.
+ * TODO: '콘텐츠 고유번호 표기 가이드'(replay.nexon.com) 원문으로 최종 확인.
+ */
+export const CONTENT_ID_LABEL = `REPLAY No. ${CONTENT_ID}`;
+
+/** 출처 표기(국문/영문) — 가이드 문구 그대로. 게임 시작 화면 + 스토어 설명란 필수 */
+export const SOURCE_NOTICE_KO =
+  '본 게임은 ㈜넥슨코리아의 IP를 활용하여 제작된 2차 창작물이며, ㈜넥슨코리아의 공식적인 입장을 대변하지 않습니다.';
+export const SOURCE_NOTICE_EN =
+  "This game is a derivative work based on NEXON Korea Corporation's IP and does not represent the official position of NEXON Korea Corporation.";
 
 /**
- * IP 권리 표기 문구.
- * TODO: 랩 트랙 가이드(노션)의 공식 표기 문구로 교체할 것. 임의 문구를 쓰지 말 것.
+ * 저작권 표기 — 인게임 설정/정보 화면 + 스토어 설명란 필수.
+ * TODO: 발행연도(정식 공개 연도)와 창작자명(신청 명의)을 입력할 것.
  */
-export const IP_CREDIT_TEXT = '[IP 권리 표기 문구 — 랩 트랙 가이드 확인 후 입력]';
+export const COPYRIGHT_YEAR = '[발행연도]';
+export const CREATOR_NAME = '[창작자명 또는 법인명]';
+export const COPYRIGHT_TEXT = `© ${COPYRIGHT_YEAR} NEXON Korea Corporation & ${CREATOR_NAME} All Rights Reserved.`;
+
+/**
+ * NEXON REPLAY BI 이미지 경로(public/ 기준). 공식 파일(https://nexon.link/11z)만, 변형 없이 사용.
+ * null이면 자리표시 박스를 그린다. 게임 시작 화면에서 2초 이상 노출해야 한다.
+ */
+export const BI_IMAGE_URL: string | null = null;
+export const BI_MIN_DISPLAY_MS = 2200;
 
 /** 저장 데이터 키 / 버전 */
 export const SAVE_KEY = 'asgard-idle-defense/save';

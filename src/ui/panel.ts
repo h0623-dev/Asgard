@@ -8,7 +8,7 @@ import { formatDuration, formatNumber } from '../core/format';
 import { HEROES, type HeroDef } from '../data/heroes';
 import { UPGRADES, type UpgradeId } from '../data/upgrades';
 import { THEME } from '../data/theme';
-import { CONTENT_ID, GAME_TITLE, GAME_VERSION, IP_CREDIT_TEXT } from '../config';
+import { CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, GAME_VERSION, SOURCE_NOTICE_KO } from '../config';
 import { el, setText } from './dom';
 
 type Tab = 'heroes' | 'upgrades' | 'info';
@@ -160,8 +160,9 @@ function infoSection(list: HTMLElement, ctrl: GameController): Row {
     el('div', { class: 'info-card' },
       el('div', { class: 'title' }, GAME_TITLE),
       el('div', { class: 'kv' }, el('span', {}, '버전'), el('span', {}, GAME_VERSION)),
-      el('div', { class: 'kv' }, el('span', {}, '콘텐츠 고유번호'), el('span', { class: 'mono' }, CONTENT_ID)),
-      el('div', { class: 'credit' }, IP_CREDIT_TEXT),
+      el('div', { class: 'kv' }, el('span', {}, '콘텐츠 고유번호'), el('span', { class: 'mono' }, CONTENT_ID_LABEL)),
+      el('div', { class: 'credit' }, SOURCE_NOTICE_KO),
+      el('div', { class: 'credit' }, COPYRIGHT_TEXT),
     ),
     el('div', { class: 'info-card' }, el('div', { class: 'title' }, '기록'), stats),
     reset,

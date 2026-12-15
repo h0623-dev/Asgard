@@ -87,3 +87,19 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 .modal-actions { display: flex; gap: 8px; margin-top: 14px; }
 .modal-actions button { flex: 1; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 10px; font-weight: 800; }
 .modal-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* 시작 화면 (BI / 타이틀) */
+#boot { position: fixed; inset: 0; z-index: 200; background: #000; }
+#boot[hidden] { display: none; }
+.boot-screen { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+.bi-screen { background: #000; }
+.bi-image { max-width: 70%; max-height: 40%; object-fit: contain; }
+.bi-placeholder { width: 220px; height: 120px; border: 2px dashed #777; border-radius: 12px; display: grid; place-content: center; text-align: center; color: #ddd; font-weight: 800; letter-spacing: 1px; }
+.bi-placeholder small { display: block; margin-top: 6px; font-weight: 500; color: #999; letter-spacing: 0; }
+.title-screen { background: radial-gradient(circle at 50% 35%, #2d3b5e, #0f1420 70%); cursor: pointer; }
+.title-logo { font-size: 30px; font-weight: 900; text-align: center; text-shadow: 0 3px 0 #000; }
+.tap { margin-top: 36px; color: var(--muted); font-size: 15px; animation: blink 1.4s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.title-foot { position: absolute; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); text-align: center; }
+.content-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: #fff; }
+.source-notice { margin-top: 6px; font-size: 11px; line-height: 1.45; color: #c9d1e6; }
