@@ -99,7 +99,7 @@ export class Lobby {
     const box = el('div', { class: 'tab-play' });
     const p = this.p;
     this.yard ??= new LobbyYard();
-    this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]));
+    this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님');
     box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
     if (!this.online) {
