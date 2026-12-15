@@ -11,26 +11,45 @@
  * - 카트라이더 출신 설정(타키, 에리니, 리바스키, 디스오더, 노르테유 등)은 쓰지 않는다(약관상 다른 넥슨 IP).
  * - 넥슨 공식작, 후속작으로 오인될 표현을 피한다.
  */
-import type { HeroId } from './heroes';
+import type { CharacterId, Rarity } from './characters';
 import type { ChapterId, EnemyId } from './enemies';
-import type { UpgradeId } from './upgrades';
+import type { ItemId } from './items';
+import type { GearSlot } from './gear';
 
 export interface NameDesc { name: string; desc: string }
-export interface HeroTheme extends NameDesc { sprite: 'dao' | 'bazzi' | 'dizni' | 'marid' }
+export interface CharacterTheme extends NameDesc {
+  /** 특성 한 줄 */
+  trait: string;
+}
 
 export const THEME = {
-  /** 지키는 대상(성채 역할) */
-  fortressName: '마을 방벽',
-  heroes: {
-    // 근접 단일: 디지니는 "가끔 엄청난 괴력을 보인다"
-    warrior: { name: '디지니', desc: '가까이 온 적에게 괴력의 물풍선 한 방', sprite: 'dizni' },
-    // 원거리 연사: 배찌는 "발이 무척 빠르다", 물풍선과 바늘 쓰는 법을 잘 안다
-    archer: { name: '배찌', desc: '멀리 있는 적에게 재빠르게 연속 투척', sprite: 'bazzi' },
-    // 범위: 다오는 "물풍선을 한꺼번에 많이 놓는 데 강하다"
-    mage: { name: '다오', desc: '물풍선을 한꺼번에 던져 여러 적을 가둔다', sprite: 'dao' },
-    // 지원: 마리드는 "현장에서 친구의 힘을 믿고 일을 맡길 줄 안다"
-    priest: { name: '마리드', desc: '친구들을 응원하고 방벽을 보수한다', sprite: 'marid' },
-  } satisfies Record<HeroId, HeroTheme>,
+  /** 게임 안에서 부르는 파티 이름 */
+  partyName: '붐힐 수비대',
+  characters: {
+    dao: { name: '다오', desc: '물풍선을 한꺼번에 많이 놓는 데 강하다', trait: '물풍선 +1' },
+    bazzi: { name: '배찌', desc: '발이 무척 빠르다', trait: '이동 속도 +30%' },
+    uni: { name: '우니', desc: '귀여운 외모로 인기를 독차지한다', trait: '파티 골드 +15%' },
+    kephi: { name: '케피', desc: '겁이 많지만 우직하다', trait: '체력 +80%, 몬스터가 먼저 노린다' },
+    dizni: { name: '디지니', desc: '가끔 엄청난 괴력을 보인다', trait: '피해 +25%' },
+    marid: { name: '마리드', desc: '친구의 힘을 믿고 일을 맡긴다', trait: '파티 피해 +20%' },
+    sue: { name: '수', desc: '누구에게나 존댓말을 쓰는 울보', trait: '파티 초당 체력 3% 회복' },
+    ethi: { name: '에띠', desc: '붐힐마을 최고의 물폭탄 기술자', trait: '물줄기 +1, 심지 25% 빠름' },
+    mos: { name: '모스', desc: '기발한 생각으로 늘 무언가를 만든다', trait: '연쇄 폭발 피해 +60%' },
+    lodumani: { name: '로두마니', desc: '로두마니 해적단의 우두머리', trait: '물풍선 +1, 물줄기 +1' },
+  } satisfies Record<CharacterId, CharacterTheme>,
+  rarity: { common: '일반', rare: '희귀', legend: '전설' } satisfies Record<Rarity, string>,
+  items: {
+    damage: { name: '물풍선 위력', desc: '모든 물풍선 피해 +20%, 25레벨마다 2배' },
+    balloon: { name: '물풍선', desc: '한 번에 놓을 수 있는 물풍선 +1' },
+    power: { name: '물약', desc: '물줄기 길이 +1칸' },
+    fuse: { name: '짧은 심지', desc: '물풍선이 터지는 시간 6% 단축' },
+    speed: { name: '신발', desc: '이동 속도 +6%' },
+    gold: { name: '동전 주머니', desc: '골드 획득량 +10%' },
+  } satisfies Record<ItemId, NameDesc>,
+  gearSlots: { hat: '모자', outfit: '옷', trinket: '장신구' } satisfies Record<GearSlot, string>,
+  gearStat: { hat: '피해', outfit: '체력', trinket: '골드' } satisfies Record<GearSlot, string>,
+  gearGrades: ['일반', '고급', '희귀', '영웅', '전설'],
+  stageItems: { balloon: '물풍선 +1', power: '물줄기 +1', speed: '속도 업' },
   chapters: {
     harbor: { name: '붐힐 항구', desc: '대왕문어가 이끄는 문어해적단이 해변으로 몰려온다' },
     forest: { name: '포레스트', desc: '숲에서 땅을 울리며 대왕골렘이 굴러온다' },
@@ -55,12 +74,6 @@ export const THEME = {
     sancho: { name: '선인장산쵸', desc: '스스로를 가시왕 산쵸라고 부른다' },
     sandking: { name: '샌드킹', desc: '사막의 수호자' },
   } satisfies Record<EnemyId, NameDesc>,
-  upgrades: {
-    fortress: { name: '방벽 보강', desc: '마을 방벽 최대 내구도 +15%' },
-    gold: { name: '전리품 줍기', desc: '골드 획득량 +8%' },
-    crit: { name: '정조준', desc: '치명타 확률 +1% (최대 40%)' },
-    haste: { name: '물풍선 장전', desc: '공격 속도 +3% (최대 30회)' },
-  } satisfies Record<UpgradeId, NameDesc>,
 };
 
 /** 화면 표시용: ⚠ 표시(임시 이름 표식)를 뗀다 */

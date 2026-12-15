@@ -13,20 +13,20 @@ export interface EnemyDef {
   /** 몬스터 아틀라스 키 */
   sprite: string;
   hpMul: number;
-  /** 이동 속도(필드 단위/초) */
+  /** 이동 속도(칸/초) */
   speed: number;
   dmgMul: number;
   rewardMul: number;
-  /** 임시 도형 렌더 크기(필드 단위) */
+  /** 임시 도형 렌더 크기(칸 단위 반지름) */
   radius: number;
   boss?: boolean;
   color: number;
 }
 
-const basic = { hpMul: 1, speed: 11, dmgMul: 1, rewardMul: 1, radius: 2.6 };
-const fast = { hpMul: 0.7, speed: 16, dmgMul: 0.8, rewardMul: 1, radius: 2.4 };
-const tank = { hpMul: 1.7, speed: 7.5, dmgMul: 1.3, rewardMul: 1.5, radius: 3 };
-const boss = { hpMul: 14, speed: 4.5, dmgMul: 4, rewardMul: 15, radius: 5, boss: true };
+const basic = { hpMul: 1, speed: 0.9, dmgMul: 1, rewardMul: 1, radius: 0.4 };
+const fast = { hpMul: 0.7, speed: 1.4, dmgMul: 0.8, rewardMul: 1, radius: 0.36 };
+const tank = { hpMul: 1.8, speed: 0.65, dmgMul: 1.3, rewardMul: 1.5, radius: 0.46 };
+const boss = { hpMul: 16, speed: 0.55, dmgMul: 3, rewardMul: 12, radius: 1.2, boss: true };
 
 export const ENEMIES: readonly EnemyDef[] = [
   // 1장: 붐힐 항구 (문어해적단)
@@ -62,7 +62,7 @@ export interface ChapterDef {
   boss: EnemyId;
 }
 
-/** 10웨이브마다 다음 챕터, 4챕터를 돌면 처음으로(수치는 계속 상승) */
+/** 10스테이지마다 다음 장, 4장을 돌면 처음으로(수치는 계속 상승). 10번째 스테이지는 보스 */
 export const CHAPTERS: readonly ChapterDef[] = [
   { id: 'harbor', minions: ['pirate', 'pirateFast', 'pirateTank'], boss: 'octopus' },
   { id: 'forest', minions: ['pebble', 'lizard', 'stonehead'], boss: 'golem' },
@@ -70,8 +70,15 @@ export const CHAPTERS: readonly ChapterDef[] = [
   { id: 'desert', minions: ['kuo', 'monkey', 'sancho'], boss: 'sandking' },
 ];
 
-export const WAVES_PER_CHAPTER = 10;
+export const STAGES_PER_CHAPTER = 10;
 
-export function chapterOf(wave: number): ChapterDef {
-  return CHAPTERS[Math.floor((wave - 1) / WAVES_PER_CHAPTER) % CHAPTERS.length];
+export function chapterOf(stage: number): ChapterDef {
+  return CHAPTERS[Math.floor((stage - 1) / STAGES_PER_CHAPTER) % CHAPTERS.length];
 }
+
+/** 화면 표기: 스테이지 23 → "3-3" */
+export function stageLabel(stage: number): string {
+  return `${Math.floor((stage - 1) / STAGES_PER_CHAPTER) + 1}-${((stage - 1) % STAGES_PER_CHAPTER) + 1}`;
+}
+
+export const isBossStage = (stage: number) => stage % STAGES_PER_CHAPTER === 0;

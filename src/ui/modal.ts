@@ -1,6 +1,8 @@
 import { el } from './dom';
 
-export function showModal(title: string, body: string, actions: { label: string; primary?: boolean; onClick: () => void }[]): void {
+export interface ModalAction { label: string; primary?: boolean; onClick: () => void }
+
+export function showModal(title: string, body: string | Node, actions: ModalAction[]): void {
   const root = document.getElementById('modal-root')!;
   const box = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' },
     el('div', { class: 'modal-title' }, title),

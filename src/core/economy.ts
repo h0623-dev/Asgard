@@ -1,7 +1,11 @@
-import { heroLevelCost, upgradeCost } from './balance';
+/** 골드/보석/환생 재화로 하는 모든 구매 */
+import { characterLevelCost, itemCost, rebirthStarsFor, REBIRTH_MIN_STAGE } from './balance';
 import type { GameState } from './state';
-import type { HeroId } from '../data/heroes';
-import { UPGRADE_BY_ID, type UpgradeId } from '../data/upgrades';
+import { ITEM_BY_ID, ITEM_IDS, type ItemId } from '../data/items';
+import {
+  CHARACTERS, CHARACTER_BY_ID, CHARACTER_IDS, MAX_STAR, PARTY_SIZE, RARITY_RATE, SHARDS_FOR_NEXT_STAR, STARTER_CHARACTERS,
+  SUMMON_COST_1, SUMMON_COST_10, type CharacterId, type Rarity,
+} from '../data/characters';
 
 export type BuyMode = 1 | 10 | 'max';
 
@@ -32,29 +36,114 @@ function quote(level: number, mode: BuyMode, gold: number, costAt: (lv: number) 
   return { levels, cost, nextCost, maxed };
 }
 
-export function quoteHero(state: GameState, id: HeroId, mode: BuyMode): Quote {
-  const level = state.heroLevels[id];
-  // 영입(Lv0→1)은 항상 1레벨 단위
-  if (level === 0) return quote(0, 1, state.gold, (lv) => heroLevelCost(id, lv), 1);
-  return quote(level, mode, state.gold, (lv) => heroLevelCost(id, lv));
+// ── 크아 아이템 강화 ─────────────────────────────
+export function quoteItem(state: GameState, id: ItemId, mode: BuyMode): Quote {
+  return quote(state.items[id], mode, state.gold, (lv) => itemCost(id, lv), ITEM_BY_ID[id].maxLevel);
 }
 
-export function quoteUpgrade(state: GameState, id: UpgradeId, mode: BuyMode): Quote {
-  return quote(state.upgrades[id], mode, state.gold, (lv) => upgradeCost(id, lv), UPGRADE_BY_ID[id].maxLevel);
-}
-
-export function buyHero(state: GameState, id: HeroId, mode: BuyMode): boolean {
-  const q = quoteHero(state, id, mode);
+export function buyItem(state: GameState, id: ItemId, mode: BuyMode): boolean {
+  const q = quoteItem(state, id, mode);
   if (q.levels <= 0 || q.cost > state.gold) return false;
   state.gold -= q.cost;
-  state.heroLevels[id] += q.levels;
+  state.items[id] += q.levels;
   return true;
 }
 
-export function buyUpgrade(state: GameState, id: UpgradeId, mode: BuyMode): boolean {
-  const q = quoteUpgrade(state, id, mode);
+// ── 캐릭터 ─────────────────────────────────────
+export function quoteLevel(state: GameState, id: CharacterId, mode: BuyMode): Quote {
+  return quote(state.roster[id].level, mode, state.gold, (lv) => characterLevelCost(id, lv));
+}
+
+export function buyLevel(state: GameState, id: CharacterId, mode: BuyMode): boolean {
+  if (!state.roster[id].owned) return false;
+  const q = quoteLevel(state, id, mode);
   if (q.levels <= 0 || q.cost > state.gold) return false;
   state.gold -= q.cost;
-  state.upgrades[id] += q.levels;
+  state.roster[id].level += q.levels;
   return true;
 }
+
+export function canStarUp(state: GameState, id: CharacterId): boolean {
+  const c = state.roster[id];
+  return c.owned && c.star < MAX_STAR && c.shards >= SHARDS_FOR_NEXT_STAR[c.star];
+}
+
+export function starUp(state: GameState, id: CharacterId): boolean {
+  if (!canStarUp(state, id)) return false;
+  const c = state.roster[id];
+  c.shards -= SHARDS_FOR_NEXT_STAR[c.star];
+  c.star += 1;
+  return true;
+}
+
+/** 파티 넣기/빼기. 마지막 한 명은 뺄 수 없다 */
+export function togglePartyMember(state: GameState, id: CharacterId): boolean {
+  const at = state.party.indexOf(id);
+  if (at >= 0) {
+    if (state.party.length <= 1) return false;
+    state.party.splice(at, 1);
+    return true;
+  }
+  if (!state.roster[id].owned || state.party.length >= PARTY_SIZE) return false;
+  state.party.push(id);
+  return true;
+}
+
+// ── 뽑기 ───────────────────────────────────────
+export interface SummonResult { id: CharacterId; isNew: boolean }
+
+/** 공개용 확률표: 캐릭터별 확률 */
+export function summonRates(): { id: CharacterId; rarity: Rarity; rate: number }[] {
+  return CHARACTERS.map((c) => {
+    const sameTier = CHARACTERS.filter((x) => x.rarity === c.rarity).length;
+    return { id: c.id, rarity: c.rarity, rate: RARITY_RATE[c.rarity] / sameTier };
+  });
+}
+
+export function summon(state: GameState, count: 1 | 10, rng: () => number): SummonResult[] | null {
+  const cost = count === 10 ? SUMMON_COST_10 : SUMMON_COST_1;
+  if (state.gems < cost) return null;
+  state.gems -= cost;
+  const rates = summonRates();
+  const results: SummonResult[] = [];
+  for (let n = 0; n < count; n++) {
+    let roll = rng();
+    let pickId = rates[rates.length - 1].id;
+    for (const r of rates) {
+      if (roll < r.rate) { pickId = r.id; break; }
+      roll -= r.rate;
+    }
+    const c = state.roster[pickId];
+    const isNew = !c.owned;
+    if (isNew) {
+      c.owned = true;
+      if (state.party.length < PARTY_SIZE) state.party.push(pickId);
+    } else c.shards += 1;
+    results.push({ id: pickId, isNew });
+  }
+  state.stats.summons += count;
+  return results;
+}
+
+// ── 환생 ───────────────────────────────────────
+export const canRebirth = (state: GameState) => state.highestStage >= REBIRTH_MIN_STAGE;
+
+/**
+ * 처음 스테이지부터 다시 시작하는 대신 환생 별을 받는다.
+ * 초기화: 스테이지, 골드, 아이템 강화, 캐릭터 레벨. 유지: 캐릭터(보유·별·조각), 장비, 보석, 환생 별.
+ */
+export function rebirth(state: GameState): number {
+  if (!canRebirth(state)) return 0;
+  const stars = rebirthStarsFor(state.highestStage);
+  state.rebirthStars += stars;
+  state.rebirths += 1;
+  state.stage = 1;
+  state.highestStage = 1;
+  state.autoAdvance = true;
+  state.gold = 0;
+  for (const id of ITEM_IDS) state.items[id] = 0;
+  for (const id of CHARACTER_IDS) state.roster[id].level = 1;
+  return stars;
+}
+
+export { CHARACTER_BY_ID, STARTER_CHARACTERS };

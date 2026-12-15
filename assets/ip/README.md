@@ -6,7 +6,7 @@
 | 위치 | 내용 | git |
 | --- | --- | --- |
 | `assets/ip/raw/boomhill/` | 세계관 문서, 샘플 키트 원본, 형식 문서, LICENSE | 제외 |
-| `public/boomhill/` | 게임이 읽는 가공본(캐릭터 시트, 몬스터 아틀라스, 효과, 타일) | 제외 |
+| `public/boomhill/` | 게임이 읽는 가공본(캐릭터 시트 10명, 초상화, 아이콘, 몬스터 아틀라스, 효과, 타일) | 제외 |
 | `.cache/boomhill/` | 공식 저장소 sparse clone 캐시 | 제외 |
 | `public/bi/` | NEXON REPLAY BI 공식 파일 (https://nexon.link/11z, 직접 받아서 넣기). 변형 없이 사용 | 파일 넣은 뒤 결정 |
 
@@ -16,7 +16,9 @@
 
 1. 몬스터: `scripts/boomhill/build_assets.py` 의 `MONSTERS` 에 원본 그림 id(`2d/070_monster/…`)를 넣고, `src/data/enemies.ts` 의 `sprite` 키와 맞춥니다.
 2. 캐릭터·효과·타일: `KIT_FILES` 에 샘플 키트 이름을 추가합니다.
-3. 이름과 설명: `src/data/theme.ts`. 세계관에 없는 이름은 ⚠ 를 붙여 임시 이름임을 표시합니다.
-4. `npm run assets` 를 다시 실행합니다.
-5. 표기: `src/config.ts`의 `COPYRIGHT_YEAR`, `CREATOR_NAME`, `BI_IMAGE_URL`, `GAME_TITLE`
+   샘플 키트에 없는 캐릭터는 `BOMBERS` 에 `게임 id: 원본 코드(C00~)` 를 넣으면 `2d/020_bomber` 의 부위 레이어(A→B→C, 부위마다 Static→Adjust)를 키트와 같은 형식으로 합성합니다. id 는 `src/data/characters.ts` 와 같아야 합니다.
+3. 아이콘(강화 아이템, 장비 슬롯×등급): `ICONS` 에 원본 그림 경로를 넣습니다(첫 프레임만 씀).
+4. 이름과 설명: `src/data/theme.ts`. 세계관에 없는 이름은 ⚠ 를 붙여 임시 이름임을 표시합니다.
+5. `npm run assets` 를 다시 실행합니다.
+6. 표기: `src/config.ts`의 `COPYRIGHT_YEAR`, `CREATOR_NAME`, `BI_IMAGE_URL`, `GAME_TITLE`
    - 게임명은 넥슨 공식작이나 후속작으로 오인되지 않게 짓습니다.

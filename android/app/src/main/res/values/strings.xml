@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">붐힐마을 수비대</string>
-    <string name="title_activity_main">붐힐마을 수비대</string>
-    <string name="package_name">com.example.boomhilldefense</string>
-    <string name="custom_url_scheme">com.example.boomhilldefense</string>
+    <string name="app_name">붐힐 물풍선 키우기</string>
+    <string name="title_activity_main">붐힐 물풍선 키우기</string>
+    <string name="package_name">com.example.boomhillballoon</string>
+    <string name="custom_url_scheme">com.example.boomhillballoon</string>
 </resources>
