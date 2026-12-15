@@ -741,6 +741,8 @@ export class BoardScene extends Phaser.Scene {
     this.syncTraps(view.traps);
     this.setWeather(view.weather);
     this.turnSeat = view.phase === 'ended' ? -1 : view.turn;
+    // 연출이 끝나면 차례인 말을 따라간다(다시 접속했을 때도)
+    this.followSeat = -1;
   }
 
   setTurn(seat: number): void {
