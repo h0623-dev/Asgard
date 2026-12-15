@@ -24,7 +24,7 @@ export function mountPanel(root: HTMLElement, ctrl: GameController): () => void 
   // ── 탭 & 구매 배수 ──
   const tabs: Record<Tab, HTMLButtonElement> = {
     heroes: el('button', { class: 'tab', type: 'button' }, '영웅'),
-    upgrades: el('button', { class: 'tab', type: 'button' }, THEME.fortressName + ' 강화'),
+    upgrades: el('button', { class: 'tab', type: 'button' }, '방벽 강화'),
     info: el('button', { class: 'tab', type: 'button' }, '정보'),
   };
   const modes: [BuyMode, string][] = [[1, 'x1'], [10, 'x10'], ['max', 'MAX']];
@@ -95,7 +95,7 @@ function heroRow(list: HTMLElement, ctrl: GameController, def: HeroDef): Row {
   const lv = el('span', { class: 'lv' });
   const stat = el('div', { class: 'stat' });
   const buy = buyButton(() => { if (buyHero(ctrl.state, def.id, ctrl.buyMode)) ctrl.emit(); });
-  const badge = el('div', { class: 'badge' });
+  const badge = el('div', { class: 'badge', 'data-hero': THEME.heroes[def.id].sprite });
   badge.style.background = hex(def.color);
   list.append(el('div', { class: 'row' },
     badge,
@@ -178,4 +178,13 @@ function infoSection(list: HTMLElement, ctrl: GameController): Row {
       );
     },
   };
+}
+
+/** 붐힐 에셋이 있으면 영웅 아이콘을 캐릭터 얼굴(정면 첫 프레임)로 바꾼다 */
+export function showHeroPortraits(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('.badge[data-hero]').forEach((badge) => {
+    badge.classList.add('portrait');
+    badge.style.background = ''; // 인라인 단색 배경(shorthand)이 위치/크기를 덮지 않게 비운다
+    badge.style.backgroundImage = `url(boomhill/kit/characters/${badge.dataset.hero}.png)`;
+  });
 }

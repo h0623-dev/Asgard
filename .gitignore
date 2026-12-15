@@ -14,3 +14,6 @@ android/.idea/
 *.jks
 # 넥슨 랩 트랙 원본 자료(재배포 금지 가능성) — 로컬에만 보관
 assets/ip/raw/
+# 붐힐마을 에셋(재배포 금지): scripts/boomhill/fetch.sh 로 받는다
+public/boomhill/
+.cache/

@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "android:sync": "npm run build && cap sync android",
-    "android:open": "cap open android"
+    "android:open": "cap open android",
+    "assets": "bash scripts/boomhill/fetch.sh"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

@@ -2,9 +2,10 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameController } from './game/controller';
 import { BattleScene } from './game/BattleScene';
+import { probeArt } from './game/art';
 import { localSaveStorage } from './platform/storage';
 import { mountHud } from './ui/hud';
-import { mountPanel } from './ui/panel';
+import { mountPanel, showHeroPortraits } from './ui/panel';
 import { showModal } from './ui/modal';
 import { runBootSequence } from './ui/boot';
 import { formatDuration, formatNumber } from './core/format';
@@ -22,17 +23,38 @@ setInterval(() => {
   if (panelDirty) { updatePanel(); panelDirty = false; }
 }, 100);
 
-new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'field',
-  backgroundColor: '#1b2540',
-  scale: { mode: Phaser.Scale.RESIZE, width: '100%', height: '100%' },
-  render: { antialias: true },
-  scene: [],
-  callbacks: {
-    postBoot: (game) => game.scene.add('battle', BattleScene, true, { ctrl }),
-  },
-});
+/**
+ * 전투 캔버스는 기기 픽셀 해상도로 그리고(zoom = 1/dpr), CSS 크기는 #field 에 맞춘다.
+ * 고해상도 휴대폰에서도 도트 그림과 글자가 흐려지지 않게 하기 위함.
+ */
+async function startBattle(): Promise<void> {
+  const field = document.getElementById('field')!;
+  const art = await probeArt();
+  if (art) showHeroPortraits(document.getElementById('panel')!);
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const size = () => [Math.max(1, Math.round(field.clientWidth * dpr)), Math.max(1, Math.round(field.clientHeight * dpr))] as const;
+  const [w, h] = size();
+  const game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: field,
+    width: w,
+    height: h,
+    backgroundColor: art ? '#5e9c45' : '#1b2540',
+    scale: { mode: Phaser.Scale.NONE, zoom: 1 / dpr },
+    render: { smoothPixelArt: true },
+    scene: [],
+    callbacks: {
+      postBoot: (g) => g.scene.add('battle', BattleScene, true, { ctrl, art }),
+    },
+  });
+  // 개발 확인용: ?debug 로 열면 콘솔에서 window.__game 으로 접근
+  if (new URLSearchParams(location.search).has('debug')) (window as unknown as { __game: Phaser.Game }).__game = game;
+  new ResizeObserver(() => {
+    const [nw, nh] = size();
+    if (nw !== game.scale.width || nh !== game.scale.height) game.scale.resize(nw, nh);
+  }).observe(field);
+}
+void startBattle();
 
 // ── 방치 보상 ──
 function offerOfflineReward(): void {

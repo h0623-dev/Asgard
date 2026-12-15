@@ -2,7 +2,7 @@
  * 밸런스 공식 모음. 수치 튜닝은 이 파일과 src/data/* 에서만 한다.
  */
 import { HERO_BY_ID, type HeroId } from '../data/heroes';
-import { ENEMIES, ENEMY_BY_ID, type EnemyDef } from '../data/enemies';
+import { ENEMY_BY_ID, WAVES_PER_CHAPTER, chapterOf, type EnemyDef } from '../data/enemies';
 import { UPGRADE_BY_ID, type UpgradeId } from '../data/upgrades';
 
 /** 적이 멈춰서 성채를 공격하는 위치(필드 x) */
@@ -11,7 +11,7 @@ export const WALL_X = 12;
 export const SPAWN_X = 100;
 export const SPAWN_INTERVAL = 0.85;
 export const ENEMY_ATTACK_INTERVAL = 1.0;
-export const BOSS_EVERY = 10;
+export const BOSS_EVERY = WAVES_PER_CHAPTER;
 export const CRIT_MULTIPLIER = 2.5;
 
 // ── 적 ──────────────────────────────────────────────
@@ -21,14 +21,19 @@ export const enemyBaseReward = (wave: number) => 1.5 * Math.pow(1.135, wave - 1)
 
 export const isBossWave = (wave: number) => wave % BOSS_EVERY === 0;
 
-/** 웨이브 구성(스폰 순서대로의 적 종류) — 결정적(deterministic) */
+/**
+ * 웨이브 구성(스폰 순서대로의 적 종류). 결정적(deterministic)이다.
+ * 챕터 안에서 기본형으로 시작해 3웨이브부터 빠른 적, 6웨이브부터 단단한 적이 섞인다.
+ */
 export function waveComposition(wave: number): EnemyDef[] {
-  const pool = ENEMIES.filter((e) => !e.boss && e.minWave <= wave);
+  const ch = chapterOf(wave);
+  const inChapter = ((wave - 1) % WAVES_PER_CHAPTER) + 1;
+  const pool = ch.minions.slice(0, inChapter >= 6 ? 3 : inChapter >= 3 ? 2 : 1).map((id) => ENEMY_BY_ID[id]);
   const boss = isBossWave(wave);
   const count = boss ? 6 : Math.min(6 + Math.floor((wave - 1) / 2), 18);
   const list: EnemyDef[] = [];
   for (let i = 0; i < count; i++) list.push(pool[(i * 7 + wave) % pool.length]);
-  if (boss) list.push(ENEMY_BY_ID.troll);
+  if (boss) list.push(ENEMY_BY_ID[ch.boss]);
   return list;
 }
 

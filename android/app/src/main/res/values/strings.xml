@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">아스가르드 디펜스</string>
-    <string name="title_activity_main">아스가르드 디펜스</string>
-    <string name="package_name">com.example.asgarddefense</string>
-    <string name="custom_url_scheme">com.example.asgarddefense</string>
+    <string name="app_name">붐힐마을 수비대</string>
+    <string name="title_activity_main">붐힐마을 수비대</string>
+    <string name="package_name">com.example.boomhilldefense</string>
+    <string name="custom_url_scheme">com.example.boomhilldefense</string>
 </resources>

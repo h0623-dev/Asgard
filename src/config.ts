@@ -2,7 +2,8 @@
  * 프로젝트 전역 설정.
  * 랩 트랙 관련 표기(콘텐츠 고유번호, IP 표기 문구)는 반드시 이 파일 한 곳에서만 관리한다.
  */
-export const GAME_TITLE = '아스가르드 디펜스 (가제)';
+/** TODO: 정식 게임명 확정. 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')은 피한다. */
+export const GAME_TITLE = '붐힐마을 수비대 (가제)';
 export const GAME_VERSION = '0.1.0';
 
 // ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
@@ -37,7 +38,7 @@ export const BI_IMAGE_URL: string | null = null;
 export const BI_MIN_DISPLAY_MS = 2200;
 
 /** 저장 데이터 키 / 버전 */
-export const SAVE_KEY = 'asgard-idle-defense/save';
+export const SAVE_KEY = 'boomhill-idle-defense/save';
 export const SAVE_VERSION = 1;
 
 /** 오프라인(방치) 보상 */
