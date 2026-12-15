@@ -2,6 +2,7 @@
 # 붐힐마을 공식 에셋 저장소(github.com/NEXON-REPLAY)에서 필요한 파일만 받아
 #  - public/boomhill/      게임이 읽는 에셋(캐릭터, 몬스터 아틀라스, 효과, 타일)
 #  - assets/ip/raw/        참고 자료(세계관 문서, 라이선스, 샘플 키트 원본)
+#  - public/bi/            NEXON REPLAY BI 로고(fetch_bi.sh)
 # 을 만든다. 둘 다 .gitignore 대상이다.
 #
 # ⚠️ NEXON REPLAY Lab Track 참가 승인을 받은 창작자만 이용할 수 있다. 재배포 금지.
@@ -36,3 +37,6 @@ cp -R "$CACHE/hub/sample-kit" "$RAW/sample-kit"
 cp -R "$CACHE/hub/docs" "$RAW/docs"
 cp "$CACHE/hub/LICENSE" "$CACHE/hub/NOTICE" "$CACHE/hub/README.md" "$RAW/"
 echo "완료: public/boomhill/, assets/ip/raw/boomhill/"
+
+# NEXON REPLAY BI(게임 시작 화면 필수 표기). 실패해도 나머지 에셋은 그대로 쓴다.
+bash "$ROOT/scripts/boomhill/fetch_bi.sh" || true

@@ -16,5 +16,7 @@ android/.idea/
 assets/ip/raw/
 # 붐힐마을 에셋(재배포 금지): scripts/boomhill/fetch.sh 로 받는다
 public/boomhill/
+# NEXON REPLAY BI 파일: scripts/boomhill/fetch_bi.sh 로 받는다 (저장소가 공개라 올리지 않음)
+public/bi/
 .cache/
 __pycache__/

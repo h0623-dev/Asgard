@@ -31,11 +31,14 @@ export const CREATOR_NAME = '[창작자명 또는 법인명]';
 export const COPYRIGHT_TEXT = `© ${COPYRIGHT_YEAR} NEXON Korea Corporation & ${CREATOR_NAME} All Rights Reserved.`;
 
 /**
- * NEXON REPLAY BI 이미지 경로(public/ 기준). 공식 파일(https://nexon.link/11z)만, 변형 없이 사용.
- * null이면 자리표시 박스를 그린다. 게임 시작 화면에서 2초 이상 노출해야 한다.
+ * NEXON REPLAY BI 이미지 경로(public/ 기준). `npm run assets`(scripts/boomhill/fetch_bi.sh)가
+ * 공식 zip(https://nexon.link/11z)의 가로형 흰색 로고를 비율 그대로 축소해 넣는다. 다른 변형 금지.
+ * 파일이 없으면 자리표시 박스를 그린다.
+ * 가이드: 게임 시작 화면에 2초 이상, 로고 너비 32px 이상(웹 최소 크기). 검은 배경에는 흰색 로고.
  */
-export const BI_IMAGE_URL: string | null = null;
-export const BI_MIN_DISPLAY_MS = 2200;
+export const BI_IMAGE_URL: string | null = 'bi/replay_bi_horizontal_white.png';
+/** 로고가 화면에 뜬 뒤부터 센다(로딩 시간 제외). */
+export const BI_MIN_DISPLAY_MS = 2500;
 
 /** 저장 데이터 키 / 버전 */
 export const SAVE_KEY = 'boomhill-idle-defense/save';

@@ -8,9 +8,11 @@
 | `assets/ip/raw/boomhill/` | 세계관 문서, 샘플 키트 원본, 형식 문서, LICENSE | 제외 |
 | `public/boomhill/` | 게임이 읽는 가공본(캐릭터 시트 10명, 초상화, 아이콘, 몬스터 아틀라스, 효과, 타일) | 제외 |
 | `.cache/boomhill/` | 공식 저장소 sparse clone 캐시 | 제외 |
-| `public/bi/` | NEXON REPLAY BI 공식 파일 (https://nexon.link/11z, 직접 받아서 넣기). 변형 없이 사용 | 파일 넣은 뒤 결정 |
+| `assets/ip/raw/bi/` | NEXON REPLAY BI zip 원본(가이드 PDF, 로고 4종, BI 영상) | 제외 |
+| `public/bi/` | 시작 화면용 가로형 흰색 로고(비율 그대로 1/5 축소만) | 제외 |
 
-모두 `npm run assets`(= `scripts/boomhill/fetch.sh`)로 다시 만들 수 있습니다.
+모두 `npm run assets`(= `scripts/boomhill/fetch.sh`, BI는 그 안의 `fetch_bi.sh`)로 다시 만들 수 있습니다.
+BI를 자동으로 못 받으면 https://nexon.link/11z 에서 zip을 받아 `.cache/boomhill/replay_bi.zip` 으로 저장하고 `bash scripts/boomhill/fetch_bi.sh` 를 실행합니다.
 
 ## 그림을 바꾸거나 추가하는 순서
 
