@@ -444,7 +444,6 @@ export class BattleScene extends Phaser.Scene {
       group.add(this.add.ellipse(x, y - soleLift(this.kit!.characters[char]) * MATE * u + u, 34 * u, 9 * u, 0x14280f, 0.3));
       const s = sprite(char, x, y, MATE * u);
       s.setTint(0xe8e8f0);
-      this.tweens.add({ targets: s, y: s.y - 3 * u, duration: 520 + i * 90, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
       return { sprite: s, char };
     });
     for (const m of mates) group.add(m.sprite);
