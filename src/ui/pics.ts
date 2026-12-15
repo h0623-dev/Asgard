@@ -35,16 +35,19 @@ function img(src: string, alt: string, onFail: () => void): HTMLImageElement {
 }
 
 /**
- * 캐릭터 얼굴(희귀도 테두리). seat 를 주면 그 자리(팀) 색으로 칠한 얼굴(1~3번 자리. 0번은 원본 빨강).
- * 팀 색 얼굴이 없는 예전 에셋이면 원본 얼굴을 쓴다.
+ * 캐릭터 얼굴(희귀도 테두리).
+ * - seat 를 주면(판 안) 그 자리(팀) 색으로 칠한 얼굴: 0번 원본 빨강, 1~3번 파랑·초록·노랑
+ * - 주지 않으면(로비) 캐릭터마다의 색(에셋 파이프라인 CHAR_COLOR)
+ * 색칠한 얼굴이 없는 예전 에셋이면 원본 얼굴을 쓴다.
  */
-export function portrait(id: CharId, size = 40, extra = '', seat = 0): HTMLElement {
+export function portrait(id: CharId, size = 40, extra = '', seat?: number): HTMLElement {
   const def = CHARACTERS[id];
   const box = el('div', { class: `pic face r-${def.rarity} ${extra}`, style: `--s:${size}px` });
   const fb = () => box.append(fallback(def.name.slice(0, 1), `c-${id}`));
   const plain = () => box.append(img(`${ART_BASE}kit/portraits/${id}.png`, def.name, fb));
+  const variant = seat === undefined ? 'own' : seat > 0 ? String(seat) : '';
   if (!artOk) fb();
-  else if (seat > 0) box.append(img(`${ART_BASE}kit/portraits/${id}_${seat}.png`, def.name, plain));
+  else if (variant) box.append(img(`${ART_BASE}kit/portraits/${id}_${variant}.png`, def.name, plain));
   else plain();
   return box;
 }

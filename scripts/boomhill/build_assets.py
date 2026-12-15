@@ -44,6 +44,19 @@ SHEET_COLUMNS = 8
 # 팀 색 픽셀 (r,g,b)는 가장 밝은 값 hi, 가장 어두운 값 lo 로 lo + (hi-lo)*색/255 가 된다
 # (빨강 255,0,0 -> 색 그대로, 밝은 반사광은 흰빛, 그늘은 어둡게). 게임(src/game/art.ts)도 같은 식을 쓴다.
 TEAM_TINT = [None, (40, 110, 255), (30, 185, 60), (255, 200, 0)]
+# 판 밖(로비의 캐릭터 목록·팀·뽑기)에서 쓰는 캐릭터마다의 색. None = 원본(빨강). 얼굴만 만든다(portraits/{id}_own.png)
+CHAR_COLOR = {
+    'dao': (40, 110, 255),       # 파랑
+    'bazzi': None,               # 빨강
+    'dizni': (255, 105, 180),    # 분홍
+    'marid': (30, 185, 60),      # 초록
+    'uni': (255, 200, 0),        # 노랑
+    'kephi': (150, 70, 230),     # 보라
+    'sue': (40, 190, 240),       # 하늘
+    'mos': (255, 130, 20),       # 주황
+    'ethi': (40, 210, 170),      # 민트
+    'lodumani': (85, 85, 100),   # 검정
+}
 
 # 아이콘: 이름 -> 원본 그림(첫 프레임만 쓴다)
 ICONS = {
@@ -460,16 +473,20 @@ def build(hub_dir, bnb_dir, out_dir):
         kit_out['characters'][cid] = meta
         face, face_team = portrait(sheet, meta, Image, team)
         face.save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}.png'), optimize=True)
-        for seat, tint in enumerate(TEAM_TINT):
-            if not tint:
-                continue
-            px, mk = face.load(), face_team.load()
+
+        def paint(tint):
             out = face.copy()
-            po = out.load()
+            if not tint:
+                return out
+            px, mk, po = face.load(), face_team.load(), out.load()
             for y in range(face.height):
                 for x in range(face.width):
                     po[x, y] = team_color(px[x, y], mk[x, y], tint)
-            out.save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}_{seat}.png'), optimize=True)
+            return out
+        for seat, tint in enumerate(TEAM_TINT):
+            if tint:
+                paint(tint).save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}_{seat}.png'), optimize=True)
+        paint(CHAR_COLOR.get(cid)).save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}_own.png'), optimize=True)
 
     # 1-3) 아이콘(첫 프레임)
     os.makedirs(os.path.join(out_dir, 'kit', 'icons'), exist_ok=True)
