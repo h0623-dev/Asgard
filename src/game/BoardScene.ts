@@ -3,16 +3,18 @@
  *
  * - 붐힐마을 에셋(public/boomhill/, `npm run assets`)이 있으면 스프라이트로, 없으면 도형으로 그린다.
  * - 캔버스는 기기 픽셀 해상도(board-game.ts). 한 칸 = cell px, 붐힐 원본 한 칸(40px) 대비 배율 = S.
+ * - 칸은 떨어진 발판으로 그리고, 이어진 칸 사이에만 길(다리)을 놓아 갈림길이 한눈에 보이게 한다.
  * - 애니메이션 Promise는 트윈이 끊겨도(화면 크기 변경 등) 정해진 시간 뒤에는 반드시 끝난다.
  */
 import Phaser from 'phaser';
-import { BOARDS, MONSTERS, type Board, type CharId, type Tile } from '../shared/data.ts';
+import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile } from '../shared/data.ts';
 import type { GameView, Trap } from '../shared/rules.ts';
+import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, wait } from '../ui/theme.ts';
-import { MONSTER_ATLAS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, type Kit } from './art.ts';
+import { iconKey, kitKey, kitOrigin, queueArt, registerAnims, type Kit } from './art.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
-const D = { ground: -3e6, road: -2.9e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
+const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
 type Dir = 'down' | 'up' | 'left' | 'right';
 
@@ -29,12 +31,11 @@ interface Token {
   root: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Sprite | null;
   bubble: Phaser.GameObjects.GameObject | null;
-  rest: Phaser.GameObjects.Text;
+  tag: Phaser.GameObjects.Text;
   tile: number;
   facing: Dir;
   moving: boolean;
 }
-
 
 const dirOf = (a: Tile, b: Tile): Dir => {
   const dx = b.x - a.x;
@@ -43,8 +44,9 @@ const dirOf = (a: Tile, b: Tile): Dir => {
   return dy > 0 ? 'down' : 'up';
 };
 const opposite: Record<Dir, Dir> = { down: 'up', up: 'down', left: 'right', right: 'left' };
+const ANGLE: Record<Dir, number> = { right: 0, down: 90, left: 180, up: -90 };
 
-/** 빈 칸 장식(붐힐 키트 타일) — 자리마다 늘 같은 것. 상자는 아이템 칸과 헷갈리므로 쓰지 않는다 */
+/** 빈 칸 장식(붐힐 키트 타일) — 자리마다 늘 같은 것. 상자는 선물 칸과 헷갈리므로 쓰지 않는다 */
 const DECO = ['tree', 'grass_alt', 'house_red', 'tree', 'grass_alt', 'house_blue', 'tree', 'grass_alt', 'tree', 'house_red', 'grass_alt'] as const;
 
 export class BoardScene extends Phaser.Scene {
@@ -60,12 +62,12 @@ export class BoardScene extends Phaser.Scene {
   private S = 1;
 
   private statics: Phaser.GameObjects.GameObject[] = [];
-  private monsters = new Map<number, Phaser.GameObjects.Sprite>();
   private tokens: Token[] = [];
   private traps = new Map<number, Phaser.GameObjects.Container>();
   private hl: Phaser.GameObjects.Graphics | null = null;
   private hlTiles: number[] = [];
   private marker!: Phaser.GameObjects.Graphics;
+  private sky: Phaser.GameObjects.Rectangle | null = null;
   private turnSeat = -1;
 
   constructor() { super('board'); }
@@ -124,6 +126,7 @@ export class BoardScene extends Phaser.Scene {
     this.buildTokens();
     this.syncTraps(this.view.traps);
     this.drawMarker();
+    this.setWeather(this.view.weather);
     if (this.hlTiles.length) this.highlight(this.hlTiles);
   }
 
@@ -145,7 +148,6 @@ export class BoardScene extends Phaser.Scene {
   private buildStatic(): void {
     for (const o of this.statics) o.destroy();
     this.statics = [];
-    this.monsters.clear();
     const { cell, S, ox, oy } = this;
     const b = this.board;
     const W = this.scale.width;
@@ -164,7 +166,9 @@ export class BoardScene extends Phaser.Scene {
     for (let y = 0; y < b.rows; y++) {
       for (let x = 0; x < b.cols; x++) {
         if (onPath.has(`${x},${y}`)) continue;
-        const pick = DECO[(x * 7 + y * 13 + ((x * y) % 5)) % DECO.length];
+        // 키 큰 장식(나무·집)은 위 칸을 가리므로, 바로 위가 길이면 풀만 깐다
+        const tall = !onPath.has(`${x},${y - 1}`);
+        const pick = tall ? DECO[(x * 7 + y * 13 + ((x * y) % 5)) % DECO.length] : 'grass_alt';
         const px = ox + (x + 0.5) * cell;
         const feet = oy + (y + 1) * cell;
         if (!this.art) {
@@ -184,24 +188,42 @@ export class BoardScene extends Phaser.Scene {
         this.keep(this.add.image(px, feet, kitKey(pick), 0).setOrigin(o.x, o.y).setScale(S * 0.82).setDepth(feet));
       }
     }
-    // 풍차 하나(마을 분위기)
-    if (this.art && this.textures.exists(iconKey('deco_windmill'))) {
-      const wx = ox + 6.5 * cell;
-      const wy = oy + 6 * cell;
-      const img = this.add.image(wx, wy, iconKey('deco_windmill')).setOrigin(0.5, 0.95);
-      img.setScale((cell * 1.35) / img.height).setDepth(wy);
-      this.keep(img);
+
+    // 이어진 칸 사이의 길(다리)과 방향 표시
+    const bridge = this.keep(this.add.graphics().setDepth(D.bridge));
+    for (const t of b.tiles) {
+      for (const n of t.next) {
+        const u = this.tile(n);
+        const [x1, y1, x2, y2] = [this.cx(t), this.cy(t), this.cx(u), this.cy(u)];
+        bridge.lineStyle(cell * 0.4, 0x8a6a3c, 1).lineBetween(x1, y1, x2, y2);
+        bridge.lineStyle(cell * 0.28, 0xd9c28c, 1).lineBetween(x1, y1, x2, y2);
+        // 가운데 작은 화살표(갈림길에서는 노랗게)
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        const a = Phaser.Math.DegToRad(ANGLE[dirOf(t, u)]);
+        const r = cell * 0.09;
+        const pt = (dx: number, dy: number): [number, number] => [mx + dx * Math.cos(a) - dy * Math.sin(a), my + dx * Math.sin(a) + dy * Math.cos(a)];
+        const [p1, p2, p3] = [pt(r, 0), pt(-r, -r), pt(-r, r)];
+        bridge.fillStyle(t.next.length > 1 ? 0xffe14d : 0x7a5a2e, 1).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+      }
     }
 
-    // 길
+    // 발판
+    const pad = cell * 0.09;
+    const rim = this.keep(this.add.graphics().setDepth(D.road + 1));
     for (const t of b.tiles) {
-      const x0 = ox + t.x * cell;
-      const y0 = oy + t.y * cell;
+      const x0 = ox + t.x * cell + pad;
+      const y0 = oy + t.y * cell + pad;
+      const w = cell - pad * 2;
+      const look = TILE_LOOK[t.type];
       if (this.art) {
-        const road = this.keep(this.add.image(x0, y0, kitKey('road')).setOrigin(0).setScale(S).setDepth(D.road));
-        if (t.type === 'gate') road.setTint(0xd9c8ff);
+        this.keep(this.add.image(this.cx(t), this.cy(t), kitKey('road')).setScale(w / 40).setDepth(D.road));
       } else {
-        g.fillStyle(t.type === 'gate' ? 0xcbb8ef : 0xe8d7a7).fillRoundedRect(x0 + 1, y0 + 1, cell - 2, cell - 2, cell * 0.14);
+        g.fillStyle(0xe8d7a7).fillRoundedRect(x0, y0, w, w, cell * 0.16);
+      }
+      if (t.type !== 'plain') {
+        const color = t.type === 'warp' ? WARP_COLOR[t.label ?? 'A'] ?? look.color : t.type === 'weather' && t.el ? ELEMENT_COLOR[t.el] : look.color;
+        rim.lineStyle(Math.max(1.5, cell * 0.07), color, 1).strokeRoundedRect(x0, y0, w, w, cell * 0.16);
       }
     }
     // 칸 표시
@@ -209,97 +231,144 @@ export class BoardScene extends Phaser.Scene {
     for (const t of b.tiles) this.drawMark(mg, t);
   }
 
+  private star(g: Phaser.GameObjects.Graphics, x: number, y: number, r: number, points: number, inner: number, color: number): void {
+    const pts: Phaser.Math.Vector2[] = [];
+    for (let i = 0; i < points * 2; i++) {
+      const rr = i % 2 ? r * inner : r;
+      const a = -Math.PI / 2 + (i * Math.PI) / points;
+      pts.push(new Phaser.Math.Vector2(x + Math.cos(a) * rr, y + Math.sin(a) * rr));
+    }
+    g.fillStyle(color).fillPoints(pts, true);
+  }
+
+  private die(g: Phaser.GameObjects.Graphics, x: number, y: number, s: number, n: number): void {
+    g.fillStyle(0xffffff).fillRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
+    g.lineStyle(Math.max(1, this.cell * 0.03), 0x1b2238).strokeRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
+    g.fillStyle(n === 1 ? 0xd8443c : 0x1b2238);
+    const spots: Record<number, [number, number][]> = { 1: [[0, 0]], 3: [[-1, -1], [0, 0], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]] };
+    for (const [dx, dy] of spots[n] ?? spots[5]) g.fillCircle(x + dx * s * 0.27, y + dy * s * 0.27, s * 0.1);
+  }
+
+  private iconAt(name: string, x: number, y: number, size: number): boolean {
+    if (!this.art || !this.textures.exists(iconKey(name))) return false;
+    const img = this.add.image(x, y, iconKey(name));
+    img.setScale(size / Math.max(img.width, img.height)).setDepth(D.mark + 1);
+    this.keep(img);
+    return true;
+  }
+
   private drawMark(g: Phaser.GameObjects.Graphics, t: Tile): void {
-    const { cell, S } = this;
+    const { cell } = this;
     const x = this.cx(t);
     const y = this.cy(t);
-    const badge = (color: number, label: string, size = 0.36) => {
-      g.fillStyle(color).fillCircle(x, y, cell * 0.3);
-      g.lineStyle(Math.max(1, cell * 0.05), 0xffffff, 0.95).strokeCircle(x, y, cell * 0.3);
+    const look = TILE_LOOK[t.type];
+    const badge = (color: number, label: string, size = 0.32) => {
+      g.fillStyle(color).fillCircle(x, y, cell * 0.28);
+      g.lineStyle(Math.max(1, cell * 0.04), 0xffffff, 0.95).strokeCircle(x, y, cell * 0.28);
       if (label) this.keep(this.text(x, y, label, size).setDepth(D.mark + 1));
     };
     switch (t.type) {
       case 'start': {
-        g.fillStyle(0x56627e).fillRoundedRect(x - cell * 0.42, y - cell * 0.22, cell * 0.84, cell * 0.44, cell * 0.1);
-        this.keep(this.text(x, y, '출발', 0.28).setDepth(D.mark + 1));
+        g.fillStyle(look.color).fillRoundedRect(x - cell * 0.4, y - cell * 0.2, cell * 0.8, cell * 0.4, cell * 0.1);
+        this.keep(this.text(x, y, '출발', 0.26).setDepth(D.mark + 1));
         break;
       }
       case 'goal': {
         const n = 4;
-        const sz = (cell * 0.8) / n;
+        const sz = (cell * 0.76) / n;
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-          g.fillStyle((i + j) % 2 ? 0x222222 : 0xffffff).fillRect(x - cell * 0.4 + i * sz, y - cell * 0.4 + j * sz, sz, sz);
+          g.fillStyle((i + j) % 2 ? 0x222222 : 0xffffff).fillRect(x - cell * 0.38 + i * sz, y - cell * 0.38 + j * sz, sz, sz);
         }
-        this.keep(this.text(x, y, '골', 0.42, '#ffd84a').setDepth(D.mark + 1));
+        this.keep(this.text(x, y, '골', 0.4, '#ffd84a').setDepth(D.mark + 1));
         break;
       }
       case 'item': {
-        if (this.art) {
-          const meta = this.kit!.tiles.box_orange;
-          const o = kitOrigin(meta, 'feet');
-          const box = this.add.image(x, this.fy(t) + cell * 0.06, kitKey('box_orange'), 0).setOrigin(o.x, o.y).setScale(S * 0.62).setDepth(D.mark + 1);
-          this.keep(box);
-          this.keep(this.text(x, y - cell * 0.02, '?', 0.3).setDepth(D.mark + 2));
-        } else badge(0xff9f1c, '?', 0.4);
+        if (this.iconAt('tile_item', x, y, cell * 0.56)) break;
+        const s = cell * 0.46;
+        g.fillStyle(look.color).fillRect(x - s / 2, y - s / 2 + s * 0.12, s, s * 0.88);
+        g.fillStyle(0xd8443c).fillRect(x - s * 0.08, y - s / 2, s * 0.16, s).fillRect(x - s / 2, y - s * 0.02, s, s * 0.16);
         break;
       }
-      case 'monster':
-      case 'gate': {
-        const gate = t.type === 'gate';
-        g.fillStyle(gate ? 0x8a4dff : 0xe5534b, 0.55).fillEllipse(x, this.fy(t), cell * 0.8, cell * 0.3);
-        const m = MONSTERS[t.monster!];
-        if (this.art && m && this.anims.exists(`${m.sprite}:walk`)) {
-          const s = this.add.sprite(x, this.fy(t), MONSTER_ATLAS, `${m.sprite}/walk/0`);
-          const k = Math.min((cell * (gate ? 1.25 : 0.95)) / s.height, (cell * (gate ? 1.2 : 0.95)) / s.width);
-          s.setScale(k).setDepth(this.fy(t) - 1);
-          s.play({ key: `${m.sprite}:walk`, startFrame: t.id % 4 });
-          s.setData('sprite', m.sprite);
-          this.keep(s);
-          this.monsters.set(t.id, s);
-        } else badge(gate ? 0x8a4dff : 0xe5534b, gate ? '문' : '몹', 0.34);
+      case 'bless': {
+        g.fillStyle(look.color).fillCircle(x, y, cell * 0.28);
+        this.star(g, x, y, cell * 0.22, 4, 0.35, 0xffffff);
+        break;
+      }
+      case 'curse': {
+        if (this.iconAt('tile_curse', x, y, cell * 0.6)) break;
+        badge(look.color, '심', 0.3);
         break;
       }
       case 'boost': {
-        g.fillStyle(0x1fb5d6).fillRoundedRect(x - cell * 0.36, y - cell * 0.24, cell * 0.72, cell * 0.48, cell * 0.12);
+        g.fillStyle(look.color).fillRoundedRect(x - cell * 0.34, y - cell * 0.24, cell * 0.68, cell * 0.48, cell * 0.12);
         const next = this.tile(t.next[0]);
-        const angle = { right: 0, left: 180, up: -90, down: 90 }[dirOf(t, next)];
-        this.keep(this.text(x, y, '>>', 0.34).setAngle(angle).setDepth(D.mark + 1));
+        this.keep(this.text(x, y - cell * 0.04, '>>', 0.3).setAngle(ANGLE[dirOf(t, next)]).setDepth(D.mark + 1));
+        this.keep(this.text(x + cell * 0.2, y + cell * 0.2, `+${t.n ?? 3}`, 0.2, '#e6fbff').setDepth(D.mark + 2));
         break;
       }
-      case 'slip': {
-        if (this.art && this.textures.exists(iconKey('card_banana'))) {
-          const img = this.add.image(x, y, iconKey('card_banana'));
-          img.setScale((cell * 0.62) / Math.max(img.width, img.height)).setDepth(D.mark + 1);
-          this.keep(img);
-        } else badge(0xf2cf2c, '~', 0.42);
+      case 'jail': {
+        if (this.art) {
+          const meta = this.kit!.effects.trap_bubble;
+          const o = kitOrigin(meta, 'feet');
+          this.keep(this.add.image(x, this.fy(t), kitKey('trap_bubble'), 0).setOrigin(o.x, o.y).setScale(this.S * 0.62).setDepth(D.mark + 1));
+        } else {
+          g.fillStyle(0x9fd8ff, 0.5).fillCircle(x, y, cell * 0.3);
+          g.lineStyle(Math.max(1, cell * 0.05), 0x2f6fd0).strokeCircle(x, y, cell * 0.3);
+        }
+        const bars = this.keep(this.add.graphics().setDepth(D.mark + 2));
+        bars.lineStyle(Math.max(1, cell * 0.04), 0x1b2238, 0.85);
+        for (const dx of [-0.12, 0, 0.12]) bars.lineBetween(x + dx * cell, y - cell * 0.2, x + dx * cell, y + cell * 0.2);
         break;
       }
-      case 'heal': {
-        if (this.art && this.textures.exists(iconKey('deco_fountain'))) {
-          const img = this.add.image(x, this.fy(t) + cell * 0.08, iconKey('deco_fountain')).setOrigin(0.5, 1);
-          img.setScale((cell * 0.92) / img.width).setDepth(this.fy(t) - 2);
-          this.keep(img);
-        } else badge(0x3fb950, '+', 0.46);
+      case 'warp': {
+        const c = WARP_COLOR[t.label ?? 'A'] ?? look.color;
+        g.fillStyle(c).fillCircle(x, y, cell * 0.3);
+        g.lineStyle(Math.max(1, cell * 0.035), 0xffffff, 0.7).strokeCircle(x, y, cell * 0.21).strokeCircle(x, y, cell * 0.12);
+        this.keep(this.text(x, y, t.label ?? '', 0.3).setDepth(D.mark + 1));
         break;
       }
-      case 'checkpoint': {
-        const px = x - cell * 0.14;
-        g.lineStyle(Math.max(1.5, cell * 0.06), 0x5a3b1c).lineBetween(px, y + cell * 0.32, px, y - cell * 0.34);
-        g.fillStyle(0x3d7dff).fillTriangle(px, y - cell * 0.34, px + cell * 0.42, y - cell * 0.2, px, y - cell * 0.06);
-        g.lineStyle(Math.max(1, cell * 0.03), 0xffffff, 0.9).strokeTriangle(px, y - cell * 0.34, px + cell * 0.42, y - cell * 0.2, px, y - cell * 0.06);
+      case 'fate': {
+        const s = cell * 0.3;
+        this.die(g, x - s * 0.5, y - s * 0.25, s, 1);
+        this.die(g, x + s * 0.5, y + s * 0.25, s, 5);
         break;
       }
-      case 'dice': {
-        const s = cell * 0.46;
-        g.fillStyle(0xffffff).fillRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
-        g.lineStyle(Math.max(1, cell * 0.03), 0x1b2238).strokeRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
-        g.fillStyle(0x1b2238);
-        for (const [dx, dy] of [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]]) g.fillCircle(x + dx * s * 0.27, y + dy * s * 0.27, s * 0.09);
+      case 'gauge': {
+        g.fillStyle(look.color).fillCircle(x, y, cell * 0.28);
+        this.star(g, x, y, cell * 0.22, 5, 0.45, 0xffd84a);
         break;
       }
-      case 'water': {
-        g.fillStyle(0x56b8ff, 0.95).fillEllipse(x, y + cell * 0.08, cell * 0.8, cell * 0.46);
-        g.fillStyle(0xbfe6ff, 0.9).fillEllipse(x - cell * 0.12, y, cell * 0.28, cell * 0.12);
+      case 'lucky': {
+        g.lineStyle(Math.max(1, cell * 0.045), look.color);
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          g.lineBetween(x + Math.cos(a) * cell * 0.2, y + Math.sin(a) * cell * 0.2, x + Math.cos(a) * cell * 0.32, y + Math.sin(a) * cell * 0.32);
+        }
+        g.fillStyle(look.color).fillCircle(x, y, cell * 0.16);
+        break;
+      }
+      case 'unlucky': {
+        g.fillStyle(look.color);
+        g.fillCircle(x - cell * 0.13, y + cell * 0.04, cell * 0.13).fillCircle(x + cell * 0.04, y - cell * 0.06, cell * 0.17).fillCircle(x + cell * 0.18, y + cell * 0.06, cell * 0.11);
+        g.fillRect(x - cell * 0.13, y + cell * 0.04, cell * 0.31, cell * 0.13);
+        g.lineStyle(Math.max(1, cell * 0.03), 0x4a90d9);
+        for (const dx of [-0.1, 0.04, 0.16]) g.lineBetween(x + dx * cell, y + cell * 0.22, x + (dx - 0.04) * cell, y + cell * 0.32);
+        break;
+      }
+      case 'weather': {
+        const el = t.el ?? 'water';
+        badge(ELEMENT_COLOR[el], ELEMENT_NAMES[el], ELEMENT_NAMES[el].length > 1 ? 0.2 : 0.3);
+        break;
+      }
+      case 'arena': {
+        g.fillStyle(look.color, 0.35).fillRoundedRect(x - cell * 0.38, y - cell * 0.38, cell * 0.76, cell * 0.76, cell * 0.12);
+        if (this.iconAt('tile_arena', x, y, cell * 0.52)) break;
+        badge(look.color, 'VS', 0.24);
+        break;
+      }
+      case 'joker': {
+        if (this.iconAt('tile_joker', x, y, cell * 0.58)) break;
+        badge(look.color, '?', 0.38);
         break;
       }
       default:
@@ -314,7 +383,16 @@ export class BoardScene extends Phaser.Scene {
     this.marker.lineStyle(Math.max(1, c * 0.04), 0x1b2238).strokeTriangle(-c * 0.2, -c * 0.16, c * 0.2, -c * 0.16, 0, c * 0.12);
   }
 
-  // ── 말(팀 리더) ────────────────────────────────────
+  /** 날씨: 보드 전체에 옅은 빛깔 */
+  setWeather(el: Element | null): void {
+    this.view.weather = el;
+    this.sky?.destroy();
+    this.sky = null;
+    if (!el) return;
+    this.sky = this.add.rectangle(0, 0, this.scale.width, this.scale.height, ELEMENT_COLOR[el], 0.1).setOrigin(0).setDepth(D.hl - 1);
+  }
+
+  // ── 말(공격 자리 캐릭터) ─────────────────────────────
   private buildTokens(): void {
     const old = new Map(this.tokens.map((t) => [t.seat, t]));
     for (const t of this.tokens) t.root.destroy();
@@ -322,12 +400,8 @@ export class BoardScene extends Phaser.Scene {
       const prev = old.get(p.seat);
       return this.makeToken(p.seat, p.team[0].id, prev ? prev.tile : p.tile, prev?.facing ?? 'down');
     });
-    for (const p of this.view.players) {
-      const tk = this.tokens[p.seat];
-      if (p.skip > 0 && old.get(p.seat)?.bubble) this.addBubble(tk, false);
-    }
     this.placeTokens();
-    this.syncRest();
+    this.syncStatus();
   }
 
   private makeToken(seat: number, char: CharId, tile: number, facing: Dir): Token {
@@ -344,14 +418,15 @@ export class BoardScene extends Phaser.Scene {
       root.add(this.add.circle(0, -cell * 0.36, cell * 0.3, SEAT_COLORS[seat]).setStrokeStyle(Math.max(1.5, cell * 0.06), 0xffffff));
       root.add(this.text(0, -cell * 0.36, String(seat + 1), 0.34));
     }
-    const rest = this.text(cell * 0.3, -cell * (this.art ? 1.45 : 0.8), 'Zz', 0.26, '#cfe6ff').setVisible(false);
-    root.add(rest);
-    const tk: Token = { seat, char, root, body, bubble: null, rest, tile, facing, moving: false };
+    const tag = this.text(0, -cell * (this.art ? 1.45 : 0.8), '', 0.22, '#cfe6ff').setVisible(false);
+    root.add(tag);
+    const tk: Token = { seat, char, root, body, bubble: null, tag, tile, facing, moving: false };
     this.idle(tk);
     return tk;
   }
 
   private idle(tk: Token): void {
+    if (this.view.players[tk.seat]?.out) return;
     if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.char}:idle_${tk.facing}`, true);
   }
 
@@ -378,11 +453,23 @@ export class BoardScene extends Phaser.Scene {
     }
   }
 
-  private syncRest(): void {
+  /** 탈락·감옥·함정·부엉이 표시 */
+  private syncStatus(): void {
     for (const tk of this.tokens) {
       const p = this.view.players[tk.seat];
-      tk.rest.setVisible(p.skip > 0 && !tk.bubble && !p.finished);
-      tk.root.setAlpha(p.skip > 0 && !tk.bubble ? 0.75 : 1);
+      if (!p) continue;
+      let tag = '';
+      let color = '#cfe6ff';
+      if (p.out) { tag = '탈락'; color = '#ff9a9a'; }
+      else if (p.jail > 0) tag = `감옥 ${p.jail}`;
+      else if (p.skip > 0) tag = `쉼 ${p.skip}`;
+      else if (p.peace > 0) { tag = `부엉이 ${p.peace}`; color = '#ffe9a0'; }
+      tk.tag.setText(tag).setColor(color).setVisible(!!tag && !p.finished);
+      const held = !p.out && (p.jail > 0 || p.skip > 0);
+      if (held && !tk.bubble) this.addBubble(tk, false);
+      if (!held && tk.bubble) this.popBubble(tk, true);
+      tk.root.setAlpha(p.out ? 0.4 : 1);
+      if (p.out && tk.body?.active) { tk.body.stop(); tk.body.setFrame(0); }
     }
   }
 
@@ -430,12 +517,13 @@ export class BoardScene extends Phaser.Scene {
       const p = view.players[tk.seat];
       tk.moving = false;
       tk.tile = p.tile;
-      if (p.skip === 0 && tk.bubble) this.popBubble(tk, true);
+      tk.root.setScale(1);
       this.idle(tk);
     }
     this.placeTokens();
-    this.syncRest();
+    this.syncStatus();
     this.syncTraps(view.traps);
+    this.setWeather(view.weather);
     this.turnSeat = view.phase === 'ended' ? -1 : view.turn;
   }
 
@@ -495,7 +583,7 @@ export class BoardScene extends Phaser.Scene {
       let done = false;
       const finish = () => { if (!done) { done = true; resolve(); } };
       this.tweens.add({ ...cfg, onComplete: finish });
-      setTimeout(finish, cfg.duration + 250);
+      setTimeout(finish, cfg.duration * (cfg.yoyo ? 2 : 1) + 250);
     });
   }
 
@@ -503,7 +591,7 @@ export class BoardScene extends Phaser.Scene {
     await this.stepAlong(seat, path, msPerTile, false);
   }
 
-  /** 뒤로 밀려남(미끄러짐·패배) */
+  /** 뒤로 밀려남(바나나·전투 패배·운명의 주사위) */
   async push(seat: number, path: number[], msPerTile: number): Promise<void> {
     await this.stepAlong(seat, path, msPerTile, true);
   }
@@ -530,26 +618,81 @@ export class BoardScene extends Phaser.Scene {
     this.placeTokens();
   }
 
-  /** 기절: 물풍선에 갇혔다 터지고 쉼터로 돌아간다 */
-  async ko(seat: number, to: number, ms: number): Promise<void> {
+  /** 순간이동(비밀 통로, 출발점으로) */
+  async jump(seat: number, to: number, ms: number): Promise<void> {
+    const tk = this.tokens[seat];
+    if (!tk) return;
+    this.swirl(tk.tile);
+    await this.tween({ targets: tk.root, scaleX: 0.1, scaleY: 1.6, alpha: 0, duration: ms * 0.4, ease: 'Quad.easeIn' });
+    const cur = this.tokens[seat];
+    if (!cur) return;
+    cur.tile = to;
+    cur.facing = 'down';
+    this.placeTokens();
+    this.swirl(to);
+    await this.tween({ targets: cur.root, scaleX: 1, scaleY: 1, alpha: 1, duration: ms * 0.4, ease: 'Back.easeOut' });
+    this.idle(cur);
+  }
+
+  private swirl(tile: number): void {
+    const t = this.tile(tile);
+    const c = this.add.circle(this.cx(t), this.cy(t), this.cell * 0.2).setStrokeStyle(Math.max(2, this.cell * 0.07), 0xd9c2ff).setDepth(D.fx);
+    this.tweens.add({ targets: c, scale: 3, alpha: 0, duration: 500, onComplete: () => c.destroy() });
+  }
+
+  /** 전투 시작: 두 말이 서로 부딪친다 */
+  async clash(a: number, b: number, tile: number, ms: number): Promise<void> {
+    const A = this.tokens[a];
+    const B = this.tokens[b];
+    if (!A || !B) return;
+    for (const tk of [A, B]) { tk.tile = tile; tk.moving = false; }
+    this.placeTokens();
+    const d = this.cell * 0.16;
+    const ax = A.root.x;
+    const bx = B.root.x;
+    const aRight = bx >= ax;
+    if (A.body?.active) A.body.play(`${A.char}:walk_${aRight ? 'right' : 'left'}`, true);
+    if (B.body?.active) B.body.play(`${B.char}:walk_${aRight ? 'left' : 'right'}`, true);
+    await Promise.all([
+      this.tween({ targets: A.root, x: ax + (aRight ? d : -d), duration: ms * 0.22, yoyo: true, ease: 'Quad.easeIn' }),
+      this.tween({ targets: B.root, x: bx + (aRight ? -d : d), duration: ms * 0.22, yoyo: true, ease: 'Quad.easeIn' }),
+    ]);
+    this.splash(tile);
+    this.cameras.main.shake(Math.min(220, ms * 0.3), 0.006);
+    this.idle(A);
+    this.idle(B);
+    this.placeTokens();
+  }
+
+  /** 전투에서 짐: 빨갛게 깜빡 */
+  hurt(seat: number): void {
+    const tk = this.tokens[seat];
+    if (!tk) return;
+    const body = tk.body;
+    if (body?.active) {
+      body.setTint(0xff7070);
+      this.time.delayedCall(320, () => { if (body.active) body.clearTint(); });
+    }
+    this.tweens.add({ targets: tk.root, x: tk.root.x + this.cell * 0.08, duration: 50, yoyo: true, repeat: 3 });
+  }
+
+  /** 탈락: 물풍선에 갇혔다 터지고 흐려진다 */
+  async out(seat: number, ms: number): Promise<void> {
     const tk = this.tokens[seat];
     if (!tk) return;
     this.addBubble(tk, true);
-    await wait(ms * 0.35);
+    await wait(ms * 0.4);
     this.popBubble(tk, false);
-    if (tk.body?.active) tk.body.play(`${tk.char}:faint`);
-    this.floatSeat(seat, '기절!', '#ff8a8a');
-    await wait(ms * 0.2);
-    await this.tween({ targets: tk.root, alpha: 0, duration: ms * 0.15 });
-    tk.tile = to;
-    tk.facing = 'down';
-    this.idle(tk);
-    this.placeTokens();
-    await this.tween({ targets: tk.root, alpha: 1, duration: ms * 0.2 });
+    if (tk.body?.active) tk.body.play(`${tk.char}:die`);
+    this.floatSeat(seat, '탈락!', '#ff8a8a');
+    await wait(ms * 0.35);
+    this.view.players[seat].out = true;
+    await this.tween({ targets: tk.root, alpha: 0.4, duration: ms * 0.2 });
+    this.syncStatus();
   }
 
-  /** 물풍선 함정·물웅덩이 */
-  async trap(seat: number, needle: boolean, ms: number): Promise<void> {
+  /** 물풍선 함정·감옥에 갇힘 */
+  async trap(seat: number, needle: boolean, ms: number, label = '갇혔다!'): Promise<void> {
     const tk = this.tokens[seat];
     if (!tk) return;
     this.addBubble(tk, true);
@@ -559,28 +702,17 @@ export class BoardScene extends Phaser.Scene {
       this.floatSeat(seat, '바늘로 탈출!', '#bfe6ff');
       await wait(ms * 0.4);
     } else {
-      this.floatSeat(seat, '갇혔다!', '#9fd8ff');
+      this.floatSeat(seat, label, '#9fd8ff');
     }
   }
 
-  async dart(from: number, to: number, ms: number): Promise<void> {
-    const a = this.tokens[from];
-    const b = this.tokens[to];
-    if (!a || !b) return;
-    const lift = this.cell * (this.art ? 0.9 : 0.4);
-    let proj: Phaser.GameObjects.Image | Phaser.GameObjects.Arc;
-    if (this.art && this.textures.exists(iconKey('card_dart'))) {
-      const img = this.add.image(a.root.x, a.root.y - lift, iconKey('card_dart'));
-      img.setScale((this.cell * 0.6) / Math.max(img.width, img.height));
-      img.setRotation(Phaser.Math.Angle.Between(a.root.x, a.root.y, b.root.x, b.root.y) + Math.PI / 4);
-      proj = img;
-    } else {
-      proj = this.add.circle(a.root.x, a.root.y - lift, this.cell * 0.12, 0xffffff);
-    }
-    proj.setDepth(D.fx);
-    await this.tween({ targets: proj, x: b.root.x, y: b.root.y - lift, duration: ms * 0.55, ease: 'Quad.easeIn' });
-    proj.destroy();
-    this.splash(b.tile);
+  /** 감옥 탈출 */
+  release(seat: number): void {
+    const tk = this.tokens[seat];
+    if (!tk) return;
+    this.view.players[seat].jail = 0;
+    this.popBubble(tk, true);
+    this.syncStatus();
   }
 
   /** 물줄기 터지는 효과 */
@@ -597,19 +729,6 @@ export class BoardScene extends Phaser.Scene {
       const c = this.add.circle(this.cx(t), this.cy(t), this.cell * 0.2, 0x7fd0ff, 0.8).setDepth(D.fx);
       this.tweens.add({ targets: c, scale: 3, alpha: 0, duration: 450, onComplete: () => c.destroy() });
     }
-  }
-
-  /** 배틀 장면(보드 위): 물줄기 + 몬스터 반응 */
-  battle(tile: number, pve: boolean, playerWon: boolean): void {
-    this.splash(tile);
-    if (!pve) return;
-    const s = this.monsters.get(tile);
-    if (!s) return;
-    const sprite = String(s.getData('sprite'));
-    const key = playerWon ? `${sprite}:die` : `${sprite}:attack`;
-    if (!this.anims.exists(key)) return;
-    s.play(key);
-    this.time.delayedCall(1400, () => { if (s.active) { s.setAlpha(1); s.play(`${sprite}:walk`); } });
   }
 
   hurrah(seat: number): void {

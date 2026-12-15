@@ -1,22 +1,26 @@
 /**
- * 판 화면: 위쪽 4팀 정보, 가운데 보드(Phaser), 아래쪽 내 카드와 행동 버튼.
+ * 판 화면: 위쪽 팀 정보, 가운데 보드(Phaser), 아래쪽 내 카드·기술과 행동 버튼.
  *
  * 서버가 보낸 이벤트 묶음을 차례대로 연출한다(큐). 연출하는 동안 HUD는 이벤트마다 조금씩 바뀌고
  * (view-state.ts), 묶음이 끝나면 서버가 보낸 상태로 맞춘다. 행동 버튼은 연출이 끝난 뒤에만 켜진다.
+ * 전투 준비 때는 덤빈 팀과 막는 팀이 동시에 고른다(waitingSeats).
  */
 import type { BoardScene } from '../game/BoardScene.ts';
 import { applyEvent } from '../game/view-state.ts';
 import type { NetStatus } from '../net/connection.ts';
-import { expectedAttack } from '../shared/ai.ts';
-import { BOARDS, CHARACTERS, ITEMS, MONSTERS, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
-import { MONSTER_COINS, PLACE_COINS, WIN_COINS } from '../shared/progression.ts';
-import { EMOTES, TURN_SECONDS, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
-import { MAX_ROUNDS, itemBlockReason, type GameEvent, type GameView, type PlayerState } from '../shared/rules.ts';
+import { battleOdds } from '../shared/ai.ts';
+import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, POSITIONS, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
+import { KO_COINS, PLACE_COINS, WIN_COINS } from '../shared/progression.ts';
+import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import {
+  MAX_ROUNDS, battleBase, itemBlockReason, pickBlockReason, skillBlockReason, teamPower, waitingSeats,
+  type GameEvent, type GameView, type Pick, type PlayerView,
+} from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
 import { showModal, toast } from './modal.ts';
-import { showBattle, showMoveDie } from './overlays.ts';
+import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
 import { cardIcon, hasArt, icon, portrait } from './pics.ts';
-import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, faceInfo } from './texts.ts';
+import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { SEAT_CSS, wait } from './theme.ts';
 
 export interface MatchHost {
@@ -29,9 +33,10 @@ type EventsMsg = Extract<ServerMsg, { t: 'events' }>;
 type ResultMsg = Extract<ServerMsg, { t: 'result' }>;
 type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg };
 
-const PUSH_TEXT = { slip: '미끄러졌다!', banana: '바나나에 미끄러졌다!', lose: '밀려났다!' } as const;
+const PUSH_TEXT = { banana: '바나나에 미끄러졌다!', lose: '밀려났다!', fate: '운명에 밀려났다!' } as const;
+const FATE_TEXT = { lucky: '같은 수! 카드 2장', back3: '3칸 뒤로…', back6: '6칸 뒤로…', start: '출발점으로!' } as const;
 
-interface Chip { root: HTMLElement; hpFill: HTMLElement; hpText: HTMLElement; cards: HTMLElement; info: HTMLElement; badge: HTMLElement; emote: HTMLElement }
+interface Chip { root: HTMLElement; hpFill: HTMLElement; hpText: HTMLElement; gauge: HTMLElement; cards: HTMLElement; info: HTMLElement; badge: HTMLElement; emote: HTMLElement }
 
 export class MatchView {
   readonly id: string;
@@ -57,17 +62,21 @@ export class MatchView {
   // DOM
   private chips: Chip[] = [];
   private roundEl!: HTMLElement;
+  private weatherEl!: HTMLElement;
   private field!: HTMLElement;
   private fx!: HTMLElement;
   private logEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private netEl!: HTMLElement;
   private hand!: HTMLElement;
+  private skills!: HTMLElement;
   private action!: HTMLElement;
+  private prompt!: HTMLElement;
   private timerFill!: HTMLElement;
   private timerText!: HTMLElement;
   private pop!: HTMLElement;
-  private popSlot = -1;
+  /** 열린 팝업: 카드 칸 번호 또는 기술(팀 자리) */
+  private popKey: string | null = null;
 
   constructor(root: HTMLElement, host: MatchHost, start: StartMsg, local: boolean) {
     this.root = root;
@@ -155,16 +164,18 @@ export class MatchView {
     r.replaceChildren();
     r.hidden = false;
     this.roundEl = el('div', { class: 'm-round' });
+    this.weatherEl = el('div', { class: 'm-weather' });
     const emoteBtn = el('button', { type: 'button', class: 'btn small' }, '이모트');
     emoteBtn.addEventListener('click', () => this.openEmotes());
     const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, '나가기');
     leaveBtn.addEventListener('click', () => this.confirmLeave());
-    const head = el('div', { class: 'm-head' }, this.roundEl, el('div', { class: 'grow' }), emoteBtn, leaveBtn);
+    const head = el('div', { class: 'm-head' }, this.roundEl, this.weatherEl, el('div', { class: 'grow' }), emoteBtn, leaveBtn);
 
     const players = el('div', { class: 'm-players' });
     this.chips = this.seats.map((s) => {
       const hpFill = el('i');
       const hpText = el('span');
+      const gauge = el('i');
       const cards = el('div', { class: 'chip-cards' });
       const info = el('div', { class: 'chip-info' });
       const badge = el('div', { class: 'chip-badge' });
@@ -172,12 +183,13 @@ export class MatchView {
       const root = el('button', { type: 'button', class: `chip${s.seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[s.seat]}` },
         el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
         el('div', { class: 'hp' }, hpFill, hpText),
+        el('div', { class: 'gauge' }, gauge),
         el('div', { class: 'chip-bot' }, cards, info),
         badge, emote,
       );
       root.addEventListener('click', () => this.showTeam(s.seat));
       players.append(root);
-      return { root, hpFill, hpText, cards, info, badge, emote };
+      return { root, hpFill, hpText, gauge, cards, info, badge, emote };
     });
 
     this.field = el('div', { class: 'm-field' });
@@ -189,17 +201,21 @@ export class MatchView {
     const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, this.netEl);
 
     this.hand = el('div', { class: 'm-hand' });
+    this.skills = el('div', { class: 'm-skills' });
     this.action = el('div', { class: 'm-action' });
+    this.prompt = el('div', { class: 'm-prompt' });
+    this.prompt.hidden = true;
     this.timerFill = el('i');
     this.timerText = el('span');
     this.pop = el('div', { class: 'card-pop' });
     this.pop.hidden = true;
-    const controls = el('div', { class: 'm-controls' }, this.pop,
+    const controls = el('div', { class: 'm-controls' }, this.pop, this.prompt,
       el('div', { class: 'm-row' }, this.hand, this.action),
+      this.skills,
       el('div', { class: 'm-timer' }, this.timerFill, this.timerText));
     r.append(head, players, fieldWrap, controls);
     r.addEventListener('click', (e) => {
-      if (!this.pop.hidden && !(e.target as HTMLElement).closest('.card-pop, .card-btn')) this.closePop();
+      if (!this.pop.hidden && !(e.target as HTMLElement).closest('.card-pop, .card-btn, .skill-btn')) this.closePop();
     });
   }
 
@@ -211,96 +227,233 @@ export class MatchView {
   private renderPlayers(): void {
     const v = this.view;
     const b = BOARDS[v.board];
-    setText(this.roundEl, `${Math.min(v.round, MAX_ROUNDS)} / ${MAX_ROUNDS} 라운드${this.practice ? (this.local ? ' · 오프라인 연습' : ' · 연습') : ''}`);
+    setText(this.roundEl, `${Math.min(v.round, MAX_ROUNDS)}/${MAX_ROUNDS}R${this.practice ? ' · 연습' : ''}`);
+    setText(this.weatherEl, weatherShort(v.weather));
+    this.weatherEl.dataset.el = v.weather ?? '';
     v.players.forEach((p, i) => {
       const c = this.chips[i];
       const s = this.seats[i];
       c.root.classList.toggle('turn', v.phase !== 'ended' && v.turn === i);
       c.root.classList.toggle('done', p.finished);
+      c.root.classList.toggle('out', p.out);
       c.hpFill.style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
       c.hpFill.classList.toggle('low', p.hp <= p.maxHp * 0.3);
       setText(c.hpText, `${Math.max(0, p.hp)}/${p.maxHp}`);
+      c.gauge.style.width = `${p.gauge}%`;
       const n = p.hand.length;
       if (c.cards.childElementCount !== n) c.cards.replaceChildren(...Array.from({ length: n }, () => el('i')));
-      setText(c.info, p.finished ? '골인!' : `남은 ${b.dist[p.tile]}칸`);
+      setText(c.info, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`);
       const badges: string[] = [];
       if (s.bot) badges.push('AI');
       else if (!s.connected) badges.push('끊김');
-      if (p.skip > 0 && !p.finished) badges.push(`쉼 ${p.skip}`);
+      if (!p.out && !p.finished) {
+        if (p.jail > 0) badges.push(`감옥 ${p.jail}`);
+        if (p.skip > 0) badges.push(`쉼 ${p.skip}`);
+        if (p.peace > 0) badges.push(`부엉이 ${p.peace}`);
+        if (p.luck === 'hi') badges.push('행운');
+        if (p.luck === 'lo') badges.push('먹구름');
+      }
       setText(c.badge, badges.join(' · '));
       c.badge.hidden = !badges.length;
     });
   }
 
-  private me(): PlayerState | GameView['players'][number] { return (this.playing ? this.view : this.final).players[this.seat]; }
+  private me(): PlayerView { return (this.playing ? this.view : this.final).players[this.seat]; }
 
   private canAct(): boolean {
     const f = this.final;
-    return !this.playing && !this.awaiting && !this.ended && f.phase !== 'ended' && f.turn === this.seat && !this.queue.length;
+    return !this.playing && !this.awaiting && !this.ended && f.phase !== 'ended' && waitingSeats(f).includes(this.seat) && !this.queue.length;
+  }
+
+  /** 지금 쓸 수 있는 카드인지(못 쓰면 이유) */
+  private cardReason(slot: number): string | null {
+    const f = this.final;
+    if (!this.canAct()) return '내 차례(또는 전투 준비)에 쓸 수 있습니다';
+    const item = f.players[this.seat].hand[slot];
+    if (f.phase === 'battle') return pickBlockReason(f, this.seat, { k: 'card', slot });
+    if (f.phase !== 'act') return '지금은 쓸 수 없습니다';
+    if (item && ITEMS[item].use === 'battle') return '전투 준비 때 쓰는 카드입니다';
+    return itemBlockReason(f, this.seat, slot);
+  }
+
+  private skillReason(idx: number): string | null {
+    const f = this.final;
+    if (!this.canAct()) return '내 차례(또는 전투 준비)에 쓸 수 있습니다';
+    if (f.phase === 'battle') return pickBlockReason(f, this.seat, { k: 'skill', idx });
+    if (f.phase !== 'act') return '지금은 쓸 수 없습니다';
+    return skillBlockReason(f, this.seat, idx);
   }
 
   private renderControls(): void {
     const f = this.final;
     const mine = this.canAct();
+    const me = this.me();
     // 카드
-    const hand = this.me().hand;
-    this.hand.replaceChildren(...hand.map((item, slot) => {
+    this.hand.replaceChildren(...me.hand.map((item, slot) => {
       if (!item) return el('div');
-      const auto = ITEMS[item].auto;
-      const blocked = !mine || f.phase !== 'act' || itemBlockReason(f, this.seat, slot) !== null;
-      const btn = el('button', { type: 'button', class: `card-btn${blocked ? ' dim' : ''}${auto ? ' auto' : ''}${this.popSlot === slot ? ' sel' : ''}` },
-        cardIcon(item, 30), el('span', {}, ITEMS[item].name));
+      const use = ITEMS[item].use;
+      const blocked = this.cardReason(slot) !== null;
+      const btn = el('button', { type: 'button', class: `card-btn u-${use}${blocked ? ' dim' : ''}${this.popKey === `c${slot}` ? ' sel' : ''}` },
+        cardIcon(item, 28), el('span', {}, ITEMS[item].name));
       btn.addEventListener('click', () => this.openCard(slot));
       return btn;
     }));
-    if (!hand.length) this.hand.append(el('div', { class: 'hand-empty' }, '카드 없음'));
+    if (!me.hand.length) this.hand.append(el('div', { class: 'hand-empty' }, '카드 없음'));
+
+    // 기술(팀 3명)
+    const gauge = el('div', { class: 'sk-gauge' }, el('i', { style: `width:${me.gauge}%` }), el('span', {}, `기술 ${me.gauge}%`));
+    this.skills.replaceChildren(gauge, ...me.team.map((m, idx) => {
+      const sk = CHARACTERS[m.id].skill;
+      const ok = this.skillReason(idx) === null;
+      const btn = el('button', { type: 'button', class: `skill-btn w-${sk.when}${ok ? '' : ' dim'}${me.gauge >= sk.cost ? ' full' : ''}${this.popKey === `s${idx}` ? ' sel' : ''}` },
+        portrait(m.id, 22), el('span', {}, sk.name), el('small', {}, `${sk.cost}%`));
+      btn.addEventListener('click', () => this.openSkill(idx));
+      return btn;
+    }));
 
     // 행동
     this.action.replaceChildren();
+    this.prompt.hidden = true;
+    this.prompt.replaceChildren();
     this.scene?.highlight(null);
     if (this.ended || f.phase === 'ended') {
       this.action.append(el('div', { class: 'wait-text' }, '경기 끝'));
     } else if (mine && f.phase === 'branch' && f.pending) {
       this.renderBranch();
+    } else if (mine && f.phase === 'challenge' && f.challenge) {
+      this.renderChallenge();
+    } else if (mine && f.phase === 'battle' && f.battle) {
+      this.renderPrep();
     } else if (mine) {
-      const roll = el('button', { type: 'button', class: 'btn primary roll' }, '주사위 굴리기');
+      const jailed = f.players[this.seat].jail > 0;
+      const roll = el('button', { type: 'button', class: 'btn primary roll' }, jailed ? '탈출 주사위' : '주사위 굴리기',
+        jailed ? el('small', {}, '2개가 같은 수면 탈출') : '');
       roll.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'roll' } }));
       this.action.append(roll);
     } else {
-      const who = this.seats[f.turn];
-      const text = this.playing ? '…' : f.turn === this.seat ? '처리 중…' : `${who.name}의 차례`;
-      this.action.append(el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[f.turn]}` }, text));
+      this.action.append(this.waitText());
     }
     this.updateTimer();
-    if (this.popSlot >= 0) this.openCard(this.popSlot, true);
+    if (this.popKey) this.reopenPop();
   }
 
+  private waitText(): HTMLElement {
+    const f = this.final;
+    if (this.playing) return el('div', { class: 'wait-text' }, '…');
+    if (f.phase === 'battle' && f.battle) {
+      const who = waitingSeats(f);
+      const text = who.includes(this.seat) ? '처리 중…' : who.length ? `전투 준비 중… (${who.map((s) => this.name(s)).join(', ')})` : '전투!';
+      return el('div', { class: 'wait-text' }, text);
+    }
+    const text = f.turn === this.seat ? '처리 중…' : `${this.name(f.turn)}의 차례`;
+    return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[f.turn]}` }, text);
+  }
+
+  private showPrompt(...children: (HTMLElement | string)[]): void {
+    this.prompt.replaceChildren(...children);
+    this.prompt.hidden = false;
+  }
+
+  /** 갈림길: 어느 길로 갈지 */
   private renderBranch(): void {
     const f = this.final;
     const pend = f.pending!;
     const b = BOARDS[f.board];
-    const gate = b.tiles[pend.options[1]];
-    const m = gate?.monster ? MONSTERS[gate.monster] : null;
-    const atk = expectedAttack(f.players[this.seat] as unknown as PlayerState);
-    const main = el('button', { type: 'button', class: 'btn branch' }, el('b', {}, '본길'), el('small', {}, `안전하게 ${pend.steps}칸`));
-    main.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'branch', choice: 0 } }));
-    const short = el('button', { type: 'button', class: 'btn branch short' }, el('b', {}, '지름길'),
-      el('small', {}, m ? `${m.name}(체력 ${m.hp}) 이기면 8칸 이득 · 내 공격 평균 ${atk.toFixed(1)}` : '지름길'));
-    short.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'branch', choice: 1 } }));
-    // 보드 위에 띄운다(아래 영역 높이가 바뀌면 보드가 다시 그려지므로)
-    this.action.append(el('div', { class: 'wait-text' }, '갈림길!'), el('div', { class: 'branch-box' }, el('b', { class: 'branch-q' }, `어느 길로 갈까요? 남은 이동 ${pend.steps}칸`), main, short));
+    const preview = (first: number) => {
+      const names: string[] = [];
+      let id: number | undefined = first;
+      for (let i = 0; i < 5 && id !== undefined; i++) {
+        const t: (typeof b.tiles)[number] = b.tiles[id];
+        if (t.type !== 'plain') names.push(t.type === 'warp' ? `통로 ${t.label}` : TILE_NAMES[t.type]);
+        if (t.next.length !== 1) break;
+        id = t.next[0];
+      }
+      return names.length ? names.join(' · ') : '평범한 길';
+    };
+    const buttons = pend.options.map((opt, i) => {
+      const btn = el('button', { type: 'button', class: `btn branch${i ? ' alt' : ''}` }, el('b', {}, i === 0 ? '본길' : '샛길'), el('small', {}, preview(opt)));
+      btn.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'branch', choice: i } }));
+      return btn;
+    });
+    this.action.append(el('div', { class: 'wait-text' }, '갈림길!'));
+    this.showPrompt(el('b', { class: 'prompt-q' }, `어느 길로 갈까요? 남은 이동 ${pend.steps}칸`), el('small', { class: 'muted' }, '두 길은 길이가 같고, 밟는 칸이 다릅니다. 보드의 노란 칸을 눌러도 됩니다.'), ...buttons);
     this.scene?.highlight(pend.options);
+  }
+
+  private oddsLine(a: number, b: number, mine: 'atk' | 'def'): HTMLElement {
+    const f = this.final;
+    const A = battleBase(f, a, 'atk');
+    const B = battleBase(f, b, 'def');
+    const odds = battleOdds(f, a, b);
+    const my = mine === 'atk' ? odds : 1 - odds;
+    const fmt = (n: number) => (n >= 0 ? `+${n}` : String(n));
+    return el('div', { class: 'odds' },
+      el('span', {}, `공격 주사위 ${A.dice}개 ${fmt(A.add)}`), el('b', {}, 'VS'), el('span', {}, `방어 주사위 ${B.dice}개 ${fmt(B.add)}`),
+      el('em', { class: my >= 0.5 ? 'good' : 'bad' }, `이길 확률 약 ${Math.round(my * 100)}%`));
+  }
+
+  /** 지나가는 길의 상대: 덤빌까? */
+  private renderChallenge(): void {
+    const f = this.final;
+    const foe = f.challenge!.foe;
+    const fp = f.players[foe];
+    const go = el('button', { type: 'button', class: 'btn primary' }, '덤비기', el('small', {}, `이기면 상대 체력 -${teamPower(f.players[this.seat])}`));
+    go.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: true } }));
+    const pass = el('button', { type: 'button', class: 'btn' }, '지나가기', el('small', {}, `남은 ${f.move?.steps ?? ''}칸 계속`));
+    pass.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: false } }));
+    this.action.append(el('div', { class: 'wait-text' }, '덤빌까?'));
+    this.showPrompt(el('b', { class: 'prompt-q' }, `${this.name(foe)}이(가) 길에 있다! (체력 ${fp.hp}/${fp.maxHp})`),
+      this.oddsLine(this.seat, foe, 'atk'),
+      el('small', { class: 'muted' }, '지면 체력이 깎이고 뒤로 밀려납니다.'),
+      el('div', { class: 'prompt-row' }, go, pass));
+    this.scene?.highlight([f.challenge!.tile]);
+  }
+
+  /** 전투 준비: 카드나 기술 1개 */
+  private renderPrep(): void {
+    const f = this.final;
+    const bt = f.battle!;
+    const me = f.players[this.seat];
+    const atk = bt.a === this.seat;
+    const foe = atk ? bt.b : bt.a;
+    const pick = (p: Pick) => this.sendAct({ t: 'act', a: { t: 'battle', pick: p } });
+    const opts: HTMLElement[] = [];
+    me.hand.forEach((item, slot) => {
+      if (!item || ITEMS[item].use !== 'battle') return;
+      const b = el('button', { type: 'button', class: 'btn prep' }, cardIcon(item, 26), el('div', {}, el('b', {}, ITEMS[item].name), el('small', {}, ITEMS[item].desc.replace('전투 때 쓴다. ', ''))));
+      b.addEventListener('click', () => pick({ k: 'card', slot }));
+      opts.push(b);
+    });
+    me.team.forEach((m, idx) => {
+      const sk = CHARACTERS[m.id].skill;
+      if (sk.when !== 'battle') return;
+      const why = pickBlockReason(f, this.seat, { k: 'skill', idx });
+      const b = el('button', { type: 'button', class: `btn prep skill${why ? ' dim' : ''}` }, portrait(m.id, 26), el('div', {}, el('b', {}, `${sk.name} (${sk.cost}%)`), el('small', {}, sk.desc)));
+      if (why) b.disabled = true;
+      b.addEventListener('click', () => pick({ k: 'skill', idx }));
+      opts.push(b);
+    });
+    const none = el('button', { type: 'button', class: 'btn prep none' }, el('b', {}, '그냥 싸우기'));
+    none.addEventListener('click', () => pick({ k: 'none' }));
+    this.action.append(el('div', { class: 'wait-text' }, '전투 준비!'));
+    this.showPrompt(
+      el('b', { class: 'prompt-q' }, `${atk ? '덤빈 팀' : '막는 팀'} · ${this.name(foe)}와 전투! 카드나 기술을 1개 고르세요`),
+      atk ? this.oddsLine(this.seat, foe, 'atk') : this.oddsLine(foe, this.seat, 'def'),
+      el('div', { class: 'prep-list' }, ...opts, none));
   }
 
   private updateTimer(): void {
     const f = this.final;
     const left = Math.max(0, this.deadline - Date.now());
-    const humanTurn = f.phase !== 'ended' && !this.ended && !this.seats[f.turn]?.bot && left > 0 && !this.playing && !this.queue.length;
-    const show = humanTurn && left <= TURN_SECONDS * 1000 + 500;
-    const ratio = Math.min(1, left / (TURN_SECONDS * 1000));
+    const waiting = f.phase === 'ended' || this.ended ? [] : waitingSeats(f).filter((s) => !this.seats[s]?.bot);
+    const battle = f.phase === 'battle';
+    const full = (battle ? BATTLE_SECONDS : TURN_SECONDS) * 1000;
+    const show = waiting.length > 0 && left > 0 && !this.playing && !this.queue.length && left <= full + 500;
+    const ratio = Math.min(1, left / full);
     this.timerFill.style.width = show ? `${ratio * 100}%` : '0%';
     this.timerFill.classList.toggle('low', ratio < 0.3);
-    setText(this.timerText, show ? `${f.turn === this.seat ? '남은 시간' : this.seats[f.turn].name} ${Math.ceil(left / 1000)}초` : '');
+    const label = waiting.includes(this.seat) ? (battle ? '전투 준비' : '남은 시간') : waiting.map((s) => this.name(s)).join(', ');
+    setText(this.timerText, show ? `${label} ${Math.ceil(left / 1000)}초` : '');
   }
 
   private sendAct(msg: ClientMsg): void {
@@ -312,27 +465,59 @@ export class MatchView {
     this.renderControls();
   }
 
-  // ── 카드 ──────────────────────────────────────────
+  // ── 카드·기술 팝업 ──────────────────────────────────
+  private reopenPop(): void {
+    const k = this.popKey;
+    if (!k) return;
+    if (k[0] === 'c') this.openCard(Number(k.slice(1)), true);
+    else this.openSkill(Number(k.slice(1)), true);
+  }
+
   private openCard(slot: number, refresh = false): void {
     const item = this.me().hand[slot] as ItemId | null;
     if (!item) { this.closePop(); return; }
-    if (!refresh && this.popSlot === slot && !this.pop.hidden) { this.closePop(); return; }
-    this.popSlot = slot;
+    const key = `c${slot}`;
+    if (!refresh && this.popKey === key && !this.pop.hidden) { this.closePop(); return; }
+    this.popKey = key;
     const def = ITEMS[item];
-    const reason = this.canAct() ? itemBlockReason(this.final, this.seat, slot) : '내 차례에 주사위를 굴리기 전에만 쓸 수 있습니다';
-    const body = el('div', { class: 'pop-body' }, cardIcon(item, 40), el('div', {}, el('b', {}, def.auto ? `${def.name} (자동)` : def.name), el('p', {}, def.desc)));
-    const use = el('button', { type: 'button', class: 'btn primary' }, '사용');
-    if (reason) use.disabled = true;
-    use.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'item', slot } }));
+    const when = def.use === 'auto' ? '자동' : def.use === 'battle' ? '전투 카드' : '내 차례 카드';
+    const reason = def.use === 'auto' ? '필요할 때 저절로 쓰입니다' : this.cardReason(slot);
+    const f = this.final;
+    const use = el('button', { type: 'button', class: 'btn primary' }, f.phase === 'battle' ? '이 카드로 싸우기' : '사용');
+    use.addEventListener('click', () => this.sendAct({ t: 'act', a: f.phase === 'battle' ? { t: 'battle', pick: { k: 'card', slot } } : { t: 'item', slot } }));
+    const body = el('div', { class: 'pop-body' }, cardIcon(item, 40), el('div', {}, el('b', {}, `${def.name} · ${when}`), el('p', {}, def.desc)));
     this.pop.replaceChildren(body, reason ? el('div', { class: 'pop-why' }, reason) : use);
     this.pop.hidden = false;
-    for (const [i, c] of [...this.hand.children].entries()) c.classList.toggle('sel', i === slot);
+    this.markSel();
+  }
+
+  private openSkill(idx: number, refresh = false): void {
+    const m = this.me().team[idx];
+    if (!m) { this.closePop(); return; }
+    const key = `s${idx}`;
+    if (!refresh && this.popKey === key && !this.pop.hidden) { this.closePop(); return; }
+    this.popKey = key;
+    const sk = CHARACTERS[m.id].skill;
+    const reason = this.skillReason(idx);
+    const f = this.final;
+    const use = el('button', { type: 'button', class: 'btn primary' }, f.phase === 'battle' ? '이 기술로 싸우기' : '기술 쓰기');
+    use.addEventListener('click', () => this.sendAct({ t: 'act', a: f.phase === 'battle' ? { t: 'battle', pick: { k: 'skill', idx } } : { t: 'skill', idx } }));
+    const body = el('div', { class: 'pop-body' }, portrait(m.id, 40),
+      el('div', {}, el('b', {}, `${CHARACTERS[m.id].name} · ${sk.name} (${sk.cost}%)`), el('p', {}, `${sk.when === 'battle' ? '전투 준비 때' : '내 차례에 굴리기 전'} · ${sk.desc}`)));
+    this.pop.replaceChildren(body, reason ? el('div', { class: 'pop-why' }, reason) : use);
+    this.pop.hidden = false;
+    this.markSel();
+  }
+
+  private markSel(): void {
+    for (const [i, c] of [...this.hand.children].entries()) c.classList.toggle('sel', this.popKey === `c${i}`);
+    for (const [i, c] of [...this.skills.querySelectorAll('.skill-btn')].entries()) c.classList.toggle('sel', this.popKey === `s${i}`);
   }
 
   private closePop(): void {
     this.pop.hidden = true;
-    this.popSlot = -1;
-    for (const c of this.hand.children) c.classList.remove('sel');
+    this.popKey = null;
+    this.markSel();
   }
 
   // ── 연출 ──────────────────────────────────────────
@@ -390,12 +575,12 @@ export class MatchView {
         if (e.seat === this.seat) { this.banner('내 차례!'); navigator.vibrate?.(30); }
         break;
       case 'skip':
-        sc.floatSeat(e.seat, '쉬는 중…', '#cfe6ff');
-        this.log(`${this.name(e.seat)}: 이번 턴은 쉽니다`);
+        sc.floatSeat(e.seat, '갇혀서 쉰다…', '#cfe6ff');
+        this.log(`${this.name(e.seat)}: 물풍선에 갇혀 이번 턴은 쉽니다`);
         await wait(ms(600));
         break;
       case 'roll':
-        await showMoveDie(this.fx, e.die, e.total, this.name(e.seat), SEAT_CSS[e.seat], ms(900));
+        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[e.seat], ms(950));
         break;
       case 'move':
         await sc.move(e.seat, e.path, ms(180));
@@ -403,23 +588,48 @@ export class MatchView {
       case 'branch':
         this.log(`${this.name(e.seat)}: 갈림길!`);
         break;
+      case 'meet':
+        sc.floatSeat(e.foe, '길을 막았다!', '#ffd0a0');
+        this.log(`${this.name(e.seat)} 앞에 ${this.name(e.foe)}! 덤빌까?`);
+        break;
+      case 'pass':
+        sc.floatSeat(e.seat, '지나간다', '#ffffff');
+        await wait(ms(300));
+        break;
       case 'push':
         sc.floatSeat(e.seat, PUSH_TEXT[e.reason], '#ffd0a0');
         await sc.push(e.seat, e.path, ms(150));
         await wait(ms(300));
         break;
+      case 'jump':
+        if (e.reason === 'warp') this.log(`${this.name(e.seat)}: 비밀 통로로 순간이동!`);
+        await sc.jump(e.seat, e.to, ms(880));
+        break;
       case 'boost':
-        sc.floatSeat(e.seat, '물살!', '#7ff0ff');
+        sc.floatSeat(e.seat, `물살! +${e.steps}칸`, '#7ff0ff');
         await wait(ms(300));
         break;
-      case 'tile': {
-        const t = BOARDS[this.final.board].tiles[e.tile];
-        if (e.heal) sc.floatSeat(e.seat, `+${e.heal}`, '#7dff9a');
-        else if (e.extra) sc.floatSeat(e.seat, '한 번 더!', '#ffffff');
-        else if (t.type === 'slip') sc.floatSeat(e.seat, '안 미끄러짐!', '#ffffff');
-        await wait(ms(300));
+      case 'tile':
+        await this.playTile(e, ms);
+        break;
+      case 'joker':
+        sc.floatTile(e.tile, `깜짝! → ${TILE_NAMES[e.as]}`, '#9dffcf');
+        this.log(`${this.name(e.seat)}: 깜짝 칸이 ${TILE_NAMES[e.as]}(으)로 변했다`);
+        await wait(ms(700));
+        break;
+      case 'fate': {
+        const good = e.result === 'lucky';
+        await showJudge(this.fx, `${this.name(e.seat)} · 운명의 주사위`, e.dice, FATE_TEXT[e.result], good, ms(1280));
         break;
       }
+      case 'jail':
+        this.log(e.needle ? `${this.name(e.seat)}: 감옥! 바늘로 바로 빠져나왔다` : `${this.name(e.seat)}: 물풍선 감옥에 ${e.turns}턴 갇혔다`);
+        await sc.trap(e.seat, e.needle, ms(700), '감옥!');
+        break;
+      case 'escape':
+        await showJudge(this.fx, `${this.name(e.seat)} · 탈출 주사위`, e.dice, e.ok ? '같은 수! 탈출!' : `실패… ${e.left ? `남은 ${e.left}턴` : '다음 턴에 풀려난다'}`, e.ok, ms(1280));
+        if (e.ok) sc.release(e.seat);
+        break;
       case 'draw':
         if (e.full) sc.floatSeat(e.seat, '카드가 가득!', '#ffd84a');
         else sc.floatSeat(e.seat, e.item ? `+${ITEMS[e.item].name}` : '카드 +1', '#ffd84a');
@@ -428,29 +638,42 @@ export class MatchView {
       case 'item':
         await this.playItem(e, ms);
         break;
+      case 'skill': {
+        const sk = CHARACTERS[e.char].skill;
+        sc.floatSeat(e.seat, `${sk.name}!${e.heal ? ` +${e.heal}` : ''}`, '#ffe9a0');
+        this.log(`${this.name(e.seat)}: ${CHARACTERS[e.char].name}의 기술 ${sk.name}`);
+        await wait(ms(900));
+        break;
+      }
       case 'trap':
-        if (e.owner >= 0) sc.removeTrap(e.tile);
-        this.log(e.needle ? `${this.name(e.seat)}: 바늘로 물풍선을 터뜨리고 빠져나왔다` : `${this.name(e.seat)}: 물풍선에 갇혀 ${e.turns}턴 쉰다`);
+        sc.removeTrap(e.tile);
+        this.log(e.needle ? `${this.name(e.seat)}: 바늘로 물풍선을 터뜨리고 빠져나왔다` : `${this.name(e.seat)}: ${this.name(e.owner)}의 물풍선에 갇혀 ${e.turns}턴 쉰다`);
         await sc.trap(e.seat, e.needle, ms(700));
         break;
-      case 'battle':
-        sc.battle(e.tile, e.kind === 'pve', e.winner === 'a');
-        await showBattle(this.fx, e, this.seats, SEAT_CSS, this.seat, ms(2200));
+      case 'clash':
+        this.log(`${this.name(e.a)} → ${this.name(e.b)} 결투!${e.forced ? ' (결투장)' : ''}`);
+        await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, SEAT_CSS, ms(980))]);
         break;
+      case 'ready':
+        if (e.seat !== this.seat) sc.floatSeat(e.seat, '준비 완료', '#cfe6ff');
+        break;
+      case 'battle': {
+        await showBattle(this.fx, e, this.seats, SEAT_CSS, this.seat, ms(3450));
+        const loser = e.winner === 'a' ? e.b : e.a;
+        if (loser.damage) sc.hurt(loser.seat);
+        break;
+      }
       case 'steal': {
         const what = e.items.every((x) => x) ? e.items.map((x) => ITEMS[x!].name).join(', ') : `${e.items.length}장`;
-        sc.floatSeat(e.to, `카드 뺏기! (${what})`, '#ffd84a');
-        this.log(`${this.name(e.to)} → ${this.name(e.from)}의 카드 ${what}을(를) 뺏었다`);
+        sc.floatSeat(e.to, `약탈! (${what})`, '#ffd84a');
+        this.log(`${this.name(e.to)} → ${this.name(e.from)}의 카드 ${what}을(를) 빼앗았다`);
         await wait(ms(400));
         break;
       }
-      case 'burn':
-        sc.floatSeat(e.seat, `${ITEMS[e.item].name} 카드가 터졌다!`, '#ff9a9a');
-        await wait(ms(400));
-        break;
-      case 'ko':
-        this.log(`${this.name(e.seat)}: 기절! 쉼터로 돌아가 1턴 쉰다`);
-        await sc.ko(e.seat, e.to, ms(1000));
+      case 'out':
+        this.banner(`${this.name(e.seat)} 탈락!`, 1400);
+        this.log(`${this.name(e.by)}이(가) ${this.name(e.seat)}을(를) 탈락시켰다`);
+        await sc.out(e.seat, ms(1250));
         break;
       case 'finish':
         sc.hurrah(e.seat);
@@ -460,11 +683,36 @@ export class MatchView {
       case 'end':
         this.ended = true;
         if (e.reason === 'rounds') this.banner(`${MAX_ROUNDS}라운드 끝!`, 1600);
+        else if (e.reason === 'ko') this.banner(`${this.name(e.winner)} 승리! (탈락시키기)`, 1600);
         await wait(ms(800));
         break;
       default:
         break;
     }
+  }
+
+  private async playTile(e: Extract<GameEvent, { e: 'tile' }>, ms: (n: number) => number): Promise<void> {
+    const sc = this.scene!;
+    const who = this.name(e.seat);
+    switch (e.kind) {
+      case 'item': sc.floatSeat(e.seat, '선물 상자!', '#ffd84a'); break;
+      case 'bless': sc.floatSeat(e.seat, '요정의 축복!', '#ffb3e6'); this.log(`${who}: 카드를 가득 채웠다`); break;
+      case 'curse': sc.floatSeat(e.seat, e.lost ? `카드 ${e.lost}장 잃음!` : '심술 칸(잃을 카드 없음)', '#c9a0ff'); this.log(`${who}: 심술 칸! 카드를 모두 잃었다`); break;
+      case 'gauge': sc.floatSeat(e.seat, `기술 +${e.gauge ?? 0}%`, '#ffe14d'); break;
+      case 'lucky': sc.floatSeat(e.seat, '행운! 다음 주사위 4~6', '#ffe14d'); break;
+      case 'unlucky': sc.floatSeat(e.seat, '먹구름… 다음 주사위 1~3', '#c8d0e0'); break;
+      case 'weather':
+        if (e.weather) {
+          sc.setWeather(e.weather);
+          this.banner(`날씨가 바뀌었다: ${weatherText(e.weather)}`, 1500);
+          this.log(`${ELEMENT_NAMES[e.weather]} 속성 캐릭터가 싸울 때 유리해졌다`);
+        }
+        break;
+      case 'arena': sc.floatSeat(e.seat, '결투장을 지킨다!', '#ff9a9a'); break;
+      case 'boost': sc.floatSeat(e.seat, '물살은 한 턴에 한 번', '#cfe6ff'); break;
+      default: break;
+    }
+    await wait(ms(450));
   }
 
   private async playItem(e: Extract<GameEvent, { e: 'item' }>, ms: (n: number) => number): Promise<void> {
@@ -473,23 +721,23 @@ export class MatchView {
     const name = ITEMS[e.item].name;
     switch (e.item) {
       case 'shoe':
-        sc.floatSeat(e.seat, '신발! 이동 +3', '#7ff0ff');
-        this.log(`${who}: 신발 카드(이동 +3)`);
+        sc.floatSeat(e.seat, '신발! 주사위 +1개', '#7ff0ff');
+        break;
+      case 'turtle':
+        sc.floatSeat(e.target!, '거북… 다음 주사위 1~3', '#9dffcf');
+        this.log(`${who}: 거북 → ${this.name(e.target!)}`);
         break;
       case 'ginseng':
         sc.floatSeat(e.seat, `산삼! +${e.heal ?? 0}`, '#7dff9a');
-        this.log(`${who}: 산삼 카드(체력 +${e.heal ?? 0})`);
+        break;
+      case 'owl':
+        sc.floatSeat(e.seat, '부엉이! 전투 없음', '#ffe9a0');
         break;
       case 'balloon':
         if (e.tile !== undefined) sc.placeTrap(e.tile, e.seat);
         sc.floatSeat(e.seat, '물풍선 설치!', '#9fd8ff');
         this.log(`${who}: 물풍선 함정을 놓았다`);
         break;
-      case 'dart':
-        this.log(`${who}: 다트 → ${this.name(e.target!)}${e.damage ? ` (피해 ${e.damage})` : ' (방패로 막음)'}`);
-        await sc.dart(e.seat, e.target!, ms(700));
-        sc.floatSeat(e.target!, e.damage ? `-${e.damage}` : '방패!', e.damage ? '#ff8a8a' : '#ffffff');
-        return;
       case 'banana':
         this.log(`${who}: 바나나 → ${this.name(e.target!)}`);
         sc.floatSeat(e.seat, '바나나!', '#ffe14d');
@@ -509,27 +757,27 @@ export class MatchView {
       if (i >= 0) { this.sendAct({ t: 'act', a: { t: 'branch', choice: i } }); return; }
     }
     const t = BOARDS[f.board].tiles[id];
-    const m = t.monster ? MONSTERS[t.monster] : null;
-    const here = f.players.filter((p) => p.tile === id).map((p) => p.name);
-    toast(`${TILE_NAMES[t.type]}${m ? ` · ${m.name}(체력 ${m.hp})` : ''}: ${TILE_HELP[t.type]}${here.length ? ` · 여기: ${here.join(', ')}` : ''}`, 3200);
+    const extra = t.type === 'warp' ? ` ${t.label}` : t.type === 'weather' && t.el ? `(${weatherText(t.el)})` : t.type === 'boost' ? ` +${t.n}` : '';
+    const here = f.players.filter((p) => p.tile === id && !p.out).map((p) => p.name);
+    const trap = f.traps.find((tr) => tr.tile === id);
+    toast(`${TILE_NAMES[t.type]}${extra}: ${TILE_HELP[t.type]}${trap ? ` · ${this.name(trap.owner)}의 물풍선 함정` : ''}${here.length ? ` · 여기: ${here.join(', ')}` : ''}`, 3400);
   }
 
   // ── 팝업 ──────────────────────────────────────────
   private showTeam(seat: number): void {
     const s = this.seats[seat];
-    const lead = CHARACTERS[s.team[0].id].leader;
+    const p = this.final.players[seat];
     const list = el('div', { class: 'team-info' });
     for (const [i, m] of s.team.entries()) {
       const def = CHARACTERS[m.id];
-      const faces = charStats(m.id, m.level).faces.map((f) => {
-        const fi = faceInfo(f);
-        return el('span', { class: `face mini ${fi.cls}` }, fi.big);
-      });
+      const st = charStats(m.id, m.level);
+      const role = i === 0 ? `공격 주사위 ${st.atk}개 · 공격력 ${st.power}` : i === 1 ? `방어 주사위 ${st.def}개` : `작전 +${st.wit}`;
       list.append(el('div', { class: 'ti-row' }, portrait(m.id, 36),
-        el('div', { class: 'ti-text' }, el('b', {}, `${i === 0 ? '리더 · ' : ''}${def.name} Lv.${m.level}`),
-          el('div', { class: 'faces' }, ...faces), el('small', {}, `★ ${def.skill.name}: ${def.skill.desc}`))));
+        el('div', { class: 'ti-text' }, el('b', {}, `${POSITIONS[i]} · ${def.name} Lv.${m.level} (${ELEMENT_NAMES[def.el]})`),
+          el('span', { class: 'ti-role' }, role),
+          el('small', {}, `기술 ${def.skill.name}(${def.skill.cost}%): ${def.skill.desc}`))));
     }
-    list.append(el('p', { class: 'ti-lead' }, `리더 능력 · ${lead.name}: ${lead.desc}`));
+    list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
     showModal(s.name, list, [{ label: '닫기' }], { dismissable: true });
   }
 
@@ -563,14 +811,14 @@ export class MatchView {
       const s = this.seats[seat];
       rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[seat]}` },
         el('b', { class: 'rr-place' }, PLACE_LABEL[i]), portrait(s.team[0].id, 32),
-        el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : `남은 ${b.dist[p.tile]}칸`)));
+        el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`)));
     });
     const st = f.players[this.seat].stats;
     const reward = this.local
       ? el('p', { class: 'reward' }, '오프라인 연습은 보상이 없습니다')
       : el('div', { class: 'reward' },
         el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${m.coins}`)),
-        el('small', {}, `순위 ${PLACE_COINS[m.place - 1] ?? 0} + 몬스터 ${st.monsters}×${MONSTER_COINS} + 배틀 승리 ${st.wins}×${WIN_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
+        el('small', {}, `순위 ${PLACE_COINS[m.place - 1] ?? 0} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
     const body = el('div', {}, rows, reward);
     showModal(m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`, body,
       [{ label: '로비로', primary: true, onClick: () => this.host.endMatch() }], { cls: 'result' });

@@ -2,55 +2,129 @@
  * 봇(AI) 행동. 온라인 판의 빈자리, 연결이 끊긴 사람, 시간 초과, 연습 모드에서 쓴다.
  * 게임 난수를 쓰지 않는 결정적 규칙이라 서버와 클라이언트에서 같은 판단을 한다.
  */
-import { BOARDS, MONSTERS, charStats, parseFace } from './data.ts';
-import { bananaTarget, dartTarget, itemBlockReason, type Action, type GameState, type PlayerState } from './rules.ts';
+import { BOARDS, CHARACTERS, ITEMS, type TileType } from './data.ts';
+import {
+  battleBase, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, teamPower,
+  type Action, type AnyState, type GameState, type Pick,
+} from './rules.ts';
 
-/** 팀 주사위 공격 기댓값(★는 3으로 침) */
-export function expectedAttack(p: PlayerState): number {
-  let sum = 0;
-  for (const m of p.team) {
-    const faces = charStats(m.id, m.level).faces;
-    for (const f of faces) {
-      const pf = parseFace(f);
-      sum += (pf.kind === 'atk' ? pf.value : pf.kind === 'star' ? 3 : 0) / faces.length;
-    }
+/** 정규분포 근사로 덤빈 팀(a)이 이길 확률. extraA/extraB: 주사위 추가 개수 */
+export function battleOdds(s: AnyState, a: number, b: number, extraA = 0, extraB = 0): number {
+  const A = battleBase(s, a, 'atk');
+  const B = battleBase(s, b, 'def');
+  const nA = A.dice + extraA;
+  const nB = B.dice + extraB;
+  const mean = 3.5 * (nA - nB) + (A.add - B.add);
+  const sd = Math.sqrt(((nA + nB) * 35) / 12);
+  // 같으면 막는 쪽이 이기므로 0.5만큼 막는 쪽으로
+  const z = (mean - 0.5) / sd;
+  return 1 / (1 + Math.exp(-1.7 * z));
+}
+
+const TILE_SCORE: Partial<Record<TileType, number>> = {
+  item: 1, bless: 2, gauge: 1, lucky: 0.5, boost: 1.5, joker: 0.2,
+  curse: -2, jail: -2.5, fate: -1, unlucky: -0.5,
+};
+
+/** 갈림길 점수: 그 길 앞쪽 몇 칸의 발판 */
+function routeScore(s: GameState, first: number): number {
+  const b = BOARDS[s.board];
+  let score = 0;
+  let id = first;
+  for (let i = 0; i < 5 && id !== undefined; i++) {
+    const t = b.tiles[id];
+    score += (TILE_SCORE[t.type] ?? 0) / (1 + i * 0.3);
+    if (t.type === 'warp' && t.pair !== undefined) score += (b.dist[t.id] - b.dist[t.pair]) / 4;
+    if (t.next.length !== 1) break;
+    id = t.next[0];
   }
-  return sum + 1;
+  return score;
+}
+
+function battlePick(s: GameState, seat: number): Pick {
+  const bt = s.battle!;
+  const me = s.players[seat];
+  const attacker = bt.a === seat;
+  const foe = s.players[attacker ? bt.b : bt.a];
+  const odds = attacker ? battleOdds(s, bt.a, bt.b) : 1 - battleOdds(s, bt.a, bt.b);
+  const cards = me.hand.map((item, slot) => ({ item, slot })).filter(({ item }) => ITEMS[item].use === 'battle');
+  const card = (id: string) => cards.find((c) => c.item === id);
+  const skills = me.team.map((m, idx) => ({ id: m.id, idx }))
+    .filter(({ idx }) => pickBlockReason(s, seat, { k: 'skill', idx }) === null);
+  const skill = (id: string) => skills.find((x) => x.id === id);
+  const lethal = me.hp <= teamPower(foe) + 2;
+
+  if (odds < 0.3) {
+    if (card('devil')) return { k: 'card', slot: card('devil')!.slot };
+    if (skill('kephi')) return { k: 'skill', idx: skill('kephi')!.idx };
+    if (card('shield') && (lethal || me.hp <= me.maxHp * 0.5)) return { k: 'card', slot: card('shield')!.slot };
+  }
+  if (odds < 0.75) {
+    for (const id of ['ethi', 'dao', 'dizni', 'marid']) if (skill(id)) return { k: 'skill', idx: skill(id)!.idx };
+    for (const id of ['star', 'potion']) if (card(id)) return { k: 'card', slot: card(id)!.slot };
+    if (card('shield') && lethal) return { k: 'card', slot: card('shield')!.slot };
+    if (skill('kephi') && lethal) return { k: 'skill', idx: skill('kephi')!.idx };
+  }
+  if (odds >= 0.5 && skill('lodumani') && foe.hand.length) return { k: 'skill', idx: skill('lodumani')!.idx };
+  return { k: 'none' };
 }
 
 export function botAction(s: GameState, seat: number): Action {
   const p = s.players[seat];
   const b = BOARDS[s.board];
 
+  if (s.phase === 'battle' && s.battle) return { t: 'battle', pick: battlePick(s, seat) };
+
   if (s.phase === 'branch' && s.pending) {
-    const shortcut = s.pending.options[1];
-    if (shortcut === undefined) return { t: 'branch', choice: 0 };
-    const gate = b.tiles[shortcut];
-    const m = gate.monster ? MONSTERS[gate.monster] : null;
-    const strong = m ? expectedAttack(p) >= m.hp * 0.85 : true;
-    const healthy = p.hp >= p.maxHp * 0.45;
-    return { t: 'branch', choice: strong && healthy ? 1 : 0 };
+    const scores = s.pending.options.map((o) => routeScore(s, o));
+    const best = scores.indexOf(Math.max(...scores));
+    return { t: 'branch', choice: Math.max(0, best) };
   }
 
+  if (s.phase === 'challenge' && s.challenge) {
+    const foe = s.players[s.challenge.foe];
+    const odds = battleOdds(s, seat, foe.seat);
+    const safe = p.hp > teamPower(foe) * 1.5;
+    // 앞선 상대일수록 덤빌 가치가 크다
+    const ahead = b.dist[foe.tile] <= b.dist[p.tile] + 2;
+    return { t: 'challenge', fight: odds >= 0.6 && safe && (ahead || odds >= 0.75) };
+  }
+
+  // 내 차례: 카드 → 기술 → 굴리기
   if (!s.usedItem) {
-    const order = p.hand.map((item, slot) => ({ item, slot })).filter(({ slot }) => itemBlockReason(s, seat, slot) === null);
-    const pick = (id: string) => order.find((o) => o.item === id);
-    const ginseng = pick('ginseng');
-    if (ginseng && p.hp <= p.maxHp - 8) return { t: 'item', slot: ginseng.slot };
-    const banana = pick('banana');
-    if (banana) {
-      const t = bananaTarget(s, seat);
-      if (t !== null && b.dist[s.players[t].tile] + 2 < b.dist[p.tile]) return { t: 'item', slot: banana.slot };
+    const usable = p.hand.map((item, slot) => ({ item, slot })).filter(({ slot }) => itemBlockReason(s, seat, slot) === null);
+    const pick = (id: string) => usable.find((o) => o.item === id);
+    const lead = leaderFoe(s, seat);
+    const leadGap = lead === null ? 0 : b.dist[p.tile] - b.dist[s.players[lead].tile];
+    if (pick('ginseng') && p.hp <= p.maxHp - 10) return { t: 'item', slot: pick('ginseng')!.slot };
+    if (pick('banana') && leadGap >= -2) return { t: 'item', slot: pick('banana')!.slot };
+    if (pick('turtle') && leadGap >= 0 && lead !== null && s.players[lead].luck !== 'lo') return { t: 'item', slot: pick('turtle')!.slot };
+    if (pick('owl') && p.hp <= p.maxHp * 0.4) return { t: 'item', slot: pick('owl')!.slot };
+    if (pick('balloon')) {
+      const chasers = s.players.filter((o) => o.seat !== seat && !o.out && !o.finished && b.dist[o.tile] > b.dist[p.tile] && b.dist[o.tile] - b.dist[p.tile] <= 6);
+      if (chasers.length) return { t: 'item', slot: pick('balloon')!.slot };
     }
-    const dart = pick('dart');
-    if (dart && dartTarget(s, seat) !== null) return { t: 'item', slot: dart.slot };
-    const balloon = pick('balloon');
-    if (balloon) {
-      const chasers = s.players.filter((o) => o.seat !== seat && !o.finished && b.dist[o.tile] > b.dist[p.tile] && b.dist[o.tile] - b.dist[p.tile] <= 6);
-      if (chasers.length) return { t: 'item', slot: balloon.slot };
+    if (pick('shoe') && b.dist[p.tile] > 4) return { t: 'item', slot: pick('shoe')!.slot };
+  }
+  if (!s.usedSkill) {
+    for (const [idx, m] of p.team.entries()) {
+      if (skillBlockReason(s, seat, idx) !== null) continue;
+      const sk = CHARACTERS[m.id].skill;
+      // 전투 기술이 있는 팀은 게이지를 아낀다
+      const saver = p.team.some((o) => CHARACTERS[o.id].skill.when === 'battle');
+      if ((m.id === 'uni' || m.id === 'sue') && p.hp <= p.maxHp - 8) return { t: 'skill', idx };
+      if ((m.id === 'bazzi' || m.id === 'mos') && b.dist[p.tile] > 5 && (!saver || p.gauge >= sk.cost + 50)) return { t: 'skill', idx };
     }
-    const shoe = pick('shoe');
-    if (shoe) return { t: 'item', slot: shoe.slot };
   }
   return { t: 'roll' };
+}
+
+/** 봇 행동이 실패했을 때 판이 멈추지 않도록 하는 가장 단순한 행동 */
+export function fallbackAction(s: GameState): Action {
+  switch (s.phase) {
+    case 'battle': return { t: 'battle', pick: { k: 'none' } };
+    case 'branch': return { t: 'branch', choice: 0 };
+    case 'challenge': return { t: 'challenge', fight: false };
+    default: return { t: 'roll' };
+  }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 붐힐마을 공식 에셋 저장소(github.com/NEXON-REPLAY)에서 필요한 파일만 받아
-#  - public/boomhill/      게임이 읽는 에셋(캐릭터, 몬스터 아틀라스, 효과, 타일)
+#  - public/boomhill/      게임이 읽는 에셋(캐릭터, 아이콘, 효과, 타일)
 #  - assets/ip/raw/        참고 자료(세계관 문서, 라이선스, 샘플 키트 원본)
 #  - public/bi/            NEXON REPLAY BI 로고(fetch_bi.sh)
 # 을 만든다. 둘 다 .gitignore 대상이다.

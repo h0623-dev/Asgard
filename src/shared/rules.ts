@@ -4,63 +4,117 @@
  * - 서버가 이 엔진으로 판을 진행한다(권위 서버). 클라이언트는 결과 이벤트를 받아 그리기만 한다.
  * - 연습 모드(오프라인)는 같은 엔진을 브라우저에서 돌린다.
  * - 난수는 상태 안의 rng 값 하나로만 만든다 → 같은 상태 + 같은 행동 = 같은 결과.
+ *
+ * 한 턴: (카드·기술 1번씩) → 이동 주사위 → 한 칸씩 이동 → 멈춘 발판 효과.
+ * 전투: 덤빈 팀(공격 자리 캐릭터의 공격 주사위) 대 막는 팀(수비 자리 캐릭터의 방어 주사위).
+ *   주사위 합 + 작전 보너스 + 날씨로 겨뤄 높은 쪽이 이기고, 진 팀은 체력이 깎이고 차이만큼 밀려난다.
+ *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  */
 import {
-  BOARDS, CHARACTERS, ITEMS, ITEM_IDS, MONSTERS, charStats, parseFace,
-  type Board, type CharId, type Face, type ItemId, type MonsterDef, type Tile, handMax,
+  BOARDS, CHARACTERS, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, charStats,
+  type Board, type CharId, type Element, type ItemId, type Tile, type TileType,
 } from './data.ts';
 import { nextRandom, randomInt } from './rng.ts';
 
 export const MAX_ROUNDS = 30;
-export const KO_HP_RATIO = 0.6;
-export const ATTACKER_BONUS = 1;
 /** 자리별 출발 칸(늦게 굴리는 자리 보정) */
 export const HEAD_START = [0, 1, 2, 3];
+/** 이동한 칸마다 차는 기술 게이지(%) */
+export const GAUGE_PER_STEP = 4;
+export const GAUGE_TILE = 25;
+export const GAUGE_MAX = 100;
+export const JAIL_TURNS = 3;
+export const PEACE_TURNS = 3;
+/** 전투에서 진 팀이 밀려나는 최대 칸 수 */
+export const MAX_PUSH = 10;
+export const WEATHER_BONUS = 2;
+/** 상대를 이만큼 탈락시키면 승리 */
+export const KO_TO_WIN = 2;
+export const HEAL_GINSENG = 10;
+export const BANANA_STEPS = 3;
 
 export interface TeamMember { id: CharId; level: number }
 export interface PlayerSetup { name: string; bot: boolean; team: TeamMember[] }
+
+export type Luck = 'hi' | 'lo' | null;
 
 export interface PlayerState {
   seat: number;
   name: string;
   bot: boolean;
+  /** [공격, 수비, 작전] */
   team: TeamMember[];
   hp: number;
   maxHp: number;
   tile: number;
   /** 출발부터 지나온 칸(뒤로 밀릴 때 씀) */
   trail: number[];
-  checkpoint: number;
   hand: ItemId[];
-  /** 남은 쉬는 턴(물풍선에 갇힘 등) */
+  /** 기술 게이지 0~100 */
+  gauge: number;
+  /** 물풍선 함정에 갇혀 쉬는 턴 */
   skip: number;
-  /** 다음 이동 보너스(모스 스킬) */
-  moveBonus: number;
+  /** 감옥에 남은 턴 */
+  jail: number;
+  /** 다음 이동 주사위: hi 4~6, lo 1~3 */
+  luck: Luck;
+  /** 전투하지 않는 남은 턴(부엉이) */
+  peace: number;
+  /** 체력 0으로 탈락 */
+  out: boolean;
   finished: boolean;
-  stats: { monsters: number; wins: number; kos: number };
+  stats: { wins: number; kos: number; battles: number };
 }
 
-export type Phase = 'act' | 'branch' | 'ended';
+export type Phase = 'act' | 'branch' | 'challenge' | 'battle' | 'ended';
 export interface Trap { tile: number; owner: number; turns: number }
 
+export type Pick = { k: 'none' } | { k: 'card'; slot: number } | { k: 'skill'; idx: number };
+
+export interface BattleState {
+  id: number;
+  /** 덤빈 팀(공격) */
+  a: number;
+  /** 막는 팀(수비) */
+  b: number;
+  tile: number;
+  /** 이긴 뒤: land = 멈춘 칸 효과, continue = 남은 칸 계속 이동 */
+  resume: 'land' | 'continue';
+  steps: number;
+  forced: boolean;
+  ready: [boolean, boolean];
+  picks: [Pick | null, Pick | null];
+}
+
 export interface GameState {
-  v: 1;
+  v: 2;
   board: string;
   rng: number;
   round: number;
   turn: number;
   phase: Phase;
-  /** 이번 턴에 카드를 썼는지 */
   usedItem: boolean;
-  /** 이번 턴 이동 보너스(신발) */
-  turnBonus: number;
-  /** '한 번 더' 칸을 이미 밟았는지(턴당 1회) */
-  extraUsed: boolean;
-  /** 턴이 끝나면 한 번 더 굴린다 */
-  extraPending: boolean;
+  usedSkill: boolean;
+  /** 이번 턴 이동 주사위 추가 개수(신발 등) */
+  turnDice: number;
+  /** 이번 턴 이동 칸 추가(로켓 신발) */
+  turnSteps: number;
+  /** 이번 턴에 물살을 탔는지(한 턴에 1번) */
+  boosted: boolean;
+  /** 진행 중인 이동(남은 칸) */
+  move: { steps: number; choice?: number } | null;
+  /** 갈림길 선택 대기 */
   pending: { steps: number; options: number[] } | null;
+  /** 상대를 지나가는 중: 덤빌지 고르기 */
+  challenge: { foe: number; tile: number } | null;
+  battle: BattleState | null;
+  battleSeq: number;
+  weather: Element | null;
   traps: Trap[];
   players: PlayerState[];
+  /** 탈락한 순서(자리 번호) */
+  outs: number[];
+  winner: number | null;
   /** 끝났을 때 순위(자리 번호) */
   ranking: number[] | null;
 }
@@ -68,50 +122,83 @@ export interface GameState {
 export type Action =
   | { t: 'roll' }
   | { t: 'item'; slot: number }
-  | { t: 'branch'; choice: number };
+  | { t: 'skill'; idx: number }
+  | { t: 'branch'; choice: number }
+  | { t: 'challenge'; fight: boolean }
+  | { t: 'battle'; pick: Pick };
 
-export interface DieRoll { char?: CharId; face: Face }
 export interface BattleSide {
-  seat?: number;
-  monster?: string;
-  dice: DieRoll[];
-  atk: number;
-  def: number;
-  heal: number;
-  skills: CharId[];
-  /** 받은 피해 */
+  seat: number;
+  role: 'atk' | 'def';
+  /** 싸운 캐릭터(공격 자리 또는 수비 자리) */
+  char: CharId;
+  /** 작전 자리 캐릭터 */
+  helper: CharId;
+  dice: number[];
+  /** 슈퍼스타·저격으로 바뀐 주사위 자리 */
+  changed: number[];
+  wit: number;
+  weather: number;
+  /** 기술로 더한 값 */
+  bonus: number;
+  /** 악마로 바뀌기 전 값 */
+  before: number;
+  total: number;
+  pick: { card?: ItemId; skill?: CharId; cost?: number } | null;
   damage: number;
-  shielded: boolean;
+  blocked: 'shield' | 'guard' | null;
+  push: number;
   hpAfter: number;
 }
+
+export type FateResult = 'lucky' | 'back3' | 'back6' | 'start';
 
 export type GameEvent =
   | { e: 'turn'; seat: number; round: number }
   | { e: 'skip'; seat: number; left: number }
-  | { e: 'roll'; seat: number; die: number; total: number }
+  | { e: 'roll'; seat: number; dice: number[]; total: number; luck: Luck; bonus: number }
   | { e: 'move'; seat: number; path: number[] }
   | { e: 'branch'; seat: number; options: number[]; steps: number }
-  | { e: 'push'; seat: number; path: number[]; reason: 'slip' | 'banana' | 'lose' }
+  | { e: 'meet'; seat: number; foe: number; tile: number; steps: number }
+  | { e: 'pass'; seat: number; foe: number }
+  | { e: 'push'; seat: number; path: number[]; reason: 'banana' | 'lose' | 'fate' }
+  | { e: 'jump'; seat: number; to: number; reason: 'warp' | 'fate' }
   | { e: 'boost'; seat: number; steps: number }
-  | { e: 'tile'; seat: number; tile: number; heal?: number; extra?: boolean }
+  | { e: 'tile'; seat: number; tile: number; kind: TileType; gauge?: number; luck?: Luck; weather?: Element; lost?: number }
+  | { e: 'joker'; seat: number; tile: number; as: TileType }
+  | { e: 'fate'; seat: number; dice: [number, number]; result: FateResult }
+  | { e: 'jail'; seat: number; turns: number; needle: boolean }
+  | { e: 'escape'; seat: number; dice: [number, number]; ok: boolean; left: number }
   | { e: 'draw'; seat: number; item?: ItemId; full?: boolean }
-  | { e: 'item'; seat: number; item: ItemId; target?: number; damage?: number; heal?: number; tile?: number }
+  | { e: 'item'; seat: number; item: ItemId; target?: number; heal?: number; tile?: number }
+  | { e: 'skill'; seat: number; char: CharId; cost: number; heal?: number }
   | { e: 'trap'; seat: number; tile: number; owner: number; needle: boolean; turns: number }
-  | { e: 'battle'; kind: 'pvp' | 'pve'; tile: number; a: BattleSide; b: BattleSide; winner: 'a' | 'b' | null }
+  | { e: 'clash'; id: number; a: number; b: number; tile: number; forced: boolean; ready: [boolean, boolean] }
+  | { e: 'ready'; seat: number }
+  | { e: 'battle'; id: number; tile: number; a: BattleSide; b: BattleSide; winner: 'a' | 'b'; rerolls: number; swapped: boolean }
   | { e: 'steal'; from: number; to: number; items: (ItemId | undefined)[] }
-  | { e: 'burn'; seat: number; item: ItemId }
-  | { e: 'ko'; seat: number; to: number; hp: number }
+  | { e: 'out'; seat: number; by: number }
   | { e: 'finish'; seat: number }
-  | { e: 'end'; ranking: number[]; reason: 'goal' | 'rounds' };
+  | { e: 'end'; ranking: number[]; reason: 'goal' | 'ko' | 'rounds'; winner: number };
+
+// ── 보기(숨긴 정보 가리기) ──
+export interface PlayerView extends Omit<PlayerState, 'hand'> { hand: (ItemId | null)[] }
+export type BattleView = Omit<BattleState, 'picks'>;
+export interface GameView extends Omit<GameState, 'rng' | 'players' | 'battle'> { players: PlayerView[]; battle: BattleView | null }
 
 /** 읽기만 하는 함수는 서버 상태(GameState)와 클라이언트가 받은 보기(GameView) 모두 받는다 */
 export type AnyState = GameState | GameView;
+type AnyPlayer = PlayerState | PlayerView;
 export const boardOf = (s: AnyState): Board => BOARDS[s.board];
 const tileOf = (s: AnyState, id: number): Tile => boardOf(s).tiles[id];
-const leaderOf = (p: PlayerState): CharId => p.team[0].id;
 
 export function teamMaxHp(team: TeamMember[]): number {
   return team.reduce((sum, m) => sum + charStats(m.id, m.level).hp, 0);
+}
+
+/** 팀 공격력: 공격 자리 캐릭터 */
+export function teamPower(p: { team: TeamMember[] }): number {
+  return charStats(p.team[0].id, p.team[0].level).power;
 }
 
 export function createGame(setups: PlayerSetup[], seed: number, board = 'village'): GameState {
@@ -122,38 +209,64 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
     const maxHp = teamMaxHp(su.team);
     return {
       seat, name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
-      hp: maxHp, maxHp, tile: b.start, trail: [b.start], checkpoint: b.start,
-      hand: [], skip: 0, moveBonus: 0, finished: false, stats: { monsters: 0, wins: 0, kos: 0 },
+      hp: maxHp, maxHp, tile: b.start, trail: [b.start], hand: [], gauge: 0, skip: 0, jail: 0,
+      luck: null, peace: 0, out: false, finished: false, stats: { wins: 0, kos: 0, battles: 0 },
     };
   });
   const s: GameState = {
-    v: 1, board, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, turnBonus: 0,
-    extraUsed: false, extraPending: false, pending: null, traps: [], players, ranking: null,
+    v: 2, board, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
+    turnDice: 0, turnSteps: 0, boosted: false, move: null, pending: null, challenge: null, battle: null,
+    battleSeq: 0, weather: null, traps: [], players, outs: [], winner: null, ranking: null,
   };
   for (const p of players) {
     // 늦게 굴리는 자리 보정: 자리 번호만큼 앞에서 출발
     for (let i = 0; i < HEAD_START[p.seat]; i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
-    if (leaderOf(p) === 'uni') p.hand.push('shoe', 'shoe');
+    for (let i = 0; i < HAND_START; i++) p.hand.push(randomItem(s));
   }
   return s;
 }
 
-/** 지금 이 자리가 할 수 있는 일인지 */
-export function canAct(s: GameState, seat: number): boolean {
-  return s.phase !== 'ended' && s.turn === seat;
+/** 지금 행동해야 하는 자리들. 전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 */
+export function waitingSeats(s: AnyState): number[] {
+  if (s.phase === 'ended') return [];
+  if (s.phase === 'battle' && s.battle) {
+    const bt = s.battle;
+    return [bt.a, bt.b].filter((_, i) => !bt.ready[i]);
+  }
+  return [s.turn];
 }
 
-/** 카드를 지금 쓸 수 있는지(못 쓰면 이유) */
+const alive = (p: AnyPlayer) => !p.out && !p.finished;
+
+/** 골에 가장 가까운 상대(바나나·거북 대상) */
+export function leaderFoe(s: AnyState, seat: number): number | null {
+  const b = boardOf(s);
+  let best: number | null = null;
+  for (const o of s.players) {
+    if (o.seat === seat || !alive(o)) continue;
+    if (best === null || b.dist[o.tile] < b.dist[s.players[best].tile]) best = o.seat;
+  }
+  return best;
+}
+
+/** 내 차례 카드를 지금 쓸 수 있는지(못 쓰면 이유) */
 export function itemBlockReason(s: AnyState, seat: number, slot: number): string | null {
   const p = s.players[seat];
   const item = p.hand[slot];
   if (!item) return '카드가 없습니다';
+  const def = ITEMS[item];
+  if (def.use === 'auto') return '이 카드는 필요할 때 저절로 쓰입니다';
+  if (def.use === 'battle') return '전투 준비 때 쓰는 카드입니다';
   if (s.phase !== 'act' || s.turn !== seat) return '내 차례에 주사위를 굴리기 전에만 쓸 수 있습니다';
   if (s.usedItem) return '카드는 한 턴에 한 장만 쓸 수 있습니다';
-  if (ITEMS[item].auto) return '이 카드는 필요할 때 저절로 쓰입니다';
-  if (item === 'dart' && dartTarget(s, seat) === null) return '앞쪽 8칸 안에 상대가 없습니다';
-  if (item === 'banana' && bananaTarget(s, seat) === null) return '미끄러뜨릴 상대가 없습니다';
+  if (item === 'shoe' && p.jail > 0) return '감옥에서는 쓸 수 없습니다';
   if (item === 'ginseng' && p.hp >= p.maxHp) return '체력이 가득 찼습니다';
+  if (item === 'owl' && p.peace > 0) return '이미 부엉이가 지켜 주고 있습니다';
+  if (item === 'turtle' || item === 'banana') {
+    const t = leaderFoe(s, seat);
+    if (t === null) return '대상이 될 상대가 없습니다';
+    if (item === 'banana' && s.players[t].trail.length <= 1) return '상대가 출발점에 있습니다';
+  }
   if (item === 'balloon') {
     const t = tileOf(s, p.tile);
     if (t.type === 'start' || t.type === 'goal') return '출발·골 칸에는 놓을 수 없습니다';
@@ -161,194 +274,319 @@ export function itemBlockReason(s: AnyState, seat: number, slot: number): string
   return null;
 }
 
-export function dartTarget(s: AnyState, seat: number): number | null {
-  const b = boardOf(s);
-  const me = b.dist[s.players[seat].tile];
-  let best: number | null = null;
-  let bestGap = Infinity;
-  for (const o of s.players) {
-    if (o.seat === seat || o.finished) continue;
-    const gap = me - b.dist[o.tile];
-    if (gap > 0 && gap <= 8 && gap < bestGap) { best = o.seat; bestGap = gap; }
-  }
-  return best;
+/** 내 차례 기술을 지금 쓸 수 있는지 */
+export function skillBlockReason(s: AnyState, seat: number, idx: number): string | null {
+  const p = s.players[seat];
+  const m = p.team[idx];
+  if (!m) return '기술이 없습니다';
+  const sk = CHARACTERS[m.id].skill;
+  if (sk.when === 'battle') return '전투 준비 때 쓰는 기술입니다';
+  if (s.phase !== 'act' || s.turn !== seat) return '내 차례에 주사위를 굴리기 전에만 쓸 수 있습니다';
+  if (s.usedSkill) return '기술은 한 턴에 한 번만 쓸 수 있습니다';
+  if (p.gauge < sk.cost) return `기술 게이지가 모자랍니다 (${p.gauge}/${sk.cost}%)`;
+  if ((m.id === 'bazzi' || m.id === 'mos') && p.jail > 0) return '감옥에서는 쓸 수 없습니다';
+  if (m.id === 'uni' && p.hp >= p.maxHp) return '체력이 가득 찼습니다';
+  if (m.id === 'sue' && p.hp >= p.maxHp && p.hand.length >= HAND_MAX) return '체력과 카드가 가득 찼습니다';
+  return null;
 }
 
-export function bananaTarget(s: AnyState, seat: number): number | null {
-  const b = boardOf(s);
-  let best: number | null = null;
-  for (const o of s.players) {
-    if (o.seat === seat || o.finished || o.trail.length <= 1) continue;
-    if (best === null || b.dist[o.tile] < b.dist[s.players[best].tile]) best = o.seat;
-  }
-  return best;
+/** 전투 준비 때 고를 수 있는지 */
+export function pickBlockReason(s: AnyState, seat: number, pick: Pick): string | null {
+  const bt = s.battle;
+  if (s.phase !== 'battle' || !bt) return '지금은 전투 중이 아닙니다';
+  const side = bt.a === seat ? 0 : bt.b === seat ? 1 : null;
+  if (side === null) return '이 전투에 끼지 않았습니다';
+  if (bt.ready[side]) return '이미 골랐습니다';
+  const p = s.players[seat];
+  if (pick.k === 'card') {
+    const item = p.hand[pick.slot];
+    if (!item) return '카드가 없습니다';
+    if (ITEMS[item].use !== 'battle') return '전투 때 쓰는 카드가 아닙니다';
+  } else if (pick.k === 'skill') {
+    const m = p.team[pick.idx];
+    if (!m) return '기술이 없습니다';
+    const sk = CHARACTERS[m.id].skill;
+    if (sk.when !== 'battle') return '전투 때 쓰는 기술이 아닙니다';
+    if (p.gauge < sk.cost) return `기술 게이지가 모자랍니다 (${p.gauge}/${sk.cost}%)`;
+  } else if (pick.k !== 'none') return '잘못된 선택입니다';
+  return null;
+}
+
+/** 전투 때 쓸 카드나 기술이 하나라도 있는지(없으면 기다리지 않는다) */
+export function hasBattleOptions(p: AnyPlayer): boolean {
+  if (p.hand.some((i) => i && ITEMS[i].use === 'battle')) return true;
+  return p.team.some((m) => CHARACTERS[m.id].skill.when === 'battle' && p.gauge >= CHARACTERS[m.id].skill.cost);
+}
+
+/** 날씨 보정: 싸우는 캐릭터 속성과 같으면 +2, 약한 속성이면 -2 */
+export function weatherMod(weather: Element | null, char: CharId): number {
+  if (!weather) return 0;
+  const el = CHARACTERS[char].el;
+  if (el === weather) return WEATHER_BONUS;
+  if (ELEMENT_RIVAL[el] === weather) return -WEATHER_BONUS;
+  return 0;
+}
+
+/** 전투에 쓰는 값(카드·기술 빼고): 주사위 수와 더하는 값 */
+export function battleBase(s: AnyState, seat: number, role: 'atk' | 'def'): { char: CharId; dice: number; add: number } {
+  const p = s.players[seat];
+  const m = p.team[role === 'atk' ? 0 : 1];
+  const st = charStats(m.id, m.level);
+  const helper = p.team[2];
+  return { char: m.id, dice: role === 'atk' ? st.atk : st.def, add: charStats(helper.id, helper.level).wit + weatherMod(s.weather, m.id) };
 }
 
 /** 행동 하나를 처리한다. 상태를 직접 바꾸고 일어난 일을 이벤트로 돌려준다. */
 export function act(s: GameState, seat: number, a: Action): { ok: true; events: GameEvent[] } | { ok: false; error: string } {
   if (s.phase === 'ended') return { ok: false, error: '판이 끝났습니다' };
-  if (s.turn !== seat) return { ok: false, error: '내 차례가 아닙니다' };
+  if (!a || typeof a !== 'object') return { ok: false, error: '잘못된 행동입니다' };
   const ev: GameEvent[] = [];
+
+  if (s.phase === 'battle') {
+    if (a.t !== 'battle') return { ok: false, error: '전투 준비 중입니다' };
+    const why = pickBlockReason(s, seat, a.pick);
+    if (why) return { ok: false, error: why };
+    const bt = s.battle!;
+    const side = bt.a === seat ? 0 : 1;
+    bt.picks[side] = a.pick.k === 'none' ? { k: 'none' } : { ...a.pick };
+    bt.ready[side] = true;
+    ev.push({ e: 'ready', seat });
+    if (bt.ready[0] && bt.ready[1]) resolveBattle(s, ev);
+    return { ok: true, events: ev };
+  }
+
+  if (s.turn !== seat) return { ok: false, error: '내 차례가 아닙니다' };
   const p = s.players[seat];
 
-  if (a.t === 'item') {
-    const why = itemBlockReason(s, seat, a.slot);
-    if (why) return { ok: false, error: why };
-    useItem(s, p, a.slot, ev);
-    return { ok: true, events: ev };
+  switch (a.t) {
+    case 'item': {
+      const why = itemBlockReason(s, seat, a.slot);
+      if (why) return { ok: false, error: why };
+      useItem(s, p, a.slot, ev);
+      return { ok: true, events: ev };
+    }
+    case 'skill': {
+      const why = skillBlockReason(s, seat, a.idx);
+      if (why) return { ok: false, error: why };
+      useTurnSkill(s, p, a.idx, ev);
+      return { ok: true, events: ev };
+    }
+    case 'roll': {
+      if (s.phase !== 'act') return { ok: false, error: s.phase === 'branch' ? '갈림길을 먼저 골라 주세요' : '덤빌지 먼저 골라 주세요' };
+      roll(s, p, ev);
+      return { ok: true, events: ev };
+    }
+    case 'branch': {
+      if (s.phase !== 'branch' || !s.pending || !s.move) return { ok: false, error: '지금은 고를 갈림길이 없습니다' };
+      const { options } = s.pending;
+      if (!Number.isInteger(a.choice) || a.choice < 0 || a.choice >= options.length) return { ok: false, error: '잘못된 선택입니다' };
+      s.move.choice = options[a.choice];
+      s.pending = null;
+      s.phase = 'act';
+      advance(s, ev);
+      return { ok: true, events: ev };
+    }
+    case 'challenge': {
+      if (s.phase !== 'challenge' || !s.challenge) return { ok: false, error: '지금은 덤빌 상대가 없습니다' };
+      const foe = s.players[s.challenge.foe];
+      s.challenge = null;
+      s.phase = 'act';
+      if (a.fight) startBattle(s, p, foe, 'continue', false, ev);
+      else { ev.push({ e: 'pass', seat, foe: foe.seat }); advance(s, ev); }
+      return { ok: true, events: ev };
+    }
+    default:
+      return { ok: false, error: '잘못된 행동입니다' };
   }
-
-  if (a.t === 'roll') {
-    if (s.phase !== 'act') return { ok: false, error: '갈림길을 먼저 골라 주세요' };
-    const die = 1 + randomInt(s, 6);
-    const lead = leaderOf(p);
-    const leaderBonus = lead === 'dao' && die === 1 ? 1 : lead === 'bazzi' && die === 6 ? 1 : 0;
-    const total = die + leaderBonus + s.turnBonus + p.moveBonus;
-    p.moveBonus = 0;
-    s.turnBonus = 0;
-    ev.push({ e: 'roll', seat, die, total });
-    const r = moveSteps(s, p, total, undefined, ev, false);
-    afterMove(s, p, r, ev);
-    return { ok: true, events: ev };
-  }
-
-  // branch
-  if (s.phase !== 'branch' || !s.pending) return { ok: false, error: '지금은 고를 갈림길이 없습니다' };
-  const { steps, options } = s.pending;
-  if (!Number.isInteger(a.choice) || a.choice < 0 || a.choice >= options.length) return { ok: false, error: '잘못된 선택입니다' };
-  s.pending = null;
-  s.phase = 'act';
-  const r = moveSteps(s, p, steps, options[a.choice], ev, false);
-  afterMove(s, p, r, ev);
-  return { ok: true, events: ev };
 }
 
-type MoveResult = 'landed' | 'stopped' | 'paused' | 'finished';
+// ── 이동 ──
+function rollDie(s: GameState, luck: Luck): number {
+  if (luck === 'hi') return 4 + randomInt(s, 3);
+  if (luck === 'lo') return 1 + randomInt(s, 3);
+  return 1 + randomInt(s, 6);
+}
+
+function roll(s: GameState, p: PlayerState, ev: GameEvent[]): void {
+  if (p.jail > 0) {
+    const dice: [number, number] = [1 + randomInt(s, 6), 1 + randomInt(s, 6)];
+    if (dice[0] === dice[1]) {
+      p.jail = 0;
+      ev.push({ e: 'escape', seat: p.seat, dice, ok: true, left: 0 });
+      s.move = { steps: dice[0] + dice[1] };
+      advance(s, ev);
+    } else {
+      p.jail--;
+      ev.push({ e: 'escape', seat: p.seat, dice, ok: false, left: p.jail });
+      endTurn(s, ev);
+    }
+    return;
+  }
+  const luck = p.luck;
+  p.luck = null;
+  const dice = Array.from({ length: 1 + s.turnDice }, () => rollDie(s, luck));
+  const total = dice.reduce((a, b) => a + b, 0) + s.turnSteps;
+  ev.push({ e: 'roll', seat: p.seat, dice, total, luck, bonus: s.turnSteps });
+  s.move = { steps: total };
+  advance(s, ev);
+}
+
+function foeAt(s: GameState, p: PlayerState, tile: number): PlayerState | null {
+  if (p.peace > 0) return null;
+  return s.players.find((o) => o.seat !== p.seat && alive(o) && o.tile === tile && o.peace === 0) ?? null;
+}
 
 /**
- * 한 칸씩 이동. 갈림길에서 남은 칸이 있으면 멈추고 선택을 기다린다(auto면 본길).
- * 지나가는 칸: 쉼터는 부활 지점 갱신, 상대 물풍선 함정은 멈춤, 문지기 몬스터는 싸워서 이기면 계속.
+ * s.move 의 남은 칸만큼 한 칸씩 간다.
+ * 멈추는 곳: 갈림길(고르기), 상대를 지나갈 때(덤빌지 고르기, 결투장이면 바로 전투), 물풍선 함정, 골.
  */
-function moveSteps(s: GameState, p: PlayerState, steps: number, firstNext: number | undefined, ev: GameEvent[], auto: boolean): MoveResult {
+function advance(s: GameState, ev: GameEvent[]): void {
+  const p = s.players[s.turn];
+  const mv = s.move!;
   let path: number[] = [];
   const flush = () => { if (path.length) { ev.push({ e: 'move', seat: p.seat, path }); path = []; } };
-  let remaining = steps;
-  let forced = firstNext;
-  while (remaining > 0) {
+  while (mv.steps > 0) {
     const here = tileOf(s, p.tile);
-    if (here.next.length === 0) break;
+    if (here.next.length === 0) { mv.steps = 0; break; }
     let nxt: number;
-    if (forced !== undefined) { nxt = forced; forced = undefined; }
-    else if (here.next.length === 1 || auto) nxt = here.next[0];
-    else {
+    if (mv.choice !== undefined) { nxt = mv.choice; mv.choice = undefined; }
+    else if (here.next.length > 1) {
       flush();
       s.phase = 'branch';
-      s.pending = { steps: remaining, options: [...here.next] };
-      ev.push({ e: 'branch', seat: p.seat, options: [...here.next], steps: remaining });
-      return 'paused';
-    }
+      s.pending = { steps: mv.steps, options: [...here.next] };
+      ev.push({ e: 'branch', seat: p.seat, options: [...here.next], steps: mv.steps });
+      return;
+    } else nxt = here.next[0];
     p.tile = nxt;
     p.trail.push(nxt);
     path.push(nxt);
-    remaining--;
+    mv.steps--;
+    p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_PER_STEP);
     const t = tileOf(s, nxt);
-    if (t.type === 'checkpoint') {
-      p.checkpoint = nxt;
-      if (leaderOf(p) === 'sue') {
-        flush();
-        const healed = heal(p, Math.ceil(p.maxHp * 0.3));
-        ev.push({ e: 'tile', seat: p.seat, tile: nxt, heal: healed });
-        draw(s, p, ev);
-      }
-    }
-    if (t.type === 'goal') { flush(); finish(s, p, ev); return 'finished'; }
+    if (t.type === 'goal') { flush(); s.move = null; finish(s, p, ev); return; }
     const trap = s.traps.find((tr) => tr.tile === nxt && tr.owner !== p.seat);
-    if (trap && leaderOf(p) !== 'ethi') {
+    if (trap) {
       flush();
+      s.move = null;
       springTrap(s, p, trap, ev);
-      return 'stopped';
+      endTurn(s, ev);
+      return;
     }
-    if (t.type === 'gate' && remaining > 0) {
-      flush();
-      const win = monsterBattle(s, p, MONSTERS[t.monster!], ev);
-      if (p.hp <= 0) { knockOut(s, p, ev); return 'stopped'; }
-      if (!win) { pushBack(s, p, 2, 'lose', ev); return 'stopped'; }
+    if (mv.steps > 0) {
+      const foe = foeAt(s, p, nxt);
+      if (foe) {
+        flush();
+        if (t.type === 'arena') { startBattle(s, p, foe, 'continue', true, ev); return; }
+        s.phase = 'challenge';
+        s.challenge = { foe: foe.seat, tile: nxt };
+        ev.push({ e: 'meet', seat: p.seat, foe: foe.seat, tile: nxt, steps: mv.steps });
+        return;
+      }
     }
   }
   flush();
-  return 'landed';
+  s.move = null;
+  land(s, p, ev);
 }
 
-function afterMove(s: GameState, p: PlayerState, r: MoveResult, ev: GameEvent[]): void {
-  if (r === 'paused' || r === 'finished') return;
-  if (r === 'landed') land(s, p, ev, 0);
-  endTurn(s, ev);
-}
-
-/** 도착한 칸 처리: 상대가 있으면 배틀 → 살아 있으면 칸 효과 */
-function land(s: GameState, p: PlayerState, ev: GameEvent[], depth: number): void {
+/** 멈춘 칸: 상대가 있으면 전투, 없으면 발판 효과 */
+function land(s: GameState, p: PlayerState, ev: GameEvent[]): void {
   const t = tileOf(s, p.tile);
   if (t.type !== 'start') {
-    const foe = s.players.find((o) => o.seat !== p.seat && !o.finished && o.tile === p.tile);
-    if (foe) {
-      pvpBattle(s, p, foe, ev);
-      if (foe.hp <= 0) knockOut(s, foe, ev);
-      if (p.hp <= 0) { knockOut(s, p, ev); return; }
-      // 해적 두목에게 져서 밀려났으면 칸 효과 없음
-      if (p.tile !== t.id) return;
-    }
+    const foe = foeAt(s, p, p.tile);
+    if (foe) { startBattle(s, p, foe, 'land', false, ev); return; }
   }
-  const leader = leaderOf(p);
-  switch (t.type) {
-    case 'item': {
-      draw(s, p, ev);
-      ev.push({ e: 'tile', seat: p.seat, tile: t.id });
+  tileEffect(s, p, t.type, t, ev);
+}
+
+/** 발판 효과. 끝나면 턴을 넘긴다(물살은 이어서 이동) */
+function tileEffect(s: GameState, p: PlayerState, kind: TileType, t: Tile, ev: GameEvent[]): void {
+  const base = { e: 'tile' as const, seat: p.seat, tile: t.id, kind };
+  switch (kind) {
+    case 'item':
+      ev.push(base);
+      drawCard(s, p, ev);
       break;
-    }
-    case 'monster':
-    case 'gate': {
-      const win = monsterBattle(s, p, MONSTERS[t.monster!], ev);
-      if (p.hp <= 0) knockOut(s, p, ev);
-      else if (!win) pushBack(s, p, 2, 'lose', ev);
+    case 'bless':
+      ev.push(base);
+      if (p.hand.length >= HAND_MAX) ev.push({ e: 'draw', seat: p.seat, full: true });
+      while (p.hand.length < HAND_MAX) drawCard(s, p, ev);
       break;
-    }
-    case 'heal': {
-      const ratio = 0.5;
-      const healed = heal(p, Math.ceil(p.maxHp * ratio));
-      ev.push({ e: 'tile', seat: p.seat, tile: t.id, heal: healed });
-      break;
-    }
-    case 'checkpoint': {
-      const ratio = 0.2;
-      const healed = heal(p, Math.ceil(p.maxHp * ratio));
-      ev.push({ e: 'tile', seat: p.seat, tile: t.id, heal: healed });
+    case 'curse': {
+      const lost = p.hand.length;
+      p.hand = [];
+      ev.push({ ...base, lost });
       break;
     }
     case 'boost': {
-      if (depth > 0) break;
-      const steps = leader === 'mos' ? 4 : 3;
+      if (s.boosted) { ev.push(base); break; }
+      s.boosted = true;
+      const steps = t.n ?? 3;
       ev.push({ e: 'boost', seat: p.seat, steps });
-      const r = moveSteps(s, p, steps, undefined, ev, true);
-      if (r === 'landed') land(s, p, ev, depth + 1);
+      s.move = { steps };
+      advance(s, ev);
+      return;
+    }
+    case 'jail':
+      enterJail(p, ev);
+      break;
+    case 'warp': {
+      const to = t.pair!;
+      p.tile = to;
+      p.trail = [...boardOf(s).route[to]];
+      ev.push({ e: 'jump', seat: p.seat, to, reason: 'warp' });
       break;
     }
-    case 'slip': {
-      if (leader === 'kephi') { ev.push({ e: 'tile', seat: p.seat, tile: t.id }); break; }
-      pushBack(s, p, 2, 'slip', ev);
+    case 'fate': {
+      const dice: [number, number] = [1 + randomInt(s, 6), 1 + randomInt(s, 6)];
+      const diff = Math.abs(dice[0] - dice[1]);
+      const result: FateResult = diff === 0 ? 'lucky' : diff <= 2 ? 'back3' : diff <= 4 ? 'back6' : 'start';
+      ev.push({ e: 'fate', seat: p.seat, dice, result });
+      if (result === 'lucky') { drawCard(s, p, ev); drawCard(s, p, ev); }
+      else if (result === 'back3') pushBack(p, 3, 'fate', ev);
+      else if (result === 'back6') pushBack(p, 6, 'fate', ev);
+      else {
+        const start = boardOf(s).start;
+        p.tile = start;
+        p.trail = [start];
+        ev.push({ e: 'jump', seat: p.seat, to: start, reason: 'fate' });
+      }
       break;
     }
-    case 'dice': {
-      if (!s.extraUsed) { s.extraUsed = true; s.extraPending = true; }
-      ev.push({ e: 'tile', seat: p.seat, tile: t.id, extra: s.extraPending });
+    case 'gauge': {
+      const before = p.gauge;
+      p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_TILE);
+      ev.push({ ...base, gauge: p.gauge - before });
       break;
     }
-    case 'water': {
-      springTrap(s, p, null, ev);
+    case 'lucky':
+    case 'unlucky':
+      p.luck = kind === 'lucky' ? 'hi' : 'lo';
+      ev.push({ ...base, luck: p.luck });
       break;
+    case 'weather':
+      s.weather = t.el ?? null;
+      ev.push({ ...base, weather: t.el });
+      break;
+    case 'arena':
+      ev.push(base);
+      break;
+    case 'joker': {
+      const as = JOKER_POOL[randomInt(s, JOKER_POOL.length)];
+      ev.push({ e: 'joker', seat: p.seat, tile: t.id, as });
+      tileEffect(s, p, as, t, ev);
+      return;
     }
     default:
       break;
   }
+  endTurn(s, ev);
+}
+
+function enterJail(p: PlayerState, ev: GameEvent[]): void {
+  const needle = takeCard(p, 'needle');
+  if (!needle) p.jail = JAIL_TURNS;
+  ev.push({ e: 'jail', seat: p.seat, turns: needle ? 0 : JAIL_TURNS, needle });
 }
 
 function heal(p: PlayerState, amount: number): number {
@@ -357,17 +595,16 @@ function heal(p: PlayerState, amount: number): number {
   return p.hp - before;
 }
 
-function draw(s: GameState, p: PlayerState, ev: GameEvent[]): void {
-  drawOne(s, p, ev);
-  if (leaderOf(p) === 'marid') drawOne(s, p, ev);
-}
-
-function drawOne(s: GameState, p: PlayerState, ev: GameEvent[]): void {
-  if (p.hand.length >= handMax(leaderOf(p))) { ev.push({ e: 'draw', seat: p.seat, full: true }); return; }
+function randomItem(s: GameState): ItemId {
   const total = ITEM_IDS.reduce((sum, id) => sum + ITEMS[id].weight, 0);
   let r = nextRandom(s) * total;
-  let pick: ItemId = ITEM_IDS[0];
-  for (const id of ITEM_IDS) { r -= ITEMS[id].weight; if (r < 0) { pick = id; break; } }
+  for (const id of ITEM_IDS) { r -= ITEMS[id].weight; if (r < 0) return id; }
+  return ITEM_IDS[0];
+}
+
+function drawCard(s: GameState, p: PlayerState, ev: GameEvent[]): void {
+  if (p.hand.length >= HAND_MAX) { ev.push({ e: 'draw', seat: p.seat, full: true }); return; }
+  const pick = randomItem(s);
   p.hand.push(pick);
   ev.push({ e: 'draw', seat: p.seat, item: pick });
 }
@@ -379,81 +616,75 @@ function takeCard(p: PlayerState, item: ItemId): boolean {
   return true;
 }
 
-/** 물풍선 함정(trap) 또는 물웅덩이(trap=null)에 걸림. 바늘이 있으면 저절로 빠져나온다. */
-function springTrap(s: GameState, p: PlayerState, trap: Trap | null, ev: GameEvent[]): void {
+/** 물풍선 함정에 걸림. 바늘이 있으면 저절로 빠져나온다 */
+function springTrap(s: GameState, p: PlayerState, trap: Trap, ev: GameEvent[]): void {
   const needle = takeCard(p, 'needle');
-  const turns = trap ? trap.turns : 1;
-  if (trap) s.traps = s.traps.filter((t) => t !== trap);
-  if (!needle) p.skip += turns;
-  ev.push({ e: 'trap', seat: p.seat, tile: p.tile, owner: trap ? trap.owner : -1, needle, turns: needle ? 0 : turns });
+  s.traps = s.traps.filter((t) => t !== trap);
+  if (!needle) p.skip += trap.turns;
+  ev.push({ e: 'trap', seat: p.seat, tile: p.tile, owner: trap.owner, needle, turns: needle ? 0 : trap.turns });
 }
 
-function pushBack(s: GameState, p: PlayerState, n: number, reason: 'slip' | 'banana' | 'lose', ev: GameEvent[]): void {
+function pushBack(p: PlayerState, n: number, reason: 'banana' | 'lose' | 'fate', ev: GameEvent[]): void {
   const idx = Math.max(0, p.trail.length - 1 - n);
   const path = p.trail.slice(idx, p.trail.length - 1).reverse();
   if (!path.length) return;
   p.trail = p.trail.slice(0, idx + 1);
   p.tile = p.trail[p.trail.length - 1];
-  // 밀려서 쉼터 앞으로 돌아가면 부활 지점도 되돌린다
-  if (!p.trail.includes(p.checkpoint)) p.checkpoint = [...p.trail].reverse().find((id) => tileOf(s, id).type === 'checkpoint') ?? boardOf(s).start;
   ev.push({ e: 'push', seat: p.seat, path, reason });
-}
-
-function knockOut(s: GameState, p: PlayerState, ev: GameEvent[]): void {
-  const idx = p.trail.lastIndexOf(p.checkpoint);
-  p.trail = idx >= 0 ? p.trail.slice(0, idx + 1) : [boardOf(s).start];
-  p.tile = p.trail[p.trail.length - 1];
-  p.hp = Math.ceil(p.maxHp * KO_HP_RATIO);
-  p.skip += 1;
-  p.stats.kos++;
-  ev.push({ e: 'ko', seat: p.seat, to: p.tile, hp: p.hp });
 }
 
 function finish(s: GameState, p: PlayerState, ev: GameEvent[]): void {
   p.finished = true;
   ev.push({ e: 'finish', seat: p.seat });
-  endGame(s, 'goal', ev);
+  endGame(s, 'goal', p.seat, ev);
 }
 
-/** 순위: 골인한 팀 → 골까지 남은 칸이 적은 순 → 체력이 많은 순 → 자리 순 */
+/** 순위: 승자 → 골인 → 살아남은 팀(골까지 남은 칸이 적은 순, 체력 비율) → 탈락한 팀(늦게 탈락한 순) */
 export function standings(s: AnyState): number[] {
   const b = boardOf(s);
+  const outAt = (seat: number) => s.outs.indexOf(seat);
   return [...s.players].sort((x, y) =>
-    Number(y.finished) - Number(x.finished)
+    Number(y.seat === s.winner) - Number(x.seat === s.winner)
+    || Number(y.finished) - Number(x.finished)
+    || Number(x.out) - Number(y.out)
+    || (x.out && y.out ? outAt(y.seat) - outAt(x.seat) : 0)
     || b.dist[x.tile] - b.dist[y.tile]
     || y.hp / y.maxHp - x.hp / x.maxHp
     || x.seat - y.seat,
   ).map((p) => p.seat);
 }
 
-function endGame(s: GameState, reason: 'goal' | 'rounds', ev: GameEvent[]): void {
+function endGame(s: GameState, reason: 'goal' | 'ko' | 'rounds', winner: number | null, ev: GameEvent[]): void {
   s.phase = 'ended';
+  s.move = null;
   s.pending = null;
+  s.challenge = null;
+  s.battle = null;
+  s.winner = winner;
   s.ranking = standings(s);
-  ev.push({ e: 'end', ranking: [...s.ranking], reason });
+  s.winner = s.ranking[0];
+  ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner });
 }
 
 function endTurn(s: GameState, ev: GameEvent[]): void {
-  if (s.phase === 'ended' || s.phase === 'branch') return;
+  if (s.phase === 'ended') return;
   const me = s.players[s.turn];
-  if (s.extraPending && !me.finished && me.skip === 0) {
-    s.extraPending = false;
-    s.phase = 'act';
-    ev.push({ e: 'turn', seat: s.turn, round: s.round });
-    return;
-  }
-  s.extraPending = false;
-  // 함정은 놓은 사람의 다음 턴이 오면 사라진다
+  if (me.peace > 0) me.peace--;
+  s.move = null;
+  s.pending = null;
+  s.challenge = null;
+  s.battle = null;
   const n = s.players.length;
   for (let guard = 0; guard < n * 8; guard++) {
     s.turn = (s.turn + 1) % n;
     if (s.turn === 0) {
       s.round++;
-      if (s.round > MAX_ROUNDS) { endGame(s, 'rounds', ev); return; }
+      if (s.round > MAX_ROUNDS) { endGame(s, 'rounds', null, ev); return; }
     }
+    // 함정은 놓은 사람의 다음 턴이 오면 사라진다
     s.traps = s.traps.filter((t) => t.owner !== s.turn);
     const p = s.players[s.turn];
-    if (p.finished) continue;
+    if (!alive(p)) continue;
     if (p.skip > 0) {
       p.skip--;
       ev.push({ e: 'skip', seat: p.seat, left: p.skip });
@@ -463,171 +694,254 @@ function endTurn(s: GameState, ev: GameEvent[]): void {
   }
   s.phase = 'act';
   s.usedItem = false;
-  s.turnBonus = 0;
-  s.extraUsed = false;
+  s.usedSkill = false;
+  s.turnDice = 0;
+  s.turnSteps = 0;
+  s.boosted = false;
   ev.push({ e: 'turn', seat: s.turn, round: s.round });
 }
 
-// ── 카드 ──
+// ── 카드·기술(내 차례) ──
 function useItem(s: GameState, p: PlayerState, slot: number, ev: GameEvent[]): void {
   const item = p.hand[slot];
   p.hand.splice(slot, 1);
   s.usedItem = true;
   switch (item) {
     case 'shoe':
-      s.turnBonus += 3;
+      s.turnDice++;
       ev.push({ e: 'item', seat: p.seat, item });
       break;
-    case 'ginseng': {
-      const healed = heal(p, 8);
-      ev.push({ e: 'item', seat: p.seat, item, heal: healed });
+    case 'turtle': {
+      const target = s.players[leaderFoe(s, p.seat)!];
+      target.luck = 'lo';
+      ev.push({ e: 'item', seat: p.seat, item, target: target.seat });
       break;
     }
-    case 'balloon': {
-      const turns = 1;
+    case 'balloon':
       s.traps = s.traps.filter((t) => t.tile !== p.tile);
-      s.traps.push({ tile: p.tile, owner: p.seat, turns });
+      s.traps.push({ tile: p.tile, owner: p.seat, turns: 1 });
       ev.push({ e: 'item', seat: p.seat, item, tile: p.tile });
       break;
-    }
-    case 'dart': {
-      const target = s.players[dartTarget(s, p.seat)!];
-      const blocked = takeCard(target, 'shield');
-      const damage = blocked ? 0 : 4;
-      target.hp -= damage;
-      ev.push({ e: 'item', seat: p.seat, item, target: target.seat, damage });
-      if (target.hp <= 0) knockOut(s, target, ev);
-      break;
-    }
     case 'banana': {
-      const target = s.players[bananaTarget(s, p.seat)!];
+      const target = s.players[leaderFoe(s, p.seat)!];
       ev.push({ e: 'item', seat: p.seat, item, target: target.seat });
-      if (leaderOf(target) !== 'kephi') pushBack(s, target, 2, 'banana', ev);
+      pushBack(target, BANANA_STEPS, 'banana', ev);
       break;
     }
+    case 'ginseng':
+      ev.push({ e: 'item', seat: p.seat, item, heal: heal(p, HEAL_GINSENG) });
+      break;
+    case 'owl':
+      p.peace = PEACE_TURNS;
+      ev.push({ e: 'item', seat: p.seat, item });
+      break;
     default:
       break;
   }
 }
 
-// ── 배틀 ──
-interface Totals { atk: number; def: number; heal: number; ignoreDef: boolean; burn: number; steal: number; moveBonus: number; skills: CharId[] }
-
-function rollFace(s: GameState, faces: Face[]): Face {
-  return faces[randomInt(s, faces.length)];
-}
-
-function teamRoll(s: GameState, p: PlayerState): DieRoll[] {
-  return p.team.map((m) => ({ char: m.id, face: rollFace(s, charStats(m.id, m.level).faces) }));
-}
-
-function totals(rolls: DieRoll[]): Totals {
-  const t: Totals = { atk: 0, def: 0, heal: 0, ignoreDef: false, burn: 0, steal: 0, moveBonus: 0, skills: [] };
-  const atkDice = rolls.filter((r) => parseFace(r.face).kind === 'atk').length;
-  for (const r of rolls) {
-    const f = parseFace(r.face);
-    if (f.kind === 'atk') t.atk += f.value;
-    else if (f.kind === 'def') t.def += f.value;
-    else if (r.char) {
-      t.skills.push(r.char);
-      switch (r.char) {
-        case 'dao': t.atk += 4; break;
-        case 'bazzi': t.ignoreDef = true; break;
-        case 'dizni': t.atk += 5; break;
-        case 'marid': t.atk += atkDice; break;
-        case 'uni': t.heal += 3; break;
-        case 'kephi': t.def += 5; break;
-        case 'sue': t.heal += 4; break;
-        case 'mos': t.atk += 2; t.moveBonus += 2; break;
-        case 'ethi': t.atk += 2; t.burn += 1; break;
-        case 'lodumani': t.atk += 3; t.steal += 1; break;
-      }
-    }
+function useTurnSkill(s: GameState, p: PlayerState, idx: number, ev: GameEvent[]): void {
+  const char = p.team[idx].id;
+  const cost = CHARACTERS[char].skill.cost;
+  p.gauge -= cost;
+  s.usedSkill = true;
+  switch (char) {
+    case 'bazzi':
+      s.turnDice++;
+      ev.push({ e: 'skill', seat: p.seat, char, cost });
+      break;
+    case 'mos':
+      s.turnSteps += 4;
+      ev.push({ e: 'skill', seat: p.seat, char, cost });
+      break;
+    case 'uni':
+      ev.push({ e: 'skill', seat: p.seat, char, cost, heal: heal(p, 10) });
+      break;
+    case 'sue':
+      ev.push({ e: 'skill', seat: p.seat, char, cost, heal: heal(p, 6) });
+      drawCard(s, p, ev);
+      break;
+    default:
+      ev.push({ e: 'skill', seat: p.seat, char, cost });
+      break;
   }
-  return t;
 }
 
-function side(seat: number | undefined, monster: string | undefined, dice: DieRoll[], t: Totals): BattleSide {
-  return { seat, monster, dice, atk: t.atk, def: t.def, heal: t.heal, skills: t.skills, damage: 0, shielded: false, hpAfter: 0 };
+// ── 전투 ──
+function startBattle(s: GameState, a: PlayerState, b: PlayerState, resume: 'land' | 'continue', forced: boolean, ev: GameEvent[]): void {
+  const ready: [boolean, boolean] = [!hasBattleOptions(a), !hasBattleOptions(b)];
+  s.phase = 'battle';
+  s.battle = {
+    id: ++s.battleSeq, a: a.seat, b: b.seat, tile: a.tile, resume, steps: s.move?.steps ?? 0, forced,
+    ready, picks: [ready[0] ? { k: 'none' } : null, ready[1] ? { k: 'none' } : null],
+  };
+  s.move = null;
+  ev.push({ e: 'clash', id: s.battle.id, a: a.seat, b: b.seat, tile: a.tile, forced, ready: [...ready] });
+  if (ready[0] && ready[1]) resolveBattle(s, ev);
 }
 
-function pvpBattle(s: GameState, a: PlayerState, b: PlayerState, ev: GameEvent[]): void {
-  const ra = teamRoll(s, a);
-  const rb = teamRoll(s, b);
-  const ta = totals(ra);
-  const tb = totals(rb);
-  ta.atk += ATTACKER_BONUS;
-  const sa = side(a.seat, undefined, ra, ta);
-  const sb = side(b.seat, undefined, rb, tb);
-  sb.damage = Math.max(0, ta.atk - (ta.ignoreDef ? 0 : tb.def));
-  sa.damage = Math.max(0, tb.atk - (tb.ignoreDef ? 0 : ta.def));
-  const dealtA = sb.damage;
-  const dealtB = sa.damage;
-  for (const [p, sd, t] of [[a, sa, ta], [b, sb, tb]] as const) {
-    if (sd.damage > 0 && takeCard(p, 'shield')) { sd.shielded = true; sd.damage = 0; }
-    p.hp = Math.min(p.maxHp, p.hp - sd.damage + t.heal);
-    p.moveBonus += t.moveBonus;
-    sd.hpAfter = p.hp;
+interface Mods { dice: number; flat: number; reroll: boolean; star: boolean; snipe: boolean; devil: boolean; shield: boolean; guard: boolean; loot: boolean }
+
+function applyPick(p: PlayerState, pick: Pick | null): { mods: Mods; info: BattleSide['pick'] } {
+  const mods: Mods = { dice: 0, flat: 0, reroll: false, star: false, snipe: false, devil: false, shield: false, guard: false, loot: false };
+  if (!pick || pick.k === 'none') return { mods, info: null };
+  if (pick.k === 'card') {
+    const item = p.hand.splice(pick.slot, 1)[0];
+    if (item === 'potion') mods.dice += 1;
+    else if (item === 'shield') mods.shield = true;
+    else if (item === 'devil') mods.devil = true;
+    else if (item === 'star') mods.star = true;
+    return { mods, info: { card: item } };
   }
-  const winner = dealtA > dealtB ? 'a' : dealtB > dealtA ? 'b' : null;
-  ev.push({ e: 'battle', kind: 'pvp', tile: a.tile, a: sa, b: sb, winner });
-  // 에띠: 상대 카드 터뜨리기
-  for (const [o, t] of [[b, ta], [a, tb]] as const) {
-    for (let i = 0; i < t.burn && o.hand.length; i++) {
-      const item = o.hand.splice(randomInt(s, o.hand.length), 1)[0];
-      ev.push({ e: 'burn', seat: o.seat, item });
-    }
+  const char = p.team[pick.idx].id;
+  const cost = CHARACTERS[char].skill.cost;
+  p.gauge -= cost;
+  switch (char) {
+    case 'dao': mods.dice += 2; break;
+    case 'dizni': mods.flat += 5; break;
+    case 'marid': mods.reroll = true; break;
+    case 'kephi': mods.guard = true; break;
+    case 'ethi': mods.snipe = true; break;
+    case 'lodumani': mods.loot = true; break;
+    default: break;
   }
-  if (winner) {
-    const [w, l, tw] = winner === 'a' ? [a, b, ta] : [b, a, tb];
-    w.stats.wins++;
-    const n = 1 + tw.steal;
+  return { mods, info: { skill: char, cost } };
+}
+
+function rollSet(s: GameState, n: number, reroll: boolean): number[] {
+  const once = () => Array.from({ length: Math.max(1, n) }, () => 1 + randomInt(s, 6));
+  const a = once();
+  if (!reroll) return a;
+  const b = once();
+  const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
+  return sum(b) > sum(a) ? b : a;
+}
+
+/** 값이 작은(big=false) 또는 큰 주사위 k개의 자리 */
+function pickIdx(dice: number[], k: number, big: boolean): number[] {
+  return dice.map((v, i) => ({ v, i })).sort((x, y) => (big ? y.v - x.v : x.v - y.v) || x.i - y.i).slice(0, k).map((x) => x.i);
+}
+
+function resolveBattle(s: GameState, ev: GameEvent[]): void {
+  const bt = s.battle!;
+  const A = s.players[bt.a];
+  const B = s.players[bt.b];
+  const pa = applyPick(A, bt.picks[0]);
+  const pb = applyPick(B, bt.picks[1]);
+  const baseA = battleBase(s, A.seat, 'atk');
+  const baseB = battleBase(s, B.seat, 'def');
+  const witA = charStats(A.team[2].id, A.team[2].level).wit;
+  const witB = charStats(B.team[2].id, B.team[2].level).wit;
+  const wA = weatherMod(s.weather, baseA.char);
+  const wB = weatherMod(s.weather, baseB.char);
+
+  let rerolls = 0;
+  let dA: number[] = [];
+  let dB: number[] = [];
+  let chA: number[] = [];
+  let chB: number[] = [];
+  let tA = 0;
+  let tB = 0;
+  let rawA = 0;
+  let rawB = 0;
+  const swapped = pa.mods.devil !== pb.mods.devil;
+  for (;;) {
+    dA = rollSet(s, baseA.dice + pa.mods.dice, pa.mods.reroll);
+    dB = rollSet(s, baseB.dice + pb.mods.dice, pb.mods.reroll);
+    chA = [];
+    chB = [];
+    if (pa.mods.star) for (const i of pickIdx(dA, 2, false)) { dA[i] = 6; chA.push(i); }
+    if (pb.mods.star) for (const i of pickIdx(dB, 2, false)) { dB[i] = 6; chB.push(i); }
+    if (pa.mods.snipe) for (const i of pickIdx(dB, 2, true)) { dB[i] = 1; chB.push(i); }
+    if (pb.mods.snipe) for (const i of pickIdx(dA, 2, true)) { dA[i] = 1; chA.push(i); }
+    const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
+    rawA = Math.max(0, sum(dA) + witA + wA + pa.mods.flat);
+    rawB = Math.max(0, sum(dB) + witB + wB + pb.mods.flat);
+    [tA, tB] = swapped ? [rawB, rawA] : [rawA, rawB];
+    if (tA !== tB || rerolls >= 5) break;
+    rerolls++;
+  }
+  // 끝까지 같으면 막는 쪽이 이긴다
+  const winner: 'a' | 'b' = tA > tB ? 'a' : 'b';
+  const [W, L, wm, lm] = winner === 'a' ? [A, B, pa.mods, pb.mods] : [B, A, pb.mods, pa.mods];
+  const diff = Math.abs(tA - tB);
+  const blocked: BattleSide['blocked'] = lm.guard ? 'guard' : lm.shield ? 'shield' : null;
+  const damage = blocked ? 0 : teamPower(W) + (wm.loot ? 4 : 0);
+  const push = lm.guard ? 0 : Math.min(diff, MAX_PUSH);
+  L.hp = Math.max(0, L.hp - damage);
+
+  const side = (p: PlayerState, role: 'atk' | 'def', base: { char: CharId }, dice: number[], changed: number[], wit: number, weather: number, mods: Mods, info: BattleSide['pick'], raw: number, total: number): BattleSide => ({
+    seat: p.seat, role, char: base.char, helper: p.team[2].id, dice, changed: [...new Set(changed)], wit, weather, bonus: mods.flat,
+    before: raw, total, pick: info, damage: p === L ? damage : 0, blocked: p === L ? blocked : null,
+    push: p === L && L.hp > 0 ? push : 0, hpAfter: p.hp,
+  });
+  ev.push({
+    e: 'battle', id: bt.id, tile: bt.tile, winner, rerolls, swapped,
+    a: side(A, 'atk', baseA, dA, chA, witA, wA, pa.mods, pa.info, rawA, tA),
+    b: side(B, 'def', baseB, dB, chB, witB, wB, pb.mods, pb.info, rawB, tB),
+  });
+  A.stats.battles++;
+  B.stats.battles++;
+  W.stats.wins++;
+  if (wm.loot && L.hand.length) {
     const taken: ItemId[] = [];
-    for (let i = 0; i < n && l.hand.length && w.hand.length < handMax(leaderOf(w)); i++) {
-      const item = l.hand.splice(randomInt(s, l.hand.length), 1)[0];
-      w.hand.push(item);
+    for (let i = 0; i < 2 && L.hand.length && W.hand.length < HAND_MAX; i++) {
+      const item = L.hand.splice(randomInt(s, L.hand.length), 1)[0];
+      W.hand.push(item);
       taken.push(item);
     }
-    if (taken.length) ev.push({ e: 'steal', from: l.seat, to: w.seat, items: taken });
-    if (leaderOf(w) === 'lodumani' && l.hp > 0) pushBack(s, l, 2, 'lose', ev);
+    if (taken.length) ev.push({ e: 'steal', from: L.seat, to: W.seat, items: taken });
   }
+  s.battle = null;
+  s.phase = 'act';
+  if (L.hp <= 0) {
+    retire(s, L, W, ev);
+    if ((s.phase as Phase) === 'ended') return;
+  } else if (push > 0) pushBack(L, push, 'lose', ev);
+
+  if (winner === 'a' && alive(A)) {
+    if (bt.resume === 'continue' && bt.steps > 0) {
+      s.move = { steps: bt.steps };
+      advance(s, ev);
+      return;
+    }
+    if (bt.resume === 'land') {
+      const t = tileOf(s, A.tile);
+      tileEffect(s, A, t.type, t, ev);
+      return;
+    }
+  }
+  endTurn(s, ev);
 }
 
-/** 몬스터와 한 번 겨룬다. 몬스터 체력만큼 피해를 주면 승리(아이템 1장). */
-function monsterBattle(s: GameState, p: PlayerState, m: MonsterDef, ev: GameEvent[]): boolean {
-  const rp = teamRoll(s, p);
-  const rm: DieRoll[] = Array.from({ length: m.dice }, () => ({ face: rollFace(s, m.faces) }));
-  const tp = totals(rp);
-  const tm = totals(rm);
-  tp.atk += ATTACKER_BONUS + (leaderOf(p) === 'dizni' ? 1 : 0);
-  const sp = side(p.seat, undefined, rp, tp);
-  const sm = side(undefined, m.id, rm, tm);
-  sm.damage = Math.max(0, tp.atk - (tp.ignoreDef ? 0 : tm.def));
-  sp.damage = Math.max(0, tm.atk - tp.def);
-  if (sp.damage > 0 && takeCard(p, 'shield')) { sp.shielded = true; sp.damage = 0; }
-  p.hp = Math.min(p.maxHp, p.hp - sp.damage + tp.heal);
-  p.moveBonus += tp.moveBonus;
-  sp.hpAfter = p.hp;
-  const win = sm.damage >= m.hp;
-  sm.hpAfter = Math.max(0, m.hp - sm.damage);
-  ev.push({ e: 'battle', kind: 'pve', tile: p.tile, a: sp, b: sm, winner: win ? 'a' : 'b' });
-  if (win && p.hp > 0) {
-    p.stats.monsters++;
-    draw(s, p, ev);
-  }
-  return win;
+/** 체력 0: 탈락. 상대 2팀을 탈락시켰거나 혼자 남으면 승리 */
+function retire(s: GameState, p: PlayerState, by: PlayerState, ev: GameEvent[]): void {
+  p.out = true;
+  p.hp = 0;
+  p.skip = 0;
+  p.jail = 0;
+  s.outs.push(p.seat);
+  s.traps = s.traps.filter((t) => t.owner !== p.seat);
+  by.stats.kos++;
+  ev.push({ e: 'out', seat: p.seat, by: by.seat });
+  const left = s.players.filter(alive);
+  if (by.stats.kos >= KO_TO_WIN && alive(by)) endGame(s, 'ko', by.seat, ev);
+  else if (left.length <= 1) endGame(s, 'ko', left[0]?.seat ?? by.seat, ev);
 }
 
-// ── 보기(숨긴 정보 가리기) ──
-export interface PlayerView extends Omit<PlayerState, 'hand'> { hand: (ItemId | null)[] }
-export interface GameView extends Omit<GameState, 'rng' | 'players'> { players: PlayerView[] }
-
-/** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만 보인다. seat=-1은 관전(모두 가림) */
+/** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만, 전투 준비 때 고른 것은 가린다. seat=-1은 관전 */
 export function viewFor(s: GameState, seat: number): GameView {
-  const { rng: _rng, players, ...rest } = s;
+  const { rng: _rng, players, battle, ...rest } = s;
   void _rng;
+  let bv: BattleView | null = null;
+  if (battle) {
+    const { picks: _p, ...b } = battle;
+    void _p;
+    bv = structuredClone(b);
+  }
   return {
     ...structuredClone(rest),
+    battle: bv,
     players: players.map((p) => ({ ...structuredClone(p), hand: p.seat === seat ? [...p.hand] : p.hand.map(() => null) })),
   };
 }

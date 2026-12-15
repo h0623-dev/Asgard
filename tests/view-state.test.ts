@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { applyEvent } from '../src/game/view-state.ts';
 import { botAction } from '../src/shared/ai.ts';
 import { CHAR_IDS, type CharId } from '../src/shared/data.ts';
-import { act, createGame, eventFor, viewFor } from '../src/shared/rules.ts';
+import { act, createGame, eventFor, viewFor, waitingSeats } from '../src/shared/rules.ts';
 import { setups, team } from './helpers/sim.ts';
 
 describe('client view replay', () => {
-  it('replaying events on the old view gives the new view (position, hp, cards, status)', () => {
+  it('replaying events on the old view gives the new view (position, hp, cards, gauge, status)', () => {
     let checked = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const ids = [...CHAR_IDS];
@@ -15,7 +15,8 @@ describe('client view replay', () => {
       const viewer = seed % 4;
       while (s.phase !== 'ended') {
         const before = viewFor(s, viewer);
-        const r = act(s, s.turn, botAction(s, s.turn));
+        const seat = waitingSeats(s)[0];
+        const r = act(s, seat, botAction(s, seat));
         if (!r.ok) throw new Error(r.error);
         // JSON 왕복: 서버가 보낸 그대로(undefined → null)
         const events = JSON.parse(JSON.stringify(r.events.map((e) => eventFor(e, viewer))));
@@ -24,9 +25,12 @@ describe('client view replay', () => {
         expect(before.turn).toBe(after.turn);
         expect(before.phase).toBe(after.phase);
         expect(before.round).toBe(after.round);
+        expect(before.weather).toBe(after.weather);
+        expect(before.traps).toEqual(after.traps);
         before.players.forEach((p, i) => {
           const q = after.players[i];
-          expect([p.tile, p.hp, p.skip, p.finished, p.hand.length]).toEqual([q.tile, q.hp, q.skip, q.finished, q.hand.length]);
+          const pick = (x: typeof p) => [x.tile, x.hp, x.skip, x.jail, x.gauge, x.out, x.finished, x.hand.length, x.luck, s.phase === 'ended' ? 0 : x.peace];
+          expect(pick(p)).toEqual(pick(q));
           if (i === viewer) expect([...p.hand].sort()).toEqual([...q.hand].sort());
         });
         checked++;

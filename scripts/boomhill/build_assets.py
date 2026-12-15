@@ -11,18 +11,6 @@ import os
 import shutil
 import sys
 
-# 게임 데이터(src/shared/data.ts MONSTERS)의 sprite 키와 같아야 한다.
-# role -> 원본 그림 id (2d/070_monster/<id>.png/.json)
-MONSTERS = {
-    # src/shared/data.ts MONSTERS 의 sprite 값과 같아야 한다
-    'SM00': {'walk': 'Monster__SM00_Walking_Left', 'die': 'Monster__SM00_Die'},          # 문어해적단
-    'SM05': {'walk': 'Monster__SM05_WalkingLeft', 'die': 'Monster__SM05_Die'},           # 숲 몬스터
-    'BM07': {'walk': 'Monster__BM07_WalkingLeft', 'attack': 'Monster__BM07_AttackLeft'},  # 대왕골렘(문지기)
-    'SM09': {'walk': 'Monster__SM09_Walking_Left', 'die': 'Monster__SM09_Die'},          # 황제물개 군단
-    'BM02': {'walk': 'Monster__BM02_WalkingLeft', 'die': 'Monster__BM02_Die', 'attack': 'Monster__BM02_AttackB_Left'},  # 황제물개(문지기)
-    'S2_MONKEY': {'walk': 'MonsterSeason2__M_Monkey_Walk_Left', 'die': 'MonsterSeason2__M_Monkey_Die_Left'},  # 사막원숭이
-}
-
 KIT_FILES = {
     'characters': ['dao', 'bazzi', 'dizni', 'marid'],
     'effects': ['balloon', 'stream', 'trap_bubble'],
@@ -51,13 +39,22 @@ SHEET_COLUMNS = 8
 ICONS = {
     # 아이템 카드 (src/shared/data.ts ITEMS)
     'card_shoe': '050_item/Item__Shoe',
+    'card_turtle': '050_item/Item__Turtle0',
     'card_balloon': '050_item/Item__Bomb',
-    'card_dart': '050_item/Item__Dart',
     'card_banana': '050_item/Item__Banana00',
-    'card_needle': '050_item/Item__ItemNeedleL',
-    'card_shield': '050_item/Item__ItemAutoShield',
     'card_ginseng': '050_item/Item__ItemWildGinseng',
+    'card_owl': '050_item/Item__Owl',
+    'card_potion': '050_item/Item__Potion',
+    'card_shield': '050_item/Item__Shield',
+    'card_devil': '050_item/Item__RedDevil',
+    'card_star': '050_item/Item__SuperStar',
+    'card_needle': '050_item/Item__ItemNeedleL',
     'coin': '050_item/Item__CoinGold',
+    # 보드 칸 표시 (src/game/BoardScene.ts)
+    'tile_item': '050_item/Item__Present',
+    'tile_curse': '050_item/Item__BlackDevil',
+    'tile_arena': '050_item/Item__Punch',
+    'tile_joker': '050_item/Item__RandomBox',
     # 보드 꾸미기
     'deco_fountain': '040_tile/Tile00__Fountain00',
     'deco_windmill': '040_tile/Tile00__Windmill',
@@ -68,20 +65,10 @@ ICONS = {
     'emote_sorry': '010_ui/Emoticon__ShoutSticker_Soo01',
 }
 
-ATLAS_MAX_W = 2048
 CELL = 40  # 붐힐 BnB 맵 한 칸(px)
 
 
-def footprint(key):
-    """몬스터가 차지하는 칸 수(가로). 보스(BMxx)는 3칸, 나머지는 1칸."""
-    return 3 if key.split('_')[-1].startswith('BM') else 1
-
-
 def list_paths():
-    for spec in MONSTERS.values():
-        for asset_id in spec.values():
-            print(f'/2d/070_monster/{asset_id}.png')
-            print(f'/2d/070_monster/{asset_id}.json')
     for code in BOMBERS.values():
         for action in BOMBER_ACTIONS.values():
             print(f'/2d/020_bomber/Character__{code}-{action}*')
@@ -195,13 +182,6 @@ def portrait(sheet, meta, Image):
     return out
 
 
-def load_atlas(bnb_dir, asset_id):
-    base = os.path.join(bnb_dir, '2d', '070_monster', asset_id)
-    with open(base + '.json', encoding='utf-8') as f:
-        atlas = json.load(f)
-    return atlas, base + '.png'
-
-
 def build(hub_dir, bnb_dir, out_dir):
     from PIL import Image  # 지연 import: list-paths 는 PIL 없이도 동작
 
@@ -248,69 +228,10 @@ def build(hub_dir, bnb_dir, out_dir):
     with open(os.path.join(out_dir, 'kit.json'), 'w', encoding='utf-8') as f:
         json.dump(kit_out, f, ensure_ascii=False, indent=1)
 
-    # 2) 몬스터: 고른 동작의 프레임만 잘라 한 장의 아틀라스로 묶는다
-    crops = []   # (name, image, pivot)
-    anims = {}
-    for key, spec in MONSTERS.items():
-        anims[key] = {}
-        for role, asset_id in spec.items():
-            atlas, png = load_atlas(bnb_dir, asset_id)
-            sheet = Image.open(png).convert('RGBA')
-            by_index = {fr['index']: fr for fr in atlas['frames'] if not fr.get('empty') and fr.get('w')}
-            # 정지(1프레임) 동작이 먼저 오는 경우가 많아 가장 긴 동작을 고른다
-            seq = max(atlas['animations'], key=lambda a: len(a['frames'])) if atlas.get('animations') else None
-            order = [i for i in (seq['frames'] if seq else sorted(by_index)) if i in by_index]
-            ms = (seq['frame_ms'] if seq else [100] * len(order))
-            names, durations = [], []
-            for step, idx in enumerate(order):
-                fr = by_index[idx]
-                name = f'{key}/{role}/{idx}'
-                if name not in names:
-                    img = sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
-                    c = fr.get('center')
-                    # 원본 center 는 몬스터가 차지하는 칸(40px 격자)의 왼쪽 아래 모서리다.
-                    # 화면에서는 "발밑 가운데"가 기준점이 되도록 칸 너비의 절반만큼 오른쪽으로 옮긴다.
-                    half = CELL * footprint(key) / 2
-                    pivot = {'x': (c['x'] + half) / fr['w'], 'y': c['y'] / fr['h']} if c else {'x': 0.5, 'y': 1.0}
-                    if not any(n == name for n, _, _ in crops):
-                        crops.append((name, img, pivot))
-                names.append(name)
-                durations.append(ms[step] if step < len(ms) and ms[step] else 100)
-            anims[key][role] = {'frames': names, 'ms': durations}
-
-    # 선반(shelf) 방식으로 배치
-    crops.sort(key=lambda t: -t[1].height)
-    x = y = shelf_h = 0
-    placed = []
-    for name, img, pivot in crops:
-        if x + img.width > ATLAS_MAX_W:
-            x, y, shelf_h = 0, y + shelf_h + 1, 0
-        placed.append((name, img, pivot, x, y))
-        x += img.width + 1
-        shelf_h = max(shelf_h, img.height)
-    height = y + shelf_h
-    width = max(px + im.width for _, im, _, px, _ in placed)
-    atlas_img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
-    frames = {}
-    for name, img, pivot, px, py in placed:
-        atlas_img.paste(img, (px, py))
-        frames[name] = {
-            'frame': {'x': px, 'y': py, 'w': img.width, 'h': img.height},
-            'rotated': False, 'trimmed': False,
-            'spriteSourceSize': {'x': 0, 'y': 0, 'w': img.width, 'h': img.height},
-            'sourceSize': {'w': img.width, 'h': img.height},
-            'pivot': pivot,
-        }
-    atlas_img.save(os.path.join(out_dir, 'monsters.png'), optimize=True)
-    with open(os.path.join(out_dir, 'monsters.json'), 'w', encoding='utf-8') as f:
-        json.dump({'frames': frames, 'meta': {'image': 'monsters.png', 'size': {'w': width, 'h': height}, 'scale': 1}}, f)
-    with open(os.path.join(out_dir, 'monsters-anims.json'), 'w', encoding='utf-8') as f:
-        json.dump(anims, f, ensure_ascii=False, indent=1)
-
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
-        json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)', 'monsters': list(MONSTERS),
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS), 'atlas': {'w': width, 'h': height, 'frames': len(frames)}}, f, ensure_ascii=False, indent=1)
-    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, monsters {len(MONSTERS)} ({len(frames)} frames, atlas {width}x{height})')
+        json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS)}, f, ensure_ascii=False, indent=1)
+    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}')
 
 
 if __name__ == '__main__':

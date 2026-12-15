@@ -1,43 +1,75 @@
-/** 화면 문구(게임 방법, 칸 설명, 이모트) */
-import { MAX_ROUNDS } from '../shared/rules.ts';
-import { parseFace, type Face, type TileType } from '../shared/data.ts';
+/** 화면 문구(게임 방법, 칸 설명, 이모트)와 칸 모양 */
+import { BANANA_STEPS, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
+import { ELEMENT_NAMES, ELEMENT_RIVAL, HAND_MAX, HAND_START, POSITIONS, WEATHER_NAMES, type Element, type TileType } from '../shared/data.ts';
 import type { EmoteId } from '../shared/protocol.ts';
 
 export const TILE_HELP: Record<TileType, string> = {
   start: '모두 여기서 출발합니다',
-  goal: '가장 먼저 닿으면 1등! 남은 칸 수와 딱 맞지 않아도 됩니다',
+  goal: '가장 먼저 닿으면 승리! 남은 칸 수와 딱 맞지 않아도 됩니다',
   plain: '아무 일도 없는 길입니다',
   item: '아이템 카드를 1장 얻습니다',
-  monster: '몬스터와 배틀! 이기면 카드 1장, 지면 2칸 뒤로',
-  gate: '지름길 문지기. 이겨야 지나갈 수 있고, 지면 2칸 뒤로',
-  boost: '물살을 타고 3칸 더 갑니다',
-  slip: '바나나 길. 미끄러져 2칸 뒤로',
-  heal: '분수. 체력을 50% 회복합니다',
-  checkpoint: '쉼터. 체력 20% 회복. 기절하면 마지막으로 지난 쉼터에서 다시 시작',
-  dice: '주사위를 한 번 더 굴립니다(한 턴에 1번)',
-  water: '물웅덩이. 물풍선에 갇혀 1턴 쉽니다(바늘이 있으면 탈출)',
+  bless: `카드를 ${HAND_MAX}장까지 꽉 채워 줍니다`,
+  curse: '가진 카드를 모두 잃습니다',
+  boost: '물살을 타고 몇 칸 더 갑니다(한 턴에 1번)',
+  jail: `물풍선 감옥. ${JAIL_TURNS}턴 동안 갇힙니다. 내 차례에 주사위 2개가 같은 수면 탈출(바늘이 있으면 바로 탈출)`,
+  warp: '같은 글자의 비밀 통로로 순간이동합니다(앞으로도, 뒤로도)',
+  fate: '운명의 주사위 2개! 같은 수면 카드 2장, 차이 1~2는 3칸 뒤로, 3~4는 6칸 뒤로, 5면 출발점으로',
+  gauge: `별가루. 기술 게이지 +${GAUGE_TILE}%`,
+  lucky: '행운. 다음 이동 주사위가 4~6만 나옵니다',
+  unlucky: '먹구름. 다음 이동 주사위가 1~3만 나옵니다',
+  weather: `날씨가 바뀝니다. 싸우는 캐릭터가 날씨와 같은 속성이면 +${WEATHER_BONUS}, 약한 속성이면 -${WEATHER_BONUS}`,
+  arena: '결투장. 여기 선 팀은 길을 막아, 지나가는 팀과 반드시 전투합니다',
+  joker: '깜짝 칸. 밟을 때마다 다른 칸으로 변신합니다',
 };
 
 export const HOW_TO_PLAY: string[] = [
-  '4팀이 차례로 주사위를 굴려 붐힐마을 한 바퀴를 돌고, 골에 먼저 닿으면 1등입니다.',
-  '내 차례에 주사위를 굴려 나온 수만큼 갑니다. 굴리기 전에 카드를 1장 쓸 수 있습니다.',
-  '다른 팀과 같은 칸에 멈추면 배틀! 팀 3명이 각자 주사위를 굴려 공격과 방어를 더합니다.',
-  '받은 피해보다 많이 때린 쪽이 이기고 상대 카드 1장을 뺏습니다. 칸에 들어온(덮친) 쪽이 공격 +1.',
-  '몬스터 칸에서는 몬스터와 싸웁니다. 몬스터 체력만큼 때리면 승리, 카드 1장을 얻습니다.',
-  '갈림길에서는 지름길(문지기 몬스터를 이겨야 통과)과 본길 중 고릅니다.',
-  '체력이 0이 되면 기절: 마지막 쉼터로 돌아가 1턴 쉽니다.',
+  '2~4팀이 차례로 주사위를 굴려 붐힐마을을 돌고, 골에 가장 먼저 닿으면 승리합니다.',
+  `팀은 3명입니다. ${POSITIONS[0]} 자리는 덤빌 때 굴리는 공격 주사위 수와 공격력, ${POSITIONS[1]} 자리는 막을 때 굴리는 방어 주사위 수, ${POSITIONS[2]} 자리는 전투 합계에 더하는 작전 보너스를 맡습니다.`,
+  '다른 팀이 있는 칸에 멈추면 전투! 움직인 팀이 덤빈 팀, 서 있던 팀이 막는 팀입니다.',
+  '지나가는 길에 다른 팀이 있으면 덤빌지 고릅니다. 결투장에 선 팀은 피해 갈 수 없습니다.',
+  '전투 준비: 두 팀이 동시에 전투 카드나 기술을 1개 고릅니다. 상대가 무엇을 골랐는지는 결과가 나올 때 압니다.',
+  `주사위 합 + 작전 + 날씨가 큰 쪽이 이깁니다. 진 팀은 이긴 팀 공격력만큼 체력이 깎이고, 차이만큼(최대 ${MAX_PUSH}칸) 뒤로 밀립니다.`,
+  `체력이 0이 되면 탈락합니다. 상대 ${KO_TO_WIN}팀을 탈락시키면 그 자리에서 승리합니다.`,
+  `카드는 ${HAND_START}장으로 시작해 ${HAND_MAX}장까지 들 수 있습니다. 내 차례에 굴리기 전 1장 씁니다(바나나는 ${BANANA_STEPS}칸, 부엉이는 ${PEACE_TURNS}턴).`,
+  `한 칸 갈 때마다 기술 게이지가 ${GAUGE_PER_STEP}% 찹니다. 게이지를 써서 캐릭터 기술을 씁니다.`,
   `${MAX_ROUNDS}라운드가 지나면 골에 가장 가까운 팀부터 순위가 정해집니다.`,
-  '★가 나오면 그 캐릭터의 스킬이 터집니다. 팀 맨 앞(리더)의 리더 능력은 판 내내 적용됩니다.',
 ];
 
 export const EMOTE_TEXT: Record<EmoteId, string> = { hi: '안녕!', gg: '잘했어!', wow: '와!', sorry: '미안해~' };
 
 export const PLACE_LABEL = ['1등', '2등', '3등', '4등'];
 
-/** 주사위 면 표시: 숫자와 종류 */
-export function faceInfo(f: Face): { cls: 'atk' | 'def' | 'star'; big: string; small: string } {
-  const p = parseFace(f);
-  if (p.kind === 'star') return { cls: 'star', big: '★', small: '스킬' };
-  if (p.kind === 'def') return { cls: 'def', big: String(p.value), small: '방어' };
-  return { cls: 'atk', big: String(p.value), small: '공격' };
+/** 칸 색과 기호(보드와 칸 설명에 같이 쓴다) */
+export const TILE_LOOK: Record<TileType, { color: number; glyph: string }> = {
+  start: { color: 0x56627e, glyph: '출발' },
+  goal: { color: 0x222222, glyph: '골' },
+  plain: { color: 0xe8d7a7, glyph: '' },
+  item: { color: 0xff9f1c, glyph: '+1' },
+  bless: { color: 0xff6fc8, glyph: '축' },
+  curse: { color: 0x5b2a86, glyph: '심' },
+  boost: { color: 0x1fb5d6, glyph: '>>' },
+  jail: { color: 0x3d4a6b, glyph: '감' },
+  warp: { color: 0x8a4dff, glyph: 'A' },
+  fate: { color: 0xf5f5f5, glyph: '운' },
+  gauge: { color: 0x2b3a7a, glyph: '★' },
+  lucky: { color: 0xffc23d, glyph: '행' },
+  unlucky: { color: 0x7d8597, glyph: '먹' },
+  weather: { color: 0x18b9a0, glyph: '날' },
+  arena: { color: 0xd8443c, glyph: 'VS' },
+  joker: { color: 0x2aa36b, glyph: '?' },
+};
+
+export const ELEMENT_COLOR: Record<Element, number> = { water: 0x2f8cff, fire: 0xff5a3c, wind: 0x37c98a, earth: 0xb07a3a };
+export const WARP_COLOR: Record<string, number> = { A: 0x8a4dff, B: 0x18a5c9 };
+export const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+
+export function weatherText(w: Element | null): string {
+  if (!w) return '맑음';
+  return `${WEATHER_NAMES[w]} · ${ELEMENT_NAMES[w]} +${WEATHER_BONUS} / ${ELEMENT_NAMES[ELEMENT_RIVAL[w]]} -${WEATHER_BONUS}`;
+}
+
+/** 위쪽 막대용 짧은 날씨 */
+export function weatherShort(w: Element | null): string {
+  if (!w) return '맑음';
+  return `${WEATHER_NAMES[w]} ${ELEMENT_NAMES[w]}+${WEATHER_BONUS} ${ELEMENT_NAMES[ELEMENT_RIVAL[w]]}-${WEATHER_BONUS}`;
 }

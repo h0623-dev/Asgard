@@ -6,7 +6,7 @@ import {
   CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, GAME_VERSION, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, serverUrl,
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
-import { CHARACTERS, CHAR_IDS, ITEMS, ITEM_IDS, MAX_LEVEL, TILE_NAMES, charStats, type CharId, type TileType } from '../shared/data.ts';
+import { CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, POSITIONS, TILE_NAMES, charStats, levelGain, type CharId, type TileType } from '../shared/data.ts';
 import {
   DUPLICATE_REFUND, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, levelCost, summonRates, validName, type Profile,
 } from '../shared/progression.ts';
@@ -14,7 +14,7 @@ import { QUEUE_SECONDS, type ClientMsg, type SeatInfo } from '../shared/protocol
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { cardIcon, icon, portrait } from './pics.ts';
-import { HOW_TO_PLAY, TILE_HELP, faceInfo } from './texts.ts';
+import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 
 export interface LobbyState {
   profile: Profile | null;
@@ -32,7 +32,7 @@ export interface LobbyHost {
 
 type Tab = 'play' | 'chars' | 'summon' | 'info';
 const TABS: [Tab, string][] = [['play', '대전'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
-const TILE_ORDER: TileType[] = ['item', 'monster', 'gate', 'boost', 'slip', 'heal', 'checkpoint', 'dice', 'water', 'goal'];
+const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
 const pct = (r: number) => `${(r * 100).toFixed(r * 100 < 10 ? 1 : 0)}%`;
 
 export class Lobby {
@@ -176,15 +176,19 @@ export class Lobby {
 
   private teamCard(): HTMLElement {
     const p = this.p;
-    const team = p?.team ?? ['dao', 'bazzi', 'dizni'];
+    const team = (p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[];
     const slots = el('div', { class: 'team-row' });
-    team.forEach((id, i) => slots.append(el('div', { class: 'team-slot' }, portrait(id as CharId, 44),
-      el('span', {}, CHARACTERS[id as CharId].name), el('small', {}, `${i === 0 ? '리더 · ' : ''}Lv.${p?.chars[id as CharId] ?? 1}`))));
+    team.forEach((id, i) => {
+      const st = charStats(id, p?.chars[id] ?? 1);
+      const role = i === 0 ? `주사위 ${st.atk} · 공격력 ${st.power}` : i === 1 ? `방어 주사위 ${st.def}` : `작전 +${st.wit}`;
+      slots.append(el('div', { class: 'team-slot' }, el('b', { class: 'pos' }, POSITIONS[i]), portrait(id, 44),
+        el('span', {}, CHARACTERS[id].name), el('small', {}, `Lv.${p?.chars[id] ?? 1} · ${role}`)));
+    });
     const edit = el('button', { type: 'button', class: 'btn small' }, '팀 바꾸기');
     edit.addEventListener('click', () => { this.tab = 'chars'; this.render(); });
-    const lead = CHARACTERS[team[0] as CharId].leader;
+    const hp = team.reduce((sum, id) => sum + charStats(id, p?.chars[id] ?? 1).hp, 0);
     return el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 팀'), el('div', { class: 'grow' }), edit),
-      slots, el('p', { class: 'muted' }, `리더 능력 · ${lead.name}: ${lead.desc}`));
+      slots, el('p', { class: 'muted' }, `팀 체력 ${hp} · 공격 자리는 덤빌 때, 수비 자리는 막을 때 주사위를 굴리고, 작전 자리는 전투 값에 보너스를 더합니다.`));
   }
 
   // ── 캐릭터 ────────────────────────────────────────
@@ -209,18 +213,20 @@ export class Lobby {
     const def = CHARACTERS[id];
     const lv = p?.chars[id] ?? 0;
     const stats = charStats(id, Math.max(1, lv));
-    const faces = el('div', { class: 'faces' }, ...stats.faces.map((f) => {
-      const fi = faceInfo(f);
-      return el('span', { class: `face ${fi.cls}` }, el('b', {}, fi.big), el('small', {}, fi.small));
-    }));
+    const statRow = el('div', { class: 'stat-grid' },
+      el('div', {}, el('small', {}, '체력'), el('b', {}, String(stats.hp))),
+      el('div', {}, el('small', {}, '공격력'), el('b', {}, String(stats.power))),
+      el('div', {}, el('small', {}, '공격 주사위'), el('b', {}, `${stats.atk}개`)),
+      el('div', {}, el('small', {}, '방어 주사위'), el('b', {}, `${stats.def}개`)),
+      el('div', {}, el('small', {}, '작전'), el('b', {}, `+${stats.wit}`)),
+      el('div', {}, el('small', {}, '속성'), el('b', { style: `color:${hex(ELEMENT_COLOR[def.el])}` }, ELEMENT_NAMES[def.el])));
     const box = el('section', { class: 'card char-detail' },
       el('div', { class: 'row' }, portrait(id, 64),
         el('div', { class: 'cd-title' }, el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]),
-          el('small', {}, lv ? `Lv.${lv} · 체력 ${stats.hp}` : `미보유 · 체력 ${stats.hp}`))),
+          el('small', {}, lv ? `Lv.${lv}` : '미보유'))),
       el('p', { class: 'muted' }, def.bio),
-      el('h4', {}, '배틀 주사위'), faces,
-      el('p', {}, el('b', {}, `★ ${def.skill.name}`), ` ${def.skill.desc}`),
-      el('p', {}, el('b', {}, `리더 · ${def.leader.name}`), ` ${def.leader.desc}`),
+      statRow,
+      el('p', {}, el('b', {}, `기술 · ${def.skill.name} (게이지 ${def.skill.cost}%, ${def.skill.when === 'battle' ? '전투 준비 때' : '내 차례'})`), ` ${def.skill.desc}`),
     );
     if (!lv || !p) {
       box.append(el('p', { class: 'notice' }, '뽑기에서 얻을 수 있습니다'));
@@ -228,7 +234,7 @@ export class Lobby {
     }
     // 팀 자리
     const slotRow = el('div', { class: 'row slots' });
-    ['리더', '2번', '3번'].forEach((label, i) => {
+    POSITIONS.forEach((label, i) => {
       const b = el('button', { type: 'button', class: `btn small${p.team[i] === id ? ' on' : ''}` }, label);
       b.addEventListener('click', () => {
         if (!this.online) { toast('서버에 연결된 뒤에 바꿀 수 있습니다'); return; }
@@ -246,7 +252,7 @@ export class Lobby {
     if (lv < MAX_LEVEL) {
       const cost = levelCost(lv);
       const next = lv + 1;
-      const gain = next === 5 || next === 9 ? '체력 +1, 가장 낮은 공격 면 +1' : '체력 +1';
+      const gain = levelGain(next);
       const up = el('button', { type: 'button', class: 'btn primary' }, `레벨업 Lv.${next}`, el('small', {}, `${cost} 코인 · ${gain}`));
       if (p.coins < cost) up.disabled = true;
       up.addEventListener('click', () => {
@@ -295,7 +301,7 @@ export class Lobby {
     const rename = el('button', { type: 'button', class: 'btn small' }, '이름 바꾸기');
     rename.addEventListener('click', () => this.rename());
     const tiles = el('div', { class: 'legend' });
-    for (const t of TILE_ORDER) tiles.append(el('div', { class: 'legend-row' }, el('span', { class: `tile-chip t-${t}` }), el('b', {}, TILE_NAMES[t]), el('span', {}, TILE_HELP[t])));
+    for (const t of TILE_ORDER) tiles.append(el('div', { class: 'legend-row' }, el('span', { class: `tile-chip t-${t}`, style: `--t:${hex(TILE_LOOK[t].color)}` }, TILE_LOOK[t].glyph === '골' ? '' : TILE_LOOK[t].glyph), el('b', {}, TILE_NAMES[t]), el('span', {}, TILE_HELP[t])));
     const items = el('div', { class: 'legend' });
     for (const id of ITEM_IDS) items.append(el('div', { class: 'legend-row' }, cardIcon(id, 26), el('b', {}, ITEMS[id].name), el('span', {}, ITEMS[id].desc)));
     return el('div', { class: 'tab-info' },
@@ -304,7 +310,7 @@ export class Lobby {
         el('p', { class: 'muted' }, '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 앱을 지우면 다시 찾을 수 없습니다.')),
       el('section', { class: 'card' }, el('h3', {}, '게임 방법'), el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
       el('section', { class: 'card' }, el('h3', {}, '칸'), tiles),
-      el('section', { class: 'card' }, el('h3', {}, '아이템 카드'), el('p', { class: 'muted' }, '아이템 칸·몬스터·배틀에서 얻고, 3장까지 들 수 있습니다.'), items),
+      el('section', { class: 'card' }, el('h3', {}, '아이템 카드'), el('p', { class: 'muted' }, `선물 상자·요정의 축복·운명의 주사위에서 얻고, ${HAND_MAX}장까지 들 수 있습니다. 내 차례 카드는 굴리기 전에, 전투 카드는 전투 준비 때 씁니다.`), items),
       el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),

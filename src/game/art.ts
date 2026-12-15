@@ -22,24 +22,20 @@ export interface KitSprite {
 }
 export type KitGroup = 'characters' | 'effects' | 'items' | 'tiles';
 export type Kit = Record<KitGroup, Record<string, KitSprite>>;
-type MonsterAnims = Record<string, Record<string, { frames: string[]; ms: number[] }>>;
 
 export const kitKey = (name: string) => `kit-${name}`;
-export const MONSTER_ATLAS = 'bh-monsters';
 /** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
-export const BOARD_ICONS = ['card_banana', 'card_dart', 'deco_fountain', 'deco_windmill'] as const;
+export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker', 'deco_windmill'] as const;
 export const iconKey = (name: string) => `icon-${name}`;
 
 /** preload()에서 호출 */
 export function queueArt(scene: Phaser.Scene): void {
   const load = scene.load;
   // 같은 게임에서 판을 다시 시작할 때는 이미 받은 것을 다시 받지 않는다
-  if (scene.textures.exists(MONSTER_ATLAS)) return;
+  if (scene.cache.json.exists('bh-kit')) return;
   load.setPath(ART_BASE);
   for (const name of BOARD_ICONS) load.image(iconKey(name), `kit/icons/${name}.png`);
   load.json('bh-kit', 'kit.json');
-  load.json('bh-monster-anims', 'monsters-anims.json');
-  load.atlas(MONSTER_ATLAS, 'monsters.png', 'monsters.json');
   // 스프라이트시트의 칸 크기는 kit.json 에 있으므로 그것을 읽은 뒤 이어서 받는다
   load.once('filecomplete-json-bh-kit', (_key: string, _type: string, kit: Kit) => {
     for (const group of Object.values(kit)) {
@@ -52,7 +48,7 @@ export function queueArt(scene: Phaser.Scene): void {
 
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 
-/** create()에서 호출. 애니메이션 키: `${이름}:${동작}` (예: 'bazzi:idle_right', 'SM00:walk') */
+/** create()에서 호출. 애니메이션 키: `${이름}:${동작}` (예: 'bazzi:idle_right') */
 export function registerAnims(scene: Phaser.Scene): Kit {
   const kit = scene.cache.json.get('bh-kit') as Kit;
   const anims = scene.anims;
@@ -68,19 +64,6 @@ export function registerAnims(scene: Phaser.Scene): Kit {
           repeat: a.loop ? -1 : 0,
         });
       }
-    }
-  }
-  const monsters = scene.cache.json.get('bh-monster-anims') as MonsterAnims;
-  for (const [sprite, roles] of Object.entries(monsters)) {
-    for (const [role, a] of Object.entries(roles)) {
-      const key = `${sprite}:${role}`;
-      if (anims.exists(key)) continue;
-      anims.create({
-        key,
-        frames: a.frames.map((frame) => ({ key: MONSTER_ATLAS, frame })),
-        frameRate: 1000 / avg(a.ms),
-        repeat: role === 'die' ? 0 : -1,
-      });
     }
   }
   return kit;

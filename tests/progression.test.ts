@@ -9,8 +9,8 @@ import { createRng } from '../src/shared/rng.ts';
 describe('progression', () => {
   it('starts with three characters as a team and some coins', () => {
     const p = newProfile('a', '물풍선1', 0);
-    expect(p.team).toEqual(['dao', 'bazzi', 'dizni']);
-    expect(teamOf(p)).toEqual([{ id: 'dao', level: 1 }, { id: 'bazzi', level: 1 }, { id: 'dizni', level: 1 }]);
+    expect(p.team).toEqual(['dizni', 'dao', 'bazzi']);
+    expect(teamOf(p)).toEqual([{ id: 'dizni', level: 1 }, { id: 'dao', level: 1 }, { id: 'bazzi', level: 1 }]);
     expect(p.coins).toBe(STARTING_COINS);
   });
 
@@ -63,9 +63,9 @@ describe('progression', () => {
     expect(validName('열한글자이름입니다아아')).toBe(false);
   });
 
-  it('pays coins by place plus monsters and wins', () => {
-    expect(matchCoins({ place: 1, monsters: 2, wins: 1 })).toBe(PLACE_COINS[0] + 15);
-    const r = applyMatch(newProfile('a', 'x1', 0), { place: 1, monsters: 0, wins: 0 });
+  it('pays coins by place plus wins and knockouts', () => {
+    expect(matchCoins({ place: 1, wins: 1, kos: 1 })).toBe(PLACE_COINS[0] + 15);
+    const r = applyMatch(newProfile('a', 'x1', 0), { place: 1, wins: 0, kos: 0 });
     expect(r.profile.stats).toEqual({ games: 1, firsts: 1 });
     expect(r.profile.coins).toBe(STARTING_COINS + PLACE_COINS[0]);
   });
@@ -75,6 +75,6 @@ describe('progression', () => {
     const p = repairProfile(bad);
     expect(p.coins).toBe(0);
     expect(p.chars).toEqual({ dao: 10, bazzi: 1, dizni: 1 });
-    expect(p.team).toEqual(['dao', 'bazzi', 'dizni']);
+    expect(p.team).toEqual(['dao', 'dizni', 'bazzi']);
   });
 });

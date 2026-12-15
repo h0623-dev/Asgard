@@ -1,9 +1,9 @@
 /**
- * 화면용 상태 갱신. 서버가 보낸 이벤트를 하나씩 보여 주는 동안 HUD(체력·카드 수·위치)를
+ * 화면용 상태 갱신. 서버가 보낸 이벤트를 하나씩 보여 주는 동안 HUD(체력·카드 수·위치·게이지)를
  * 애니메이션에 맞춰 바꾸는 데 쓴다. 이벤트 묶음이 끝나면 서버가 보낸 상태로 덮어쓴다.
  */
 import type { ItemId } from '../shared/data.ts';
-import type { GameEvent, GameView } from '../shared/rules.ts';
+import { GAUGE_MAX, GAUGE_PER_STEP, PEACE_TURNS, type GameEvent, type GameView } from '../shared/rules.ts';
 
 function removeCard(v: GameView, seat: number, item: ItemId | null | undefined): void {
   const hand = v.players[seat].hand;
@@ -13,59 +13,135 @@ function removeCard(v: GameView, seat: number, item: ItemId | null | undefined):
   if (i >= 0) hand.splice(i, 1);
 }
 
-function heal(v: GameView, seat: number, amount: number): void {
+function heal(v: GameView, seat: number, amount: number | undefined): void {
+  if (!amount) return;
   const p = v.players[seat];
   p.hp = Math.min(p.maxHp, p.hp + amount);
 }
 
 export function applyEvent(v: GameView, e: GameEvent): void {
   switch (e.e) {
-    case 'turn':
+    case 'turn': {
+      // 턴을 마친 팀의 부엉이 턴이 줄어든다
+      const prev = v.players[v.turn];
+      if (prev && prev.peace > 0) prev.peace--;
+      // 함정은 놓은 팀의 차례가 돌아오면(건너뛴 자리 포함) 사라진다
+      const n = v.players.length;
+      for (let k = 1, seat = (v.turn + 1) % n; k <= n; k++, seat = (seat + 1) % n) {
+        v.traps = v.traps.filter((t) => t.owner !== seat);
+        if (seat === e.seat) break;
+      }
       v.turn = e.seat;
       v.round = e.round;
       v.phase = 'act';
       v.pending = null;
+      v.challenge = null;
+      v.battle = null;
+      v.move = null;
+      v.usedItem = false;
+      v.usedSkill = false;
+      v.turnDice = 0;
+      v.turnSteps = 0;
+      v.boosted = false;
       break;
+    }
     case 'skip':
       v.players[e.seat].skip = e.left;
+      break;
+    case 'roll':
+      v.players[e.seat].luck = null;
       break;
     case 'branch':
       v.phase = 'branch';
       v.pending = { steps: e.steps, options: [...e.options] };
       break;
-    case 'move':
-    case 'push': {
+    case 'meet':
+      v.phase = 'challenge';
+      v.challenge = { foe: e.foe, tile: e.tile };
+      break;
+    case 'pass':
+      v.phase = 'act';
+      v.challenge = null;
+      break;
+    case 'move': {
       const p = v.players[e.seat];
       p.tile = e.path[e.path.length - 1];
-      if (e.e === 'move') v.pending = null;
+      p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_PER_STEP * e.path.length);
+      v.phase = 'act';
+      v.pending = null;
       break;
     }
-    case 'tile':
-      if (e.heal) heal(v, e.seat, e.heal);
+    case 'push':
+      v.players[e.seat].tile = e.path[e.path.length - 1];
+      break;
+    case 'jump':
+      v.players[e.seat].tile = e.to;
+      break;
+    case 'tile': {
+      const p = v.players[e.seat];
+      if (e.gauge) p.gauge = Math.min(GAUGE_MAX, p.gauge + e.gauge);
+      if (e.luck) p.luck = e.luck;
+      if (e.weather) v.weather = e.weather;
+      if (e.kind === 'curse') p.hand = [];
+      break;
+    }
+    case 'jail': {
+      const p = v.players[e.seat];
+      if (e.needle) removeCard(v, e.seat, 'needle');
+      p.jail = e.turns;
+      break;
+    }
+    case 'escape':
+      v.players[e.seat].jail = e.left;
       break;
     case 'draw':
       if (!e.full) v.players[e.seat].hand.push(e.item ?? null);
       break;
     case 'item': {
       removeCard(v, e.seat, e.item);
-      if (e.heal) heal(v, e.seat, e.heal);
-      if (e.item === 'dart' && e.target !== undefined) {
-        if (!e.damage) removeCard(v, e.target, 'shield');
-        v.players[e.target].hp -= e.damage ?? 0;
+      v.usedItem = true;
+      heal(v, e.seat, e.heal);
+      if (e.item === 'turtle' && e.target !== undefined) v.players[e.target].luck = 'lo';
+      if (e.item === 'owl') v.players[e.seat].peace = PEACE_TURNS;
+      if (e.item === 'balloon' && e.tile !== undefined) {
+        v.traps = v.traps.filter((t) => t.tile !== e.tile);
+        v.traps.push({ tile: e.tile, owner: e.seat, turns: 1 });
       }
+      break;
+    }
+    case 'skill': {
+      const p = v.players[e.seat];
+      p.gauge -= e.cost;
+      v.usedSkill = true;
+      heal(v, e.seat, e.heal);
       break;
     }
     case 'trap': {
       if (e.needle) removeCard(v, e.seat, 'needle');
       v.players[e.seat].skip += e.turns;
+      v.traps = v.traps.filter((t) => !(t.tile === e.tile && t.owner === e.owner));
       break;
     }
+    case 'clash':
+      v.phase = 'battle';
+      v.move = null;
+      v.battle = { id: e.id, a: e.a, b: e.b, tile: e.tile, resume: 'land', steps: 0, forced: e.forced, ready: [...e.ready] };
+      break;
+    case 'ready':
+      if (v.battle) {
+        if (v.battle.a === e.seat) v.battle.ready[0] = true;
+        if (v.battle.b === e.seat) v.battle.ready[1] = true;
+      }
+      break;
     case 'battle':
       for (const side of [e.a, e.b]) {
-        if (side.seat === undefined) continue;
-        v.players[side.seat].hp = side.hpAfter;
-        if (side.shielded) removeCard(v, side.seat, 'shield');
+        const p = v.players[side.seat];
+        p.hp = side.hpAfter;
+        if (side.pick?.card) removeCard(v, side.seat, side.pick.card);
+        if (side.pick?.cost) p.gauge -= side.pick.cost;
       }
+      v.phase = 'act';
+      v.battle = null;
       break;
     case 'steal':
       for (const item of e.items) {
@@ -73,14 +149,14 @@ export function applyEvent(v: GameView, e: GameEvent): void {
         v.players[e.to].hand.push(item ?? null);
       }
       break;
-    case 'burn':
-      removeCard(v, e.seat, e.item);
-      break;
-    case 'ko': {
+    case 'out': {
       const p = v.players[e.seat];
-      p.tile = e.to;
-      p.hp = e.hp;
-      p.skip += 1;
+      p.out = true;
+      p.hp = 0;
+      p.skip = 0;
+      p.jail = 0;
+      v.outs.push(e.seat);
+      v.traps = v.traps.filter((t) => t.owner !== e.seat);
       break;
     }
     case 'finish':
@@ -89,6 +165,7 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'end':
       v.phase = 'ended';
       v.ranking = [...e.ranking];
+      v.winner = e.winner;
       break;
     default:
       break;

@@ -11,13 +11,13 @@ export interface Profile {
   coins: number;
   /** 가진 캐릭터와 레벨 */
   chars: Partial<Record<CharId, number>>;
-  /** 출전 팀 3명(첫 번째가 리더) */
+  /** 출전 팀 3명: [공격, 수비, 작전] 자리 */
   team: CharId[];
   stats: { games: number; firsts: number };
   createdAt: number;
 }
 
-export const STARTER_TEAM: CharId[] = ['dao', 'bazzi', 'dizni'];
+export const STARTER_TEAM: CharId[] = ['dizni', 'dao', 'bazzi'];
 export const STARTING_COINS = 300;
 export const SUMMON_COST = 200;
 export const DUPLICATE_REFUND = 100;
@@ -25,8 +25,10 @@ export const RARITY_RATES: Record<Rarity, number> = { common: 0.6, rare: 0.32, l
 export const RARITY_NAMES: Record<Rarity, string> = { common: '일반', rare: '희귀', legend: '전설' };
 /** 순위별 코인(1~4등) */
 export const PLACE_COINS = [100, 70, 50, 30];
-export const MONSTER_COINS = 5;
+/** 전투에서 이길 때마다 */
 export const WIN_COINS = 5;
+/** 상대 팀을 탈락시킬 때마다 */
+export const KO_COINS = 10;
 
 export function newProfile(id: string, name: string, now: number): Profile {
   return {
@@ -104,9 +106,9 @@ export function summon(p: Profile, rand: number): ProfileResult {
   return { ok: true, profile: { ...p, coins, chars }, summoned: { id, duplicate } };
 }
 
-export interface MatchResult { place: number; monsters: number; wins: number }
+export interface MatchResult { place: number; wins: number; kos: number }
 export function matchCoins(r: MatchResult): number {
-  return (PLACE_COINS[r.place - 1] ?? 0) + r.monsters * MONSTER_COINS + r.wins * WIN_COINS;
+  return (PLACE_COINS[r.place - 1] ?? 0) + r.wins * WIN_COINS + r.kos * KO_COINS;
 }
 
 export function applyMatch(p: Profile, r: MatchResult): { profile: Profile; coins: number } {

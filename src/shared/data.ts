@@ -1,184 +1,179 @@
 /**
- * 게임 데이터: 캐릭터, 아이템 카드, 몬스터, 보드.
+ * 게임 데이터: 캐릭터, 아이템 카드, 발판(칸), 보드.
  * 서버와 클라이언트가 같이 쓴다(브라우저·Node 모두에서 돌아가는 순수 데이터).
  *
- * IP: NEXON REPLAY Lab Track, 붐힐마을(크레이지아케이드 캐릭터·아이템·몬스터).
+ * IP: NEXON REPLAY Lab Track, 붐힐마을(크레이지아케이드 캐릭터·아이템).
  * 이름은 붐힐마을 통합세계관(assets/ip/raw/boomhill/lore) 기준. 세계관에 없는 이름은 쓰지 않는다.
- * 다른 회사 게임(장르 참고작)의 이름·용어·칸 이름·캐릭터는 쓰지 않는다.
+ * 장르 참고작의 이름·용어·칸 이름·캐릭터·맵 배치는 쓰지 않는다(규칙 구조만 참고).
  */
 
-// ── 주사위 면 ──
-/** '3' = 공격 3, 's2' = 방어 2, '*' = 캐릭터 스킬 */
-export type Face = string;
-export interface ParsedFace { kind: 'atk' | 'def' | 'star'; value: number }
-export function parseFace(f: Face): ParsedFace {
-  if (f === '*') return { kind: 'star', value: 0 };
-  if (f.startsWith('s')) return { kind: 'def', value: Number(f.slice(1)) };
-  return { kind: 'atk', value: Number(f) };
-}
+// ── 속성(날씨) ──
+export const ELEMENTS = ['water', 'fire', 'wind', 'earth'] as const;
+export type Element = (typeof ELEMENTS)[number];
+export const ELEMENT_NAMES: Record<Element, string> = { water: '물', fire: '불', wind: '바람', earth: '흙' };
+/** 날씨 칸 이름 */
+export const WEATHER_NAMES: Record<Element, string> = { water: '비', fire: '뙤약볕', wind: '돌풍', earth: '흙바람' };
+/** 서로 약한 속성: 날씨가 상대 속성이면 전투 최종 값 -2 */
+export const ELEMENT_RIVAL: Record<Element, Element> = { water: 'fire', fire: 'water', wind: 'earth', earth: 'wind' };
 
 // ── 캐릭터 ──
 export const CHAR_IDS = ['dao', 'bazzi', 'dizni', 'marid', 'uni', 'kephi', 'sue', 'mos', 'ethi', 'lodumani'] as const;
 export type CharId = (typeof CHAR_IDS)[number];
 export type Rarity = 'common' | 'rare' | 'legend';
 
+/** 팀 자리: 0 공격(공격 주사위·공격력), 1 수비(방어 주사위), 2 작전(작전 보너스) */
+export const POSITIONS = ['공격', '수비', '작전'] as const;
+
+export interface SkillDef {
+  name: string;
+  desc: string;
+  /** 쓰는 데 드는 기술 게이지(%) */
+  cost: number;
+  /** turn: 내 차례에 굴리기 전 · battle: 전투 준비 때 */
+  when: 'turn' | 'battle';
+}
+
 export interface CharDef {
   id: CharId;
   name: string;
   rarity: Rarity;
-  /** 1레벨 체력 */
+  /** 1레벨 체력(팀 체력 = 세 명의 합) */
   hp: number;
-  /** 1레벨 주사위 6면 */
-  faces: Face[];
-  /** ★ 면이 나왔을 때 */
-  skill: { name: string; desc: string };
-  /** 팀의 첫 번째 칸(리더)일 때 */
-  leader: { name: string; desc: string };
+  /** 공격력: 우리 팀이 전투에서 이기면 상대 체력을 이만큼 깎는다(공격 자리 캐릭터 값) */
+  power: number;
+  /** 공격 주사위 수(공격 자리에서 내가 덤빌 때) */
+  atk: number;
+  /** 방어 주사위 수(수비 자리에서 상대가 덤빌 때) */
+  def: number;
+  /** 작전 보너스(작전 자리에서 공격·방어 최종 값에 더한다) */
+  wit: number;
+  el: Element;
+  skill: SkillDef;
   /** 소개 한 줄 (세계관 기준) */
   bio: string;
 }
 
 export const CHARACTERS: Record<CharId, CharDef> = {
   dao: {
-    id: 'dao', name: '다오', rarity: 'common', hp: 10, faces: ['1', '2', '3', '4', 's2', '*'],
-    skill: { name: '물풍선 한가득', desc: '공격 +4' },
-    leader: { name: '침착함', desc: '이동 주사위 1이 나오면 2칸 간다' },
+    id: 'dao', name: '다오', rarity: 'common', hp: 9, power: 8, atk: 2, def: 3, wit: 2, el: 'water',
+    skill: { name: '물풍선 한가득', desc: '이번 전투에서 주사위 2개 더', cost: 50, when: 'battle' },
     bio: '물풍선을 한꺼번에 많이 놓는 데 강하다',
   },
   bazzi: {
-    id: 'bazzi', name: '배찌', rarity: 'common', hp: 9, faces: ['1', '2', '2', '3', '4', '*'],
-    skill: { name: '기습', desc: '이번 배틀에서 상대 방어 무시' },
-    leader: { name: '날쌘 발', desc: '이동 주사위 6이 나오면 1칸 더' },
+    id: 'bazzi', name: '배찌', rarity: 'common', hp: 8, power: 8, atk: 3, def: 1, wit: 2, el: 'wind',
+    skill: { name: '날쌘 발', desc: '이번 이동 주사위 1개 더', cost: 40, when: 'turn' },
     bio: '발이 무척 빠르다',
   },
   dizni: {
-    id: 'dizni', name: '디지니', rarity: 'common', hp: 11, faces: ['1', '1', '2', '4', '5', '*'],
-    skill: { name: '괴력', desc: '공격 +5' },
-    leader: { name: '몬스터 사냥꾼', desc: '몬스터와 싸울 때 공격 +1' },
+    id: 'dizni', name: '디지니', rarity: 'common', hp: 10, power: 11, atk: 3, def: 2, wit: 1, el: 'earth',
+    skill: { name: '괴력', desc: '이번 전투 최종 값 +5', cost: 60, when: 'battle' },
     bio: '가끔 엄청난 괴력을 보인다',
   },
   marid: {
-    id: 'marid', name: '마리드', rarity: 'common', hp: 11, faces: ['s1', 's2', '2', '3', '3', '*'],
-    skill: { name: '응원', desc: '우리 팀 공격 주사위 하나마다 +1' },
-    leader: { name: '수집가', desc: '카드를 4장까지 들고, 카드를 얻을 때마다 1장 더' },
+    id: 'marid', name: '마리드', rarity: 'common', hp: 10, power: 6, atk: 1, def: 3, wit: 3, el: 'water',
+    skill: { name: '응원', desc: '이번 전투 주사위를 두 번 굴려 높은 쪽을 쓴다', cost: 40, when: 'battle' },
     bio: '친구의 힘을 믿고 일을 맡긴다',
   },
   uni: {
-    id: 'uni', name: '우니', rarity: 'rare', hp: 9, faces: ['2', '2', '3', '3', 's2', '*'],
-    skill: { name: '반짝 회복', desc: '체력 3 회복' },
-    leader: { name: '인기 스타', desc: '신발 카드 2장을 들고 출발' },
+    id: 'uni', name: '우니', rarity: 'rare', hp: 9, power: 7, atk: 2, def: 2, wit: 4, el: 'fire',
+    skill: { name: '반짝 회복', desc: '팀 체력 10 회복', cost: 50, when: 'turn' },
     bio: '귀여운 외모로 인기를 독차지한다',
   },
   kephi: {
-    id: 'kephi', name: '케피', rarity: 'rare', hp: 13, faces: ['s1', 's2', 's3', '1', '2', '*'],
-    skill: { name: '철벽', desc: '방어 +5' },
-    leader: { name: '우직함', desc: '바나나에 미끄러지지 않는다' },
+    id: 'kephi', name: '케피', rarity: 'rare', hp: 12, power: 6, atk: 1, def: 4, wit: 1, el: 'earth',
+    skill: { name: '철벽', desc: '이번 전투에서 져도 피해와 밀려남이 없다', cost: 50, when: 'battle' },
     bio: '겁이 많지만 우직하다',
   },
   sue: {
-    id: 'sue', name: '수', rarity: 'rare', hp: 10, faces: ['1', '2', 's1', 's2', '3', '*'],
-    skill: { name: '토닥토닥', desc: '체력 4 회복' },
-    leader: { name: '보살핌', desc: '쉼터를 지날 때마다 체력 30% 회복, 카드 1장' },
+    id: 'sue', name: '수', rarity: 'rare', hp: 9, power: 7, atk: 2, def: 3, wit: 3, el: 'water',
+    skill: { name: '토닥토닥', desc: '팀 체력 6 회복, 카드 1장', cost: 40, when: 'turn' },
     bio: '누구에게나 존댓말을 쓰는 울보',
   },
   mos: {
-    id: 'mos', name: '모스', rarity: 'rare', hp: 10, faces: ['1', '2', '3', '3', 's2', '*'],
-    skill: { name: '로켓 신발', desc: '공격 +2, 다음 이동 +2' },
-    leader: { name: '발명가', desc: '물살 칸에서 1칸 더 간다' },
+    id: 'mos', name: '모스', rarity: 'rare', hp: 9, power: 10, atk: 3, def: 2, wit: 2, el: 'wind',
+    skill: { name: '로켓 신발', desc: '이번 이동 +4칸', cost: 60, when: 'turn' },
     bio: '기발한 생각으로 늘 무언가를 만든다',
   },
   ethi: {
-    id: 'ethi', name: '에띠', rarity: 'legend', hp: 10, faces: ['2', '2', '3', '3', '4', '*'],
-    skill: { name: '물줄기 저격', desc: '공격 +2, 상대 카드 1장을 터뜨린다' },
-    leader: { name: '물폭탄 기술자', desc: '상대의 물풍선 함정에 갇히지 않는다' },
+    id: 'ethi', name: '에띠', rarity: 'legend', hp: 10, power: 11, atk: 4, def: 2, wit: 2, el: 'fire',
+    skill: { name: '물줄기 저격', desc: '이번 전투에서 상대 주사위 중 높은 2개를 1로', cost: 70, when: 'battle' },
     bio: '붐힐마을 최고의 물폭탄 기술자',
   },
   lodumani: {
-    id: 'lodumani', name: '로두마니', rarity: 'legend', hp: 13, faces: ['2', '3', '3', '4', 's2', '*'],
-    skill: { name: '약탈', desc: '공격 +3, 이기면 카드 1장 더 뺏는다' },
-    leader: { name: '해적 두목', desc: '배틀에서 이기면 상대를 2칸 밀어낸다' },
+    id: 'lodumani', name: '로두마니', rarity: 'legend', hp: 12, power: 12, atk: 4, def: 3, wit: 1, el: 'earth',
+    skill: { name: '약탈', desc: '이번 전투에서 이기면 피해 +4, 상대 카드 2장을 뺏는다', cost: 60, when: 'battle' },
     bio: '로두마니 해적단의 우두머리',
   },
 };
 
 export const MAX_LEVEL = 10;
 
-/** 레벨 반영 능력치: 레벨마다 체력 +1, 5·9레벨에 가장 낮은 공격 면 +1 */
-export function charStats(id: CharId, level: number): { hp: number; faces: Face[] } {
-  const def = CHARACTERS[id];
+export interface CharStats { hp: number; power: number; atk: number; def: number; wit: number }
+
+/** 레벨 반영 능력치: 레벨마다 체력 +1, 4·7·10레벨 공격력 +1, 5·9레벨 작전 +1. 주사위 수는 그대로 */
+export function charStats(id: CharId, level: number): CharStats {
+  const d = CHARACTERS[id];
   const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
-  const faces = [...def.faces];
-  const ups = (lv >= 5 ? 1 : 0) + (lv >= 9 ? 1 : 0);
-  for (let u = 0; u < ups; u++) {
-    let best = -1;
-    for (let i = 0; i < faces.length; i++) {
-      const f = parseFace(faces[i]);
-      if (f.kind !== 'atk') continue;
-      if (best < 0 || f.value < parseFace(faces[best]).value) best = i;
-    }
-    if (best >= 0) faces[best] = String(parseFace(faces[best]).value + 1);
-  }
-  return { hp: def.hp + (lv - 1), faces };
+  const power = d.power + [4, 7, 10].filter((l) => lv >= l).length;
+  const wit = d.wit + [5, 9].filter((l) => lv >= l).length;
+  return { hp: d.hp + (lv - 1), power, atk: d.atk, def: d.def, wit };
+}
+
+/** 레벨업으로 오르는 것(화면 표시용) */
+export function levelGain(next: number): string {
+  const bits = ['체력 +1'];
+  if ([4, 7, 10].includes(next)) bits.push('공격력 +1');
+  if ([5, 9].includes(next)) bits.push('작전 +1');
+  return bits.join(', ');
 }
 
 // ── 아이템 카드 (크레이지아케이드 아이템) ──
-export const ITEM_IDS = ['shoe', 'balloon', 'dart', 'banana', 'needle', 'shield', 'ginseng'] as const;
+export const ITEM_IDS = ['shoe', 'turtle', 'balloon', 'banana', 'ginseng', 'owl', 'potion', 'shield', 'devil', 'star', 'needle'] as const;
 export type ItemId = (typeof ITEM_IDS)[number];
 export interface ItemDef {
   id: ItemId;
   name: string;
   desc: string;
-  /** true면 직접 쓰지 않고 필요할 때 저절로 쓰인다 */
-  auto: boolean;
-  /** 아이템 칸에서 나올 가중치 */
+  /** turn: 내 차례에 굴리기 전 · battle: 전투 준비 때 · auto: 필요할 때 저절로 */
+  use: 'turn' | 'battle' | 'auto';
+  /** 카드를 얻을 때 나올 가중치 */
   weight: number;
 }
 export const ITEMS: Record<ItemId, ItemDef> = {
-  shoe: { id: 'shoe', name: '신발', desc: '이번 이동 +3칸', auto: false, weight: 3 },
-  balloon: { id: 'balloon', name: '물풍선', desc: '지금 칸에 함정을 놓는다. 지나가는 상대는 1턴 갇힌다', auto: false, weight: 3 },
-  dart: { id: 'dart', name: '다트', desc: '앞쪽 8칸 안의 가장 가까운 상대에게 피해 4', auto: false, weight: 2 },
-  banana: { id: 'banana', name: '바나나', desc: '가장 앞선 상대를 2칸 뒤로 미끄러뜨린다', auto: false, weight: 2 },
-  needle: { id: 'needle', name: '바늘', desc: '물풍선에 갇히면 저절로 터뜨리고 빠져나온다', auto: true, weight: 2 },
-  shield: { id: 'shield', name: '방패', desc: '배틀에서 받는 피해를 한 번 막는다(저절로)', auto: true, weight: 2 },
-  ginseng: { id: 'ginseng', name: '산삼', desc: '체력 8 회복', auto: false, weight: 2 },
+  shoe: { id: 'shoe', name: '신발', desc: '이번 이동 주사위 1개 더', use: 'turn', weight: 3 },
+  turtle: { id: 'turtle', name: '거북', desc: '가장 앞선 상대의 다음 이동 주사위가 1~3만 나온다', use: 'turn', weight: 2 },
+  balloon: { id: 'balloon', name: '물풍선', desc: '지금 칸에 함정을 놓는다. 밟거나 지나가는 상대는 멈추고 1턴 갇힌다', use: 'turn', weight: 2 },
+  banana: { id: 'banana', name: '바나나', desc: '가장 앞선 상대를 3칸 뒤로 미끄러뜨린다', use: 'turn', weight: 2 },
+  ginseng: { id: 'ginseng', name: '산삼', desc: '팀 체력 10 회복', use: 'turn', weight: 2 },
+  owl: { id: 'owl', name: '부엉이', desc: '3턴 동안 상대와 전투하지 않는다', use: 'turn', weight: 1 },
+  potion: { id: 'potion', name: '물줄기', desc: '전투 때 쓴다. 이번 전투 주사위 1개 더', use: 'battle', weight: 3 },
+  shield: { id: 'shield', name: '방패', desc: '전투 때 쓴다. 지더라도 피해를 받지 않는다(밀려나기는 그대로)', use: 'battle', weight: 2 },
+  devil: { id: 'devil', name: '악마', desc: '전투 때 쓴다. 양쪽 최종 값을 맞바꾼다', use: 'battle', weight: 1 },
+  star: { id: 'star', name: '슈퍼스타', desc: '전투 때 쓴다. 내 주사위 중 낮은 2개를 6으로', use: 'battle', weight: 1 },
+  needle: { id: 'needle', name: '바늘', desc: '물풍선 함정·감옥에 갇히면 저절로 터뜨리고 빠져나온다', use: 'auto', weight: 2 },
 };
-export const HAND_MAX = 3;
-/** 마리드가 리더면 4장 */
-export const handMax = (leader: CharId) => (leader === 'marid' ? 4 : HAND_MAX);
+export const HAND_START = 3;
+export const HAND_MAX = 5;
 
-// ── 몬스터 (붐힐마을 세계관의 몬스터) ──
-export interface MonsterDef {
-  id: string;
-  name: string;
-  /** scripts/boomhill/build_assets.py MONSTERS 키 */
-  sprite: string;
-  hp: number;
-  faces: Face[];
-  dice: number;
-}
-export const MONSTERS: Record<string, MonsterDef> = {
-  octopusPirate: { id: 'octopusPirate', name: '문어해적단', sprite: 'SM00', hp: 5, faces: ['0', '1', '1', '2', '2', '3'], dice: 2 },
-  forestFriend: { id: 'forestFriend', name: '숲 몬스터', sprite: 'SM05', hp: 6, faces: ['0', '1', '2', '2', '3', '3'], dice: 2 },
-  golem: { id: 'golem', name: '대왕골렘', sprite: 'BM07', hp: 9, faces: ['1', '2', '2', '3', '4', '5'], dice: 2 },
-  sealSoldier: { id: 'sealSoldier', name: '황제물개 군단', sprite: 'SM09', hp: 7, faces: ['1', '1', '2', '3', '3', '4'], dice: 2 },
-  seal: { id: 'seal', name: '황제물개', sprite: 'BM02', hp: 10, faces: ['1', '2', '3', '3', '4', '5'], dice: 2 },
-  monkey: { id: 'monkey', name: '사막원숭이', sprite: 'S2_MONKEY', hp: 8, faces: ['1', '2', '2', '3', '4', '4'], dice: 2 },
-};
-
-// ── 보드 ──
+// ── 발판 ──
 export type TileType =
-  | 'start' | 'goal' | 'plain' | 'item' | 'monster' | 'gate'
-  | 'boost' | 'slip' | 'heal' | 'checkpoint' | 'dice' | 'water';
+  | 'start' | 'goal' | 'plain' | 'item' | 'bless' | 'curse' | 'boost' | 'jail' | 'warp'
+  | 'fate' | 'gauge' | 'lucky' | 'unlucky' | 'weather' | 'arena' | 'joker';
 
 export interface Tile {
   id: number;
   x: number;
   y: number;
   type: TileType;
-  /** 갈 수 있는 다음 칸. 갈림길이면 [본길, 지름길] 순서 */
+  /** 갈 수 있는 다음 칸. 갈림길이면 여러 개 */
   next: number[];
-  /** monster·gate 칸의 몬스터 */
-  monster?: string;
+  /** boost: 더 가는 칸 수 */
+  n?: number;
+  /** warp: 이어진 칸, 같은 짝 표시(A, B…) */
+  pair?: number;
+  label?: string;
+  /** weather: 바꾸는 날씨 */
+  el?: Element;
 }
 export interface Board {
   id: string;
@@ -190,16 +185,23 @@ export interface Board {
   goal: number;
   /** 칸별 골까지 최소 칸 수 */
   dist: number[];
+  /** 칸별 출발점에서 그 칸까지의 길(출발점 포함). 순간이동한 뒤 '지나온 길'로 쓴다 */
+  route: number[][];
 }
 
 export const TILE_NAMES: Record<TileType, string> = {
-  start: '출발', goal: '골', plain: '길', item: '아이템', monster: '몬스터', gate: '지름길 문지기',
-  boost: '물살', slip: '바나나 길', heal: '분수', checkpoint: '쉼터', dice: '한 번 더', water: '물웅덩이',
+  start: '출발', goal: '골', plain: '길', item: '선물 상자', bless: '요정의 축복', curse: '심술 칸',
+  boost: '물살', jail: '물풍선 감옥', warp: '비밀 통로', fate: '운명의 주사위', gauge: '별가루',
+  lucky: '행운', unlucky: '먹구름', weather: '날씨', arena: '결투장', joker: '깜짝 칸',
 };
 
+/** 깜짝 칸이 흉내 내는 발판 */
+export const JOKER_POOL: TileType[] = ['item', 'bless', 'curse', 'gauge', 'lucky', 'unlucky', 'jail', 'fate'];
+
 /**
- * 붐힐마을 한 바퀴: 9×13 칸 위를 지그재그로 올라가는 길.
- * 두 군데 갈림길(4,8)·(4,4)에서 문지기 몬스터를 이기면 9칸을 건너뛰는 지름길로 간다.
+ * 붐힐마을 한 바퀴: 9×13 칸 위를 지그재그로 올라가는 길(본길 68칸).
+ * 두 군데 갈림길(4,8)·(4,4)은 길이가 같고, 지나는 발판이 다르다.
+ * 비밀 통로 두 쌍은 양쪽으로 이어진다(앞쪽 칸에 멈추면 뒤로 돌아간다).
  */
 function buildVillageBoard(): Board {
   const cols = 9;
@@ -212,33 +214,51 @@ function buildVillageBoard(): Board {
     if (i < rowsY.length - 1) coords.push([i % 2 === 0 ? cols - 1 : 0, y - 1]);
   });
 
-  const special: Record<string, TileType> = {
-    '0,12': 'start', '2,12': 'item', '4,12': 'monster', '6,12': 'boost', '8,11': 'water',
-    '8,10': 'checkpoint', '6,10': 'item', '4,10': 'monster', '3,10': 'slip', '1,10': 'dice', '0,9': 'heal',
-    '0,8': 'checkpoint', '2,8': 'item', '6,8': 'monster', '7,8': 'boost', '8,7': 'item',
-    '8,6': 'checkpoint', '7,6': 'slip', '5,6': 'monster', '2,6': 'item', '1,6': 'water', '0,5': 'heal',
-    '0,4': 'checkpoint', '2,4': 'monster', '3,4': 'item', '5,4': 'dice', '6,4': 'monster', '7,4': 'item', '8,3': 'boost',
-    '8,2': 'checkpoint', '7,2': 'slip', '6,2': 'monster', '3,2': 'item', '1,2': 'monster', '0,1': 'heal',
-    '0,0': 'checkpoint', '2,0': 'item', '3,0': 'slip', '5,0': 'monster', '6,0': 'water', '7,0': 'dice', '8,0': 'goal',
+  type Spec = TileType | [TileType, Partial<Tile>];
+  const special: Record<string, Spec> = {
+    '0,12': 'start', '2,12': 'item', '4,12': 'lucky', '6,12': ['boost', { n: 3 }], '7,12': 'item',
+    '8,11': ['weather', { el: 'water' }],
+    '7,10': 'item', '6,10': 'gauge', '4,10': 'jail', '3,10': ['warp', { label: 'A' }], '1,10': 'item', '0,10': 'unlucky',
+    '0,9': 'arena',
+    '1,8': 'item', '2,8': 'bless', '3,8': 'unlucky', '5,8': 'item', '6,8': 'joker', '7,8': ['boost', { n: 3 }],
+    '8,6': ['weather', { el: 'fire' }], '7,6': 'item', '5,6': 'curse', '3,6': 'item', '2,6': 'gauge', '1,6': ['warp', { label: 'B' }],
+    '0,5': 'lucky',
+    '0,4': 'item', '2,4': 'arena', '3,4': 'unlucky', '5,4': 'item', '7,4': ['boost', { n: 4 }],
+    '8,3': ['weather', { el: 'wind' }],
+    '8,2': 'item', '7,2': 'jail', '5,2': 'gauge', '4,2': 'item', '3,2': 'curse', '1,2': ['boost', { n: 3 }],
+    '0,1': ['weather', { el: 'earth' }],
+    '0,0': 'item', '2,0': 'fate', '3,0': 'joker', '5,0': 'arena', '6,0': 'unlucky', '7,0': 'item', '8,0': 'goal',
   };
-  const monsterFor = (y: number) => (y >= 10 ? 'octopusPirate' : y >= 6 ? 'forestFriend' : y >= 2 ? 'sealSoldier' : 'monkey');
+  // 갈림길의 다른 길(한 줄 위, 길이는 본길과 같다)
+  const branches: { fork: [number, number]; merge: [number, number]; cells: [number, number, Spec][] }[] = [
+    { fork: [4, 8], merge: [8, 7], cells: [[4, 7, 'fate'], [5, 7, 'bless'], [6, 7, ['warp', { label: 'A' }]], [7, 7, 'gauge']] },
+    { fork: [4, 4], merge: [8, 3], cells: [[4, 3, 'bless'], [5, 3, 'fate'], [6, 3, 'joker'], [7, 3, ['warp', { label: 'B' }]]] },
+  ];
 
-  const tiles: Tile[] = coords.map(([x, y], id) => {
-    const type = special[`${x},${y}`] ?? 'plain';
-    const t: Tile = { id, x, y, type, next: id + 1 < coords.length ? [id + 1] : [] };
-    if (type === 'monster') t.monster = monsterFor(y);
-    return t;
-  });
+  const make = (id: number, x: number, y: number, spec: Spec | undefined): Tile => {
+    const [type, extra] = typeof spec === 'string' ? [spec, {}] : spec ? spec : ['plain' as TileType, {}];
+    return { id, x, y, type, next: [], ...extra };
+  };
+  const tiles: Tile[] = coords.map(([x, y], id) => make(id, x, y, special[`${x},${y}`]));
+  tiles.forEach((t, id) => { if (id + 1 < coords.length) t.next = [id + 1]; });
   const at = (x: number, y: number) => tiles.find((t) => t.x === x && t.y === y)!;
 
-  // 지름길: (4,8)→(4,7)→(4,6), (4,4)→(4,3)→(4,2)
-  for (const [fy, gate] of [[8, 'golem'], [4, 'seal']] as const) {
-    const fork = at(4, fy);
-    const merge = at(4, fy - 2);
-    const g: Tile = { id: tiles.length, x: 4, y: fy - 1, type: 'gate', next: [merge.id], monster: gate };
-    tiles.push(g);
-    fork.next = [fork.next[0], g.id];
+  for (const br of branches) {
+    const fork = at(...br.fork);
+    const merge = at(...br.merge);
+    let prev = fork;
+    for (const [x, y, spec] of br.cells) {
+      const t = make(tiles.length, x, y, spec);
+      tiles.push(t);
+      prev.next.push(t.id);
+      prev = t;
+    }
+    prev.next = [merge.id];
   }
+
+  // 비밀 통로 짝 잇기
+  const warps = tiles.filter((t) => t.type === 'warp');
+  for (const w of warps) w.pair = warps.find((o) => o !== w && o.label === w.label)!.id;
 
   const start = at(0, 12).id;
   const goal = at(8, 0).id;
@@ -254,7 +274,17 @@ function buildVillageBoard(): Board {
       if (dist[p] === Infinity) { dist[p] = dist[c] + 1; queue.push(p); }
     }
   }
-  return { id: 'village', name: '붐힐마을 한 바퀴', cols, rows, tiles, start, goal, dist };
+  // 출발점에서 각 칸까지의 길(BFS, 본길 우선)
+  const route: number[][] = tiles.map(() => []);
+  route[start] = [start];
+  const q2 = [start];
+  while (q2.length) {
+    const c = q2.shift()!;
+    for (const n of tiles[c].next) {
+      if (!route[n].length) { route[n] = [...route[c], n]; q2.push(n); }
+    }
+  }
+  return { id: 'village', name: '붐힐마을 한 바퀴', cols, rows, tiles, start, goal, dist, route };
 }
 
 export const BOARDS: Record<string, Board> = { village: buildVillageBoard() };

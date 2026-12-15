@@ -2,11 +2,11 @@
  * 서버 없이 기기 안에서 돌리는 연습 판(봇 3명, 보상 없음).
  * 서버(server/game-server.ts)와 같은 메시지를 내보내서 판 화면은 온라인과 똑같이 쓴다.
  */
-import { botAction } from '../shared/ai.ts';
+import { botAction, fallbackAction } from '../shared/ai.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../shared/match.ts';
-import { TURN_SECONDS, animMs, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { BATTLE_SECONDS, TURN_SECONDS, animMs, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
-import { act, createGame, eventFor, viewFor, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
+import { act, createGame, eventFor, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
 
 const BOT_THINK_MS = 700;
 const rand = (n: number) => Math.floor(Math.random() * n);
@@ -20,6 +20,7 @@ export class LocalMatch {
   private readonly emit: (m: ServerMsg) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private deadlineAt = 0;
+  private deadlineKey: string | null = null;
   private ended = false;
 
   constructor(profile: Profile, emit: (m: ServerMsg) => void) {
@@ -28,10 +29,11 @@ export class LocalMatch {
     const mine = teamOf(profile);
     const level = averageLevel([mine]);
     const used = new Set([profile.name]);
+    const leads = new Set([mine[0].id]);
     const order = shuffle<boolean>([true, false, false, false], rand);
     this.seats = order.map((me, seat) => {
       if (me) return { seat, name: profile.name, bot: false, connected: true, team: mine };
-      const team = botTeam(level, rand);
+      const team = botTeam(level, rand, leads);
       return { seat, name: botName(team, used), bot: true, connected: true, team };
     });
     this.seat = order.indexOf(true);
@@ -71,28 +73,40 @@ export class LocalMatch {
     return this.deadlineAt ? Math.max(0, this.deadlineAt - Date.now()) : 0;
   }
 
+  /** 봇 자리는 잠시 뒤, 내 자리는 제한 시간이 지나면 봇이 둔다. 전투 준비는 두 자리가 함께 기다린다 */
   private schedule(animDelay: number): void {
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     if (this.ended) return;
-    const turn = this.state.turn;
-    if (turn !== this.seat) {
-      this.deadlineAt = 0;
-      this.timer = setTimeout(() => this.auto(), animDelay + BOT_THINK_MS);
-    } else {
-      this.deadlineAt = Date.now() + animDelay + TURN_SECONDS * 1000;
-      this.timer = setTimeout(() => this.auto(), animDelay + TURN_SECONDS * 1000);
+    const waiting = waitingSeats(this.state);
+    const mine = waiting.includes(this.seat);
+    const bots = waiting.some((s) => s !== this.seat);
+    const st = this.state;
+    const key = st.phase === 'battle' && st.battle ? `battle:${st.battle.id}` : null;
+    if (!mine) { this.deadlineAt = 0; this.deadlineKey = null; }
+    else if (!key || key !== this.deadlineKey || !this.deadlineAt) {
+      this.deadlineAt = Date.now() + animDelay + (key ? BATTLE_SECONDS : TURN_SECONDS) * 1000;
+      this.deadlineKey = key;
     }
+    const botAt = bots ? Date.now() + animDelay + BOT_THINK_MS : Infinity;
+    const at = Math.min(botAt, mine ? this.deadlineAt : Infinity);
+    if (at === Infinity) return;
+    this.timer = setTimeout(() => this.auto(), Math.max(0, at - Date.now()));
   }
 
   private auto(): void {
     if (this.ended) return;
-    this.apply(this.state.turn, botAction(this.state, this.state.turn));
+    const waiting = waitingSeats(this.state);
+    const seat = waiting.find((s) => s !== this.seat) ?? (Date.now() >= this.deadlineAt - 20 ? waiting[0] : undefined);
+    if (seat === undefined) { this.schedule(0); return; }
+    this.apply(seat, botAction(this.state, seat), true);
   }
 
-  private apply(seat: number, a: Action): string | null {
+  private apply(seat: number, a: Action, auto = false): string | null {
     const r = act(this.state, seat, a);
     if (!r.ok) {
-      if (seat !== this.seat) this.apply(seat, this.state.phase === 'branch' ? { t: 'branch', choice: 0 } : { t: 'roll' });
+      const fb = fallbackAction(this.state);
+      if (auto && JSON.stringify(fb) !== JSON.stringify(a)) this.apply(seat, fb, true);
       return r.error;
     }
     if (this.state.phase === 'ended') {

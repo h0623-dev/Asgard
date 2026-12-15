@@ -7,7 +7,7 @@ import type { Profile } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
@@ -44,6 +44,8 @@ export type ServerMsg =
 
 /** 행동 제한 시간(초) */
 export const TURN_SECONDS = 15;
+/** 전투 준비(카드·기술 고르기) 제한 시간(초) */
+export const BATTLE_SECONDS = 8;
 /** 빠른 대전: 사람을 기다리는 최대 시간(초). 지나면 빈자리를 봇으로 채운다 */
 export const QUEUE_SECONDS = 12;
 
@@ -55,15 +57,19 @@ export function animMs(events: GameEvent[]): number {
   let ms = 0;
   for (const e of events) {
     switch (e.e) {
-      case 'roll': ms += 900; break;
+      case 'roll': ms += 1000; break;
       case 'move': ms += 180 * e.path.length; break;
       case 'push': ms += 150 * e.path.length + 300; break;
-      case 'battle': ms += 2200; break;
-      case 'ko': ms += 1000; break;
-      case 'trap': ms += 700; break;
-      case 'item': ms += 700; break;
-      case 'draw': case 'steal': case 'burn': ms += 400; break;
-      case 'boost': case 'tile': ms += 300; break;
+      case 'jump': ms += 900; break;
+      case 'clash': ms += 1000; break;
+      case 'battle': ms += 3600; break;
+      case 'out': ms += 1300; break;
+      case 'fate': case 'escape': ms += 1300; break;
+      case 'jail': case 'trap': case 'item': case 'joker': ms += 700; break;
+      case 'skill': ms += 900; break;
+      case 'tile': ms += 450; break;
+      case 'draw': case 'steal': ms += 400; break;
+      case 'boost': case 'pass': ms += 300; break;
       case 'skip': ms += 600; break;
       case 'finish': case 'end': ms += 800; break;
       default: break;

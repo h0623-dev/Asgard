@@ -2,7 +2,7 @@
  * 판 만들기 도우미: 빈자리 봇 팀·이름, 자리 섞기.
  * 서버(온라인 판)와 클라이언트(오프라인 연습)가 같이 쓴다. 난수 함수는 부르는 쪽이 넘긴다.
  */
-import { CHARACTERS, CHAR_IDS } from './data.ts';
+import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
 import type { TeamMember } from './rules.ts';
 
 /** 0 이상 n 미만 정수 */
@@ -23,11 +23,18 @@ export function averageLevel(teams: TeamMember[][]): number {
   return Math.max(1, Math.round(avg));
 }
 
-/** 서로 다른 캐릭터 3명으로 된 봇 팀 */
-export function botTeam(level: number, randInt: RandInt): TeamMember[] {
-  const pool = [...CHAR_IDS];
-  const team: TeamMember[] = [];
+/**
+ * 서로 다른 캐릭터 3명으로 된 봇 팀.
+ * leads: 이미 다른 팀의 공격 자리(말)인 캐릭터. 겹치지 않게 고르고, 고른 것을 더한다.
+ */
+export function botTeam(level: number, randInt: RandInt, leads?: Set<CharId>): TeamMember[] {
+  const pool: CharId[] = [...CHAR_IDS];
+  const free = pool.filter((id) => !leads?.has(id));
+  const lead = (free.length ? free : pool)[randInt((free.length ? free : pool).length)];
+  pool.splice(pool.indexOf(lead), 1);
+  const team: TeamMember[] = [{ id: lead, level }];
   while (team.length < 3) team.push({ id: pool.splice(randInt(pool.length), 1)[0], level });
+  leads?.add(lead);
   return team;
 }
 

@@ -6,26 +6,30 @@
  * - 방 만들기: 4글자 코드로 친구 초대, 방장이 시작(빈자리는 봇)
  * - 연습: 봇 3명과 바로 시작(보상 절반)
  * - 판 진행: 모든 주사위·규칙은 서버가 처리, 행동 제한 시간이 지나면 봇이 대신 둔다
+ *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket, WebSocketServer } from 'ws';
-import { botAction } from '../src/shared/ai.ts';
+import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { CHAR_IDS, type CharId } from '../src/shared/data.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, setTeam, summon, teamOf, validName, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import {
-  EMOTES, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
+  BATTLE_SECONDS, EMOTES, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
   type ClientMsg, type SeatInfo, type ServerMsg,
 } from '../src/shared/protocol.ts';
-import { act, createGame, eventFor, viewFor, type Action, type GameEvent, type GameState, type TeamMember } from '../src/shared/rules.ts';
+import {
+  act, createGame, eventFor, viewFor, waitingSeats, type Action, type GameEvent, type GameState, type Pick, type TeamMember,
+} from '../src/shared/rules.ts';
 import type { ProfileStore } from './store.ts';
 
 export interface ServerOptions {
   store: ProfileStore;
   turnSeconds?: number;
+  battleSeconds?: number;
   queueSeconds?: number;
   /** 애니메이션 대기 배율(테스트는 0) */
   animScale?: number;
@@ -56,12 +60,38 @@ interface Match {
   practice: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   deadlineAt: number;
+  /** 같은 전투 준비 동안은 제한 시간을 다시 세지 않는다 */
+  deadlineKey: string | null;
   ended: boolean;
 }
 
 interface Room { code: string; host: Session; members: Session[] }
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** 클라이언트가 보낸 행동을 검사해 정해진 모양으로만 받는다 */
+function parseAction(a: unknown): Action | null {
+  if (!a || typeof a !== 'object') return null;
+  const x = a as Record<string, unknown>;
+  const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
+  switch (x.t) {
+    case 'roll': return { t: 'roll' };
+    case 'item': return int(x.slot) === null ? null : { t: 'item', slot: x.slot as number };
+    case 'skill': return int(x.idx) === null ? null : { t: 'skill', idx: x.idx as number };
+    case 'branch': return int(x.choice) === null ? null : { t: 'branch', choice: x.choice as number };
+    case 'challenge': return typeof x.fight === 'boolean' ? { t: 'challenge', fight: x.fight } : null;
+    case 'battle': {
+      const p = x.pick as Record<string, unknown> | undefined;
+      if (!p || typeof p !== 'object') return null;
+      let pick: Pick | null = null;
+      if (p.k === 'none') pick = { k: 'none' };
+      else if (p.k === 'card' && int(p.slot) !== null) pick = { k: 'card', slot: p.slot as number };
+      else if (p.k === 'skill' && int(p.idx) !== null) pick = { k: 'skill', idx: p.idx as number };
+      return pick ? { t: 'battle', pick } : null;
+    }
+    default: return null;
+  }
+}
 const isCharId = (x: unknown): x is CharId => typeof x === 'string' && (CHAR_IDS as readonly string[]).includes(x);
 
 export class GameServer {
@@ -76,6 +106,7 @@ export class GameServer {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private readonly store: ProfileStore;
   private readonly turnMs: number;
+  private readonly battleMs: number;
   private readonly queueMs: number;
   private readonly animScale: number;
   private readonly botThinkMs: number;
@@ -84,6 +115,7 @@ export class GameServer {
   constructor(opts: ServerOptions) {
     this.store = opts.store;
     this.turnMs = (opts.turnSeconds ?? TURN_SECONDS) * 1000;
+    this.battleMs = (opts.battleSeconds ?? BATTLE_SECONDS) * 1000;
     this.queueMs = (opts.queueSeconds ?? QUEUE_SECONDS) * 1000;
     this.animScale = opts.animScale ?? 1;
     this.botThinkMs = opts.botThinkMs ?? 700;
@@ -219,7 +251,7 @@ export class GameServer {
         rt.session = null;
         rt.connected = false;
         this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
-        if (m.state.turn === s.seat) this.schedule(m, 0);
+        if (waitingSeats(m.state).includes(s.seat)) this.schedule(m, 0);
       }
     }
     s.match = null;
@@ -321,7 +353,7 @@ export class GameServer {
       if (rt.profileId) this.active.delete(rt.profileId);
       rt.profileId = null;
       this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
-      if (m.state.turn === s.seat) this.schedule(m, 0);
+      if (waitingSeats(m.state).includes(s.seat)) this.schedule(m, 0);
     }
     s.match = null;
     s.seat = -1;
@@ -335,13 +367,14 @@ export class GameServer {
     // 자리 순서는 무작위(먼저 굴리는 이점이 한 사람에게 몰리지 않게)
     const order = shuffle<Session | null>([...humans, ...Array(4 - humans.length).fill(null)], rand);
     const usedNames = new Set<string>();
+    const leads = new Set(humans.map((h) => teamOf(h.profile!)[0].id));
     const seats: SeatRt[] = order.map((h) => {
       if (h) return { session: h, profileId: h.profile!.id, name: h.profile!.name, bot: false, connected: true, team: teamOf(h.profile!) };
-      const team = botTeam(level, rand);
+      const team = botTeam(level, rand, leads);
       return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team };
     });
     const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31));
-    const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, timer: null, deadlineAt: 0, ended: false };
+    const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, timer: null, deadlineAt: 0, deadlineKey: null, ended: false };
     this.matches.set(m.id, m);
     seats.forEach((r, seat) => {
       if (!r.session) return;
@@ -371,7 +404,7 @@ export class GameServer {
     s.seat = seat;
     this.sendStart(s, m);
     this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
-    if (m.state.turn === seat) this.schedule(m, 0);
+    if (waitingSeats(m.state).includes(seat)) this.schedule(m, 0);
   }
 
   private seatInfo(m: Match): SeatInfo[] {
@@ -386,50 +419,61 @@ export class GameServer {
     return m.seats.some((r) => !r.bot && r.connected);
   }
 
-  /** 다음 행동 예약: 사람이면 제한 시간 뒤 대신 두기, 봇·끊긴 자리면 잠시 뒤 봇이 둔다 */
+  /**
+   * 다음 행동 예약. 기다리는 자리 중 봇·끊긴 자리는 잠시 뒤 봇이 두고,
+   * 사람은 제한 시간이 지나면 봇이 대신 둔다. 전투 준비는 두 자리가 함께 기다린다.
+   */
   private schedule(m: Match, animDelayMs: number): void {
     if (m.timer) clearTimeout(m.timer);
     m.timer = null;
     if (m.ended) return;
     const online = this.humansOnline(m);
     const wait = online ? animDelayMs * this.animScale : 0;
-    const rt = m.seats[m.state.turn];
-    if (rt.bot || !rt.connected) {
-      m.deadlineAt = 0;
-      m.timer = setTimeout(() => this.autoAct(m), online ? wait + this.botThinkMs * this.animScale : 0);
-    } else {
-      m.deadlineAt = Date.now() + wait + this.turnMs;
-      m.timer = setTimeout(() => this.autoAct(m), wait + this.turnMs);
+    const waiting = waitingSeats(m.state);
+    const auto = (seat: number) => m.seats[seat].bot || !m.seats[seat].connected;
+    const humans = waiting.filter((seat) => !auto(seat));
+    const bots = waiting.filter(auto);
+    const st = m.state;
+    const key = st.phase === 'battle' && st.battle ? `battle:${st.battle.id}` : null;
+    if (!humans.length) { m.deadlineAt = 0; m.deadlineKey = null; }
+    else if (!key || key !== m.deadlineKey || !m.deadlineAt) {
+      m.deadlineAt = Date.now() + wait + (key ? this.battleMs : this.turnMs);
+      m.deadlineKey = key;
     }
+    const botAt = bots.length ? Date.now() + (online ? wait + this.botThinkMs * this.animScale : 0) : Infinity;
+    const at = Math.min(botAt, humans.length ? m.deadlineAt : Infinity);
+    if (at === Infinity) return;
+    m.timer = setTimeout(() => this.tick(m), Math.max(0, at - Date.now()));
   }
 
-  private autoAct(m: Match): void {
+  /** 예약된 때가 됨: 봇이 먼저, 사람은 제한 시간이 지났을 때만 대신 둔다 */
+  private tick(m: Match): void {
     if (m.ended) return;
-    const seat = m.state.turn;
-    this.apply(m, seat, botAction(m.state, seat));
+    const waiting = waitingSeats(m.state);
+    const auto = (seat: number) => m.seats[seat].bot || !m.seats[seat].connected;
+    const seat = waiting.find(auto) ?? (Date.now() >= m.deadlineAt - 20 ? waiting[0] : undefined);
+    if (seat === undefined) { this.schedule(m, 0); return; }
+    this.apply(m, seat, botAction(m.state, seat), true);
   }
 
   private humanAct(s: Session, a: Action): void {
     const m = s.match;
     if (!m || m.ended) { this.send(s, { t: 'error', message: '진행 중인 판이 없습니다' }); return; }
-    if (!a || typeof a !== 'object') return;
-    let action: Action;
-    if (a.t === 'roll') action = { t: 'roll' };
-    else if (a.t === 'item' && Number.isInteger(a.slot)) action = { t: 'item', slot: a.slot };
-    else if (a.t === 'branch' && Number.isInteger(a.choice)) action = { t: 'branch', choice: a.choice };
-    else return;
+    const action = parseAction(a);
+    if (!action) return;
     const err = this.apply(m, s.seat, action);
     if (err) this.send(s, { t: 'error', message: err });
   }
 
-  private apply(m: Match, seat: number, a: Action): string | null {
+  /** auto: 봇이나 시간 초과로 대신 두는 행동 */
+  private apply(m: Match, seat: number, a: Action, auto = false): string | null {
     const r = act(m.state, seat, a);
     if (!r.ok) {
-      // 봇 행동이 실패하면(있으면 안 됨) 굴리기로 대신해 판이 멈추지 않게 한다
-      if (m.seats[seat].bot || !m.seats[seat].connected) {
+      // 봇 행동이 실패하면(있으면 안 됨) 가장 단순한 행동으로 대신해 판이 멈추지 않게 한다
+      if (auto) {
         this.log(`bot action failed in ${m.id}: ${r.error}`);
-        if (a.t !== 'roll' && m.state.phase === 'act') return this.apply(m, seat, { t: 'roll' });
-        if (m.state.phase === 'branch') return this.apply(m, seat, { t: 'branch', choice: 0 });
+        const fb = fallbackAction(m.state);
+        if (JSON.stringify(fb) !== JSON.stringify(a)) return this.apply(m, seat, fb, true);
       }
       return r.error;
     }
@@ -467,7 +511,7 @@ export class GameServer {
       if (!base) return;
       const place = ranking.indexOf(seat) + 1;
       const st = m.state.players[seat].stats;
-      let { profile, coins } = applyMatch(base, { place, monsters: st.monsters, wins: st.wins });
+      let { profile, coins } = applyMatch(base, { place, wins: st.wins, kos: st.kos });
       if (m.practice) {
         const half = Math.floor(coins / 2);
         profile = { ...profile, coins: profile.coins - (coins - half) };

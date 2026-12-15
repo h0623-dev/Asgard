@@ -5,6 +5,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
 import { MemoryStore, SqliteStore } from '../server/store.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
+import { waitingSeats } from '../src/shared/rules.ts';
 
 let http: Server;
 let game: GameServer;
@@ -45,7 +46,7 @@ class Client {
 }
 
 beforeAll(async () => {
-  game = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 0.05, queueSeconds: 0.3 });
+  game = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 0.05, battleSeconds: 0.05, queueSeconds: 0.3 });
   http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws' });
   game.attach(wss);
@@ -122,8 +123,12 @@ describe('game server', () => {
     url = prev;
     a.send({ t: 'practice' });
     const start = await a.wait('start');
-    // 내 차례가 올 때까지 기다린 뒤 굴린다
-    if (start.state.turn !== start.seat) await a.wait('events', (m) => m.state.turn === start.seat && m.state.phase === 'act');
+    // 내 차례가 올 때까지 기다린 뒤 굴린다(그사이 봇이 덤비면 전투 준비는 바로 넘긴다)
+    let st = start.state;
+    while (!(st.turn === start.seat && st.phase === 'act')) {
+      if (st.phase === 'battle' && st.battle && waitingSeats(st).includes(start.seat)) a.send({ t: 'act', a: { t: 'battle', pick: { k: 'none' } } });
+      st = (await a.wait('events')).state;
+    }
     a.send({ t: 'act', a: { t: 'roll' } });
     const ev = await a.wait('events', (m) => m.events.some((e) => e.e === 'roll' && e.seat === start.seat));
     expect(ev.events[0].e).toBe('roll');
