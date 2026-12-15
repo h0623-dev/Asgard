@@ -1,10 +1,12 @@
 /**
- * 붐힐마을 에셋(public/boomhill/, `npm run assets`로 생성) 로딩과 애니메이션 등록.
- * 에셋은 Lab Track 라이선스상 저장소에 올리지 않으므로, 없으면 전투 화면은 임시 도형으로 그린다.
+ * 붐힐마을 에셋(public/boomhill/, `npm run assets`로 생성) 로딩과 애니메이션 등록(Phaser).
+ * 에셋은 Lab Track 라이선스상 저장소에 올리지 않으므로, 없으면 보드는 임시 도형으로 그린다.
+ * 에셋이 있는지 확인하는 probeArt()는 Phaser 없이 쓰도록 src/ui/pics.ts 에 있다.
  */
 import Phaser from 'phaser';
+import { ART_BASE } from '../config.ts';
 
-export const ART_BASE = 'boomhill/';
+export { ART_BASE };
 const CELL = 40;
 
 export interface KitAnim { frames: number[]; frame_ms: number[]; loop: boolean }
@@ -22,25 +24,19 @@ export type KitGroup = 'characters' | 'effects' | 'items' | 'tiles';
 export type Kit = Record<KitGroup, Record<string, KitSprite>>;
 type MonsterAnims = Record<string, Record<string, { frames: string[]; ms: number[] }>>;
 
-/** 에셋이 준비돼 있는지 확인(게임 시작 전 1회) */
-export async function probeArt(): Promise<boolean> {
-  try {
-    const res = await fetch(ART_BASE + 'manifest.json', { cache: 'no-store' });
-    if (!res.ok) return false;
-    const json = await res.json();
-    return Array.isArray(json?.monsters);
-  } catch {
-    return false;
-  }
-}
-
 export const kitKey = (name: string) => `kit-${name}`;
 export const MONSTER_ATLAS = 'bh-monsters';
+/** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
+export const BOARD_ICONS = ['card_banana', 'card_dart', 'deco_fountain', 'deco_windmill'] as const;
+export const iconKey = (name: string) => `icon-${name}`;
 
 /** preload()에서 호출 */
 export function queueArt(scene: Phaser.Scene): void {
   const load = scene.load;
+  // 같은 게임에서 판을 다시 시작할 때는 이미 받은 것을 다시 받지 않는다
+  if (scene.textures.exists(MONSTER_ATLAS)) return;
   load.setPath(ART_BASE);
+  for (const name of BOARD_ICONS) load.image(iconKey(name), `kit/icons/${name}.png`);
   load.json('bh-kit', 'kit.json');
   load.json('bh-monster-anims', 'monsters-anims.json');
   load.atlas(MONSTER_ATLAS, 'monsters.png', 'monsters.json');

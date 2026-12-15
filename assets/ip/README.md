@@ -16,11 +16,11 @@ BI를 자동으로 못 받으면 https://nexon.link/11z 에서 zip을 받아 `.c
 
 ## 그림을 바꾸거나 추가하는 순서
 
-1. 몬스터: `scripts/boomhill/build_assets.py` 의 `MONSTERS` 에 원본 그림 id(`2d/070_monster/…`)를 넣고, `src/data/enemies.ts` 의 `sprite` 키와 맞춥니다.
+1. 몬스터: `scripts/boomhill/build_assets.py` 의 `MONSTERS` 에 원본 그림 id(`2d/070_monster/…`)를 넣고, `src/shared/data.ts` `MONSTERS` 의 `sprite` 키와 맞춥니다.
 2. 캐릭터·효과·타일: `KIT_FILES` 에 샘플 키트 이름을 추가합니다.
-   샘플 키트에 없는 캐릭터는 `BOMBERS` 에 `게임 id: 원본 코드(C00~)` 를 넣으면 `2d/020_bomber` 의 부위 레이어(A→B→C, 부위마다 Static→Adjust)를 키트와 같은 형식으로 합성합니다. id 는 `src/data/characters.ts` 와 같아야 합니다.
-3. 아이콘(강화 아이템, 장비 슬롯×등급): `ICONS` 에 원본 그림 경로를 넣습니다(첫 프레임만 씀).
-4. 이름과 설명: `src/data/theme.ts`. 세계관에 없는 이름은 ⚠ 를 붙여 임시 이름임을 표시합니다.
+   샘플 키트에 없는 캐릭터는 `BOMBERS` 에 `게임 id: 원본 코드(C00~)` 를 넣으면 `2d/020_bomber` 의 부위 레이어(A→B→C, 부위마다 Static→Adjust)를 키트와 같은 형식으로 합성합니다. id 는 `src/shared/data.ts` 의 `CHAR_IDS` 와 같아야 합니다.
+3. 아이콘(아이템 카드, 코인, 장식, 이모트): `ICONS` 에 원본 그림 경로를 넣습니다(첫 프레임만 씀).
+4. 이름과 설명: `src/shared/data.ts`. 세계관에 없는 이름은 설명형 임시 이름(예: 숲 몬스터)으로 씁니다.
 5. `npm run assets` 를 다시 실행합니다.
 6. 표기: `src/config.ts`의 `COPYRIGHT_YEAR`, `CREATOR_NAME`, `BI_IMAGE_URL`, `GAME_TITLE`
    - 게임명은 넥슨 공식작이나 후속작으로 오인되지 않게 짓습니다.

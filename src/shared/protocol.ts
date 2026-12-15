@@ -1,0 +1,73 @@
+/**
+ * 클라이언트 ↔ 서버 메시지(WebSocket, JSON 한 줄씩).
+ * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
+ */
+import type { CharId } from './data.ts';
+import type { Profile } from './progression.ts';
+import type { Action, GameEvent, GameView } from './rules.ts';
+export type { Profile };
+
+export const PROTOCOL_VERSION = 1;
+export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
+export type EmoteId = (typeof EMOTES)[number];
+
+export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[] }
+
+export type ClientMsg =
+  | { t: 'hello'; v: number; token?: string }
+  | { t: 'rename'; name: string }
+  | { t: 'setTeam'; team: CharId[] }
+  | { t: 'levelUp'; id: CharId }
+  | { t: 'summon' }
+  | { t: 'quick' }
+  | { t: 'cancel' }
+  | { t: 'practice' }
+  | { t: 'createRoom' }
+  | { t: 'joinRoom'; code: string }
+  | { t: 'startRoom' }
+  | { t: 'leave' }
+  | { t: 'act'; a: Action }
+  | { t: 'emote'; id: EmoteId };
+
+export type ServerMsg =
+  | { t: 'welcome'; token: string; profile: Profile }
+  | { t: 'profile'; profile: Profile; note?: string; summoned?: { id: CharId; duplicate: boolean } }
+  | { t: 'error'; message: string }
+  | { t: 'queue'; waiting: number; seconds: number }
+  | { t: 'room'; code: string; host: boolean; seats: SeatInfo[] }
+  | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean }
+  | { t: 'events'; events: GameEvent[]; state: GameView; timeLeft: number }
+  | { t: 'seats'; seats: SeatInfo[] }
+  | { t: 'emote'; seat: number; id: EmoteId }
+  | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile }
+  | { t: 'left' };
+
+/** 행동 제한 시간(초) */
+export const TURN_SECONDS = 15;
+/** 빠른 대전: 사람을 기다리는 최대 시간(초). 지나면 빈자리를 봇으로 채운다 */
+export const QUEUE_SECONDS = 12;
+
+/**
+ * 이벤트를 화면에 보여 주는 데 걸리는 대략의 시간(ms).
+ * 서버는 이만큼 기다린 뒤 봇을 움직이고 제한 시간을 센다 → 사람이 애니메이션을 다 본 뒤에 차례가 온다.
+ */
+export function animMs(events: GameEvent[]): number {
+  let ms = 0;
+  for (const e of events) {
+    switch (e.e) {
+      case 'roll': ms += 900; break;
+      case 'move': ms += 180 * e.path.length; break;
+      case 'push': ms += 150 * e.path.length + 300; break;
+      case 'battle': ms += 2200; break;
+      case 'ko': ms += 1000; break;
+      case 'trap': ms += 700; break;
+      case 'item': ms += 700; break;
+      case 'draw': case 'steal': case 'burn': ms += 400; break;
+      case 'boost': case 'tile': ms += 300; break;
+      case 'skip': ms += 600; break;
+      case 'finish': case 'end': ms += 800; break;
+      default: break;
+    }
+  }
+  return ms;
+}

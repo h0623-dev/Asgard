@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // 본인 소유 도메인 기반의 고유 패키지명으로 교체할 것 (com.example.* 은 업로드 거부됨).
 const config: CapacitorConfig = {
   appId: 'com.example.boomhillballoon',
-  appName: '붐힐 물풍선 키우기',
+  appName: '붐힐 주사위 대작전',
   webDir: 'dist',
   android: { backgroundColor: '#0f1420' },
 };

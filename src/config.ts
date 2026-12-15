@@ -2,9 +2,12 @@
  * 프로젝트 전역 설정.
  * 랩 트랙 관련 표기(콘텐츠 고유번호, IP 표기 문구)는 반드시 이 파일 한 곳에서만 관리한다.
  */
-/** TODO: 정식 게임명 확정. 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')은 피한다. */
-export const GAME_TITLE = '붐힐 물풍선 키우기 (가제)';
-export const GAME_VERSION = '0.1.0';
+/**
+ * TODO: 정식 게임명 확정. 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')과
+ * 다른 회사 게임(장르 참고작)의 이름은 쓰지 않는다.
+ */
+export const GAME_TITLE = '붐힐 주사위 대작전 (가제)';
+export const GAME_VERSION = '0.2.0';
 
 // ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
 
@@ -40,17 +43,28 @@ export const BI_IMAGE_URL: string | null = 'bi/replay_bi_horizontal_white.png';
 /** 로고가 화면에 뜬 뒤부터 센다(로딩 시간 제외). */
 export const BI_MIN_DISPLAY_MS = 2500;
 
-/** 저장 데이터 키 / 버전 */
-export const SAVE_KEY = 'boomhill-idle-defense/save';
-/** 2: 스테이지 돌파형(물풍선 키우기). 1(디펜스 시제품) 저장은 새로 시작 */
-export const SAVE_VERSION = 2;
-/** 첫 시작 선물(뽑기 2회분) */
-export const STARTING_GEMS = 60;
+/** 붐힐마을 에셋 폴더(public/ 기준, `npm run assets`가 만든다. git에는 올리지 않는다) */
+export const ART_BASE = 'boomhill/';
 
-/** 오프라인(방치) 보상 */
-export const OFFLINE_MAX_SECONDS = 8 * 60 * 60;
-export const OFFLINE_MIN_SECONDS = 60;
-export const OFFLINE_EFFICIENCY = 0.5;
+/** 기기에 남기는 값(localStorage) */
+export const STORAGE_KEYS = {
+  /** 손님 계정 토큰(서버가 발급). 지우면 새 계정이 된다 */
+  token: 'boomhill-dice/token',
+  /** 마지막으로 받은 프로필(오프라인 연습용) */
+  profile: 'boomhill-dice/profile',
+} as const;
 
-/** 시뮬레이션 고정 스텝(초) */
-export const SIM_STEP = 1 / 30;
+/**
+ * 게임 서버 주소(WebSocket).
+ * - 빌드할 때 VITE_SERVER_URL 로 정한다. 출시 빌드는 반드시 wss:// (안드로이드는 암호화 안 된 ws:// 를 막는다)
+ * - 개발: 주소창에 ?server=ws://... 로 바꿔 볼 수 있다
+ * - 없으면 페이지와 같은 호스트의 8787 포트(`npm run server`)
+ */
+export function serverUrl(): string {
+  const q = new URLSearchParams(location.search).get('server');
+  if (q) return q;
+  const env = import.meta.env.VITE_SERVER_URL as string | undefined;
+  if (env) return env;
+  const secure = location.protocol === 'https:';
+  return `${secure ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8787/ws`;
+}

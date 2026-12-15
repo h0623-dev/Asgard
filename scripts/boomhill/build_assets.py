@@ -11,40 +11,27 @@ import os
 import shutil
 import sys
 
-# 게임 데이터(src/data/enemies.ts)의 sprite 키와 같아야 한다.
+# 게임 데이터(src/shared/data.ts MONSTERS)의 sprite 키와 같아야 한다.
 # role -> 원본 그림 id (2d/070_monster/<id>.png/.json)
 MONSTERS = {
-    # 1장: 항구 (문어해적단)
-    'SM00': {'walk': 'Monster__SM00_Walking_Left', 'die': 'Monster__SM00_Die'},
-    'SM22': {'walk': 'Monster__SM22_Walking_Left', 'die': 'Monster__SM22_Die'},
-    'SM01': {'walk': 'Monster__SM01_Walking_Left', 'die': 'Monster__SM01_Die'},
-    'BM00': {'walk': 'Monster__BM00_walking_left', 'die': 'Monster__BM00_Die', 'attack': 'Monster__BM00_attack_left'},
-    # 2장: 포레스트 (골렘)
-    'SM16': {'walk': 'Monster__SM16_WalkingLeft', 'die': 'Monster__SM16_Die'},
-    'SM05': {'walk': 'Monster__SM05_WalkingLeft', 'die': 'Monster__SM05_Die'},
-    'SM15': {'walk': 'Monster__SM15_WalkingLeft'},
-    'BM07': {'walk': 'Monster__BM07_WalkingLeft', 'attack': 'Monster__BM07_AttackLeft'},
-    # 3장: 남쪽 평원 (황제물개 군단)
-    'SM09': {'walk': 'Monster__SM09_Walking_Left', 'die': 'Monster__SM09_Die'},
-    'SM13': {'walk': 'Monster__SM13_WalkingLeft', 'die': 'Monster__SM13_Die'},
-    'SM14': {'walk': 'Monster__SM14_WalkLeft', 'die': 'Monster__SM14_Die'},
-    'BM02': {'walk': 'Monster__BM02_WalkingLeft', 'die': 'Monster__BM02_Die', 'attack': 'Monster__BM02_AttackB_Left'},
-    # 4장: 베거이 사막
-    'S2_KUO': {'walk': 'MonsterSeason2__M_Kuo_Walk', 'die': 'MonsterSeason2__M_Kuo_Die'},
-    'S2_MONKEY': {'walk': 'MonsterSeason2__M_Monkey_Walk_Left', 'die': 'MonsterSeason2__M_Monkey_Die_Left'},
-    'S2_SANCHO': {'walk': 'MonsterSeason2__M_Sancho_Walk_Left', 'die': 'MonsterSeason2__M_Sancho_Die_Left'},
-    'S2_BM09': {'walk': 'MonsterSeason2__BM09_WalkingLeft', 'attack': 'MonsterSeason2__BM09_AttackLeft1'},
+    # src/shared/data.ts MONSTERS 의 sprite 값과 같아야 한다
+    'SM00': {'walk': 'Monster__SM00_Walking_Left', 'die': 'Monster__SM00_Die'},          # 문어해적단
+    'SM05': {'walk': 'Monster__SM05_WalkingLeft', 'die': 'Monster__SM05_Die'},           # 숲 몬스터
+    'BM07': {'walk': 'Monster__BM07_WalkingLeft', 'attack': 'Monster__BM07_AttackLeft'},  # 대왕골렘(문지기)
+    'SM09': {'walk': 'Monster__SM09_Walking_Left', 'die': 'Monster__SM09_Die'},          # 황제물개 군단
+    'BM02': {'walk': 'Monster__BM02_WalkingLeft', 'die': 'Monster__BM02_Die', 'attack': 'Monster__BM02_AttackB_Left'},  # 황제물개(문지기)
+    'S2_MONKEY': {'walk': 'MonsterSeason2__M_Monkey_Walk_Left', 'die': 'MonsterSeason2__M_Monkey_Die_Left'},  # 사막원숭이
 }
 
 KIT_FILES = {
     'characters': ['dao', 'bazzi', 'dizni', 'marid'],
     'effects': ['balloon', 'stream', 'trap_bubble'],
-    'items': ['balloon_up', 'power_up', 'speed_up', 'max_power'],
+    'items': [],
     'tiles': ['grass', 'grass_alt', 'road', 'box_red', 'box_orange', 'house_red', 'house_blue', 'tree'],
 }
 
 # 샘플 키트에 없는 캐릭터: 원본(2d/020_bomber)의 부위 레이어를 키트와 같은 방식으로 합성한다.
-# 게임 데이터(src/data/characters.ts)의 id -> 원본 캐릭터 코드
+# 게임 데이터(src/shared/data.ts CHAR_IDS)의 id -> 원본 캐릭터 코드
 BOMBERS = {
     'uni': 'C02',
     'mos': 'C03',
@@ -62,29 +49,23 @@ SHEET_COLUMNS = 8
 
 # 아이콘: 이름 -> 원본 그림(첫 프레임만 쓴다)
 ICONS = {
-    # 크아 아이템 강화
-    'item_damage': '050_item/Item__MaxPower',
-    'item_balloon': '050_item/Item__Bomb',
-    'item_power': '050_item/Item__Fire',
-    'item_fuse': '030_avatar/Icon__Sandglass',
-    'item_speed': '050_item/Item__Shoe',
-    'item_gold': '050_item/Item__CoinPocketGold',
-    # 장비(등급 0~4)
-    'hat_0': '030_avatar/Icon__CharDeco_A0037icon',
-    'hat_1': '030_avatar/Icon__CharDeco_A0036icon',
-    'hat_2': '030_avatar/Icon__CharDeco_A0033icon',
-    'hat_3': '030_avatar/Icon__CharDeco_A0038icon',
-    'hat_4': '030_avatar/Icon__CharDeco_A0030icon',
-    'outfit_0': '030_avatar/Icon__CharDeco_E0001icon',
-    'outfit_1': '030_avatar/Icon__CharDeco_D0018icon',
-    'outfit_2': '030_avatar/Icon__CharDeco_D0026icon',
-    'outfit_3': '030_avatar/Icon__CharDeco_E0023icon',
-    'outfit_4': '030_avatar/Icon__CharDeco_D0039icon',
-    'trinket_0': '030_avatar/Icon__CharDeco_G0001icon',
-    'trinket_1': '030_avatar/Icon__CharDeco_G0002icon',
-    'trinket_2': '030_avatar/Icon__CharDeco_G0003icon',
-    'trinket_3': '030_avatar/Icon__CharDeco_G0018icon',
-    'trinket_4': '030_avatar/Icon__CharDeco_G0011icon',
+    # 아이템 카드 (src/shared/data.ts ITEMS)
+    'card_shoe': '050_item/Item__Shoe',
+    'card_balloon': '050_item/Item__Bomb',
+    'card_dart': '050_item/Item__Dart',
+    'card_banana': '050_item/Item__Banana00',
+    'card_needle': '050_item/Item__ItemNeedleL',
+    'card_shield': '050_item/Item__ItemAutoShield',
+    'card_ginseng': '050_item/Item__ItemWildGinseng',
+    'coin': '050_item/Item__CoinGold',
+    # 보드 꾸미기
+    'deco_fountain': '040_tile/Tile00__Fountain00',
+    'deco_windmill': '040_tile/Tile00__Windmill',
+    # 이모티콘(src/shared/protocol.ts EMOTES)
+    'emote_hi': '010_ui/Emoticon__ShoutSticker_Dao01',
+    'emote_gg': '010_ui/Emoticon__ShoutSticker_Bazzi01',
+    'emote_wow': '010_ui/Emoticon__ShoutSticker_Uni01',
+    'emote_sorry': '010_ui/Emoticon__ShoutSticker_Soo01',
 }
 
 ATLAS_MAX_W = 2048
@@ -224,6 +205,8 @@ def load_atlas(bnb_dir, asset_id):
 def build(hub_dir, bnb_dir, out_dir):
     from PIL import Image  # 지연 import: list-paths 는 PIL 없이도 동작
 
+    # 예전 빌드에서 남은 파일이 섞이지 않게 비우고 시작(생성물 폴더)
+    shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir, exist_ok=True)
 
     # 1) 샘플 키트(캐릭터, 효과, 아이템, 타일) 그대로 복사

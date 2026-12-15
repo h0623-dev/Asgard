@@ -1,0 +1,162 @@
+/**
+ * 앱 상태와 메시지 길잡이: 서버 연결 ↔ 로비 ↔ 판 화면.
+ * 서버에 붙지 못하면 기기 안에서 연습 판(LocalMatch)을 돌린다.
+ */
+import { STORAGE_KEYS, serverUrl } from './config.ts';
+import { Connection } from './net/connection.ts';
+import { LocalMatch } from './net/local-match.ts';
+import { localSaveStorage as storage } from './platform/storage.ts';
+import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
+import type { ClientMsg, ServerMsg } from './shared/protocol.ts';
+import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
+import { MatchView, type MatchHost } from './ui/match-view.ts';
+import { showModal, toast } from './ui/modal.ts';
+
+function loadCachedProfile(): Profile | null {
+  try {
+    const raw = storage.load(STORAGE_KEYS.profile);
+    return raw ? repairProfile(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export class App implements LobbyHost, MatchHost {
+  readonly state: LobbyState;
+  private readonly conn: Connection;
+  private readonly lobby: Lobby;
+  private readonly matchRoot: HTMLElement;
+  private match: MatchView | null = null;
+  private local: LocalMatch | null = null;
+  private kicked = false;
+  private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
+    this.matchRoot = matchRoot;
+    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null };
+    this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
+    this.conn.onMessage = (m) => this.onServer(m, false);
+    this.conn.onStatus = (s) => {
+      this.state.net = s;
+      if (s !== 'online') { this.state.queue = null; this.state.room = null; }
+      if (this.match && !this.match.local) this.match.setNet(s);
+      this.lobby.render();
+    };
+    this.lobby = new Lobby(lobbyRoot, this);
+  }
+
+  start(): void {
+    this.lobby.show();
+    this.lobby.render();
+    if (!new URLSearchParams(location.search).has('offline')) this.conn.start();
+    // 앱이 다시 앞으로 오면 바로 다시 연결
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !this.kicked && this.state.net === 'offline') this.conn.reconnectNow();
+    });
+  }
+
+  send(msg: ClientMsg): boolean {
+    if (this.local && (msg.t === 'act' || msg.t === 'leave' || msg.t === 'emote')) {
+      this.local.handle(msg);
+      return true;
+    }
+    if (this.conn.send(msg)) return true;
+    toast('서버에 연결되어 있지 않습니다');
+    return false;
+  }
+
+  practice(): void {
+    if (this.match) return;
+    if (this.state.net === 'online') { this.send({ t: 'practice' }); return; }
+    const profile = this.state.profile ?? newProfile('local', '나', Date.now());
+    this.local = new LocalMatch(profile, (m) => this.onServer(m, true));
+  }
+
+  reconnect(): void {
+    this.kicked = false;
+    this.conn.reconnectNow();
+  }
+
+  /** 판 화면을 닫고 로비로 */
+  endMatch(): void {
+    this.match?.destroy();
+    this.match = null;
+    this.local?.stop();
+    this.local = null;
+    this.lobby.show();
+    this.lobby.render();
+  }
+
+  private setProfile(p: Profile): void {
+    this.state.profile = repairProfile(p);
+    storage.save(STORAGE_KEYS.profile, JSON.stringify(this.state.profile));
+  }
+
+  private onServer(m: ServerMsg, fromLocal: boolean): void {
+    switch (m.t) {
+      case 'welcome':
+        storage.save(STORAGE_KEYS.token, m.token);
+        this.setProfile(m.profile);
+        // 판 도중 끊겼다 붙었는데 판이 돌아오지 않으면 그 사이 끝난 것
+        if (this.match && !this.match.local) {
+          if (this.resumeTimer) clearTimeout(this.resumeTimer);
+          this.resumeTimer = setTimeout(() => {
+            if (this.match && !this.match.local) { toast('연결이 끊긴 사이 판이 끝났습니다'); this.endMatch(); }
+          }, 2500);
+        }
+        this.lobby.render();
+        break;
+      case 'profile':
+        this.setProfile(m.profile);
+        if (m.summoned) this.lobby.showSummon(m.summoned);
+        else { if (m.note) toast(m.note); this.lobby.render(); }
+        break;
+      case 'error':
+        if (m.message.includes('다른 기기')) {
+          this.kicked = true;
+          this.conn.stop();
+          showModal('접속이 끊겼습니다', '다른 기기에서 같은 계정으로 접속했습니다.', [{ label: '다시 연결', primary: true, onClick: () => this.reconnect() }]);
+        } else {
+          this.match?.onError();
+          toast(m.message);
+        }
+        break;
+      case 'queue':
+        this.state.queue = { waiting: m.waiting, seconds: m.seconds, at: Date.now() };
+        this.lobby.render();
+        break;
+      case 'room':
+        this.state.room = { code: m.code, host: m.host, seats: m.seats };
+        this.lobby.render();
+        break;
+      case 'start':
+        this.state.queue = null;
+        this.state.room = null;
+        if (this.resumeTimer) { clearTimeout(this.resumeTimer); this.resumeTimer = null; }
+        if (this.match && this.match.id === m.matchId) { this.match.resume(m); break; }
+        this.match?.destroy();
+        this.lobby.hide();
+        this.match = new MatchView(this.matchRoot, this, m, fromLocal);
+        break;
+      case 'events':
+        this.match?.onEvents(m);
+        break;
+      case 'seats':
+        this.match?.onSeats(m.seats);
+        break;
+      case 'emote':
+        this.match?.onEmote(m.seat, m.id);
+        break;
+      case 'result':
+        if (!fromLocal) this.setProfile(m.profile);
+        this.match?.onResult(m);
+        break;
+      case 'left':
+        if (this.match) this.endMatch();
+        else { this.state.room = null; this.state.queue = null; this.lobby.render(); }
+        break;
+      default:
+        break;
+    }
+  }
+}

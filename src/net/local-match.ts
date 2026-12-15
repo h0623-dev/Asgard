@@ -1,0 +1,111 @@
+/**
+ * 서버 없이 기기 안에서 돌리는 연습 판(봇 3명, 보상 없음).
+ * 서버(server/game-server.ts)와 같은 메시지를 내보내서 판 화면은 온라인과 똑같이 쓴다.
+ */
+import { botAction } from '../shared/ai.ts';
+import { averageLevel, botName, botTeam, shuffle } from '../shared/match.ts';
+import { TURN_SECONDS, animMs, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { teamOf, type Profile } from '../shared/progression.ts';
+import { act, createGame, eventFor, viewFor, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
+
+const BOT_THINK_MS = 700;
+const rand = (n: number) => Math.floor(Math.random() * n);
+
+export class LocalMatch {
+  readonly id = `local-${Date.now().toString(36)}`;
+  private readonly state: GameState;
+  private readonly seat: number;
+  private readonly seats: SeatInfo[];
+  private readonly profile: Profile;
+  private readonly emit: (m: ServerMsg) => void;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private deadlineAt = 0;
+  private ended = false;
+
+  constructor(profile: Profile, emit: (m: ServerMsg) => void) {
+    this.profile = profile;
+    this.emit = emit;
+    const mine = teamOf(profile);
+    const level = averageLevel([mine]);
+    const used = new Set([profile.name]);
+    const order = shuffle<boolean>([true, false, false, false], rand);
+    this.seats = order.map((me, seat) => {
+      if (me) return { seat, name: profile.name, bot: false, connected: true, team: mine };
+      const team = botTeam(level, rand);
+      return { seat, name: botName(team, used), bot: true, connected: true, team };
+    });
+    this.seat = order.indexOf(true);
+    this.state = createGame(this.seats.map((s) => ({ name: s.name, bot: s.bot, team: s.team })), rand(2 ** 31));
+    this.schedule(0);
+    setTimeout(() => this.emit({
+      t: 'start', matchId: this.id, seat: this.seat, seats: this.seats, state: viewFor(this.state, this.seat),
+      timeLeft: this.timeLeft(), practice: true,
+    }), 0);
+  }
+
+  handle(msg: ClientMsg): void {
+    if (this.ended) return;
+    if (msg.t === 'act') {
+      const err = this.apply(this.seat, msg.a);
+      if (err) this.emit({ t: 'error', message: err });
+    } else if (msg.t === 'leave') {
+      this.stop();
+      this.emit({ t: 'left' });
+    } else if (msg.t === 'emote') {
+      this.emit({ t: 'emote', seat: this.seat, id: msg.id });
+    }
+  }
+
+  stop(): void {
+    this.ended = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** 서버처럼 남의 카드 종류는 가린다 */
+  private mine(events: GameEvent[]): GameEvent[] {
+    return events.map((e) => eventFor(e, this.seat));
+  }
+
+  private timeLeft(): number {
+    return this.deadlineAt ? Math.max(0, this.deadlineAt - Date.now()) : 0;
+  }
+
+  private schedule(animDelay: number): void {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.ended) return;
+    const turn = this.state.turn;
+    if (turn !== this.seat) {
+      this.deadlineAt = 0;
+      this.timer = setTimeout(() => this.auto(), animDelay + BOT_THINK_MS);
+    } else {
+      this.deadlineAt = Date.now() + animDelay + TURN_SECONDS * 1000;
+      this.timer = setTimeout(() => this.auto(), animDelay + TURN_SECONDS * 1000);
+    }
+  }
+
+  private auto(): void {
+    if (this.ended) return;
+    this.apply(this.state.turn, botAction(this.state, this.state.turn));
+  }
+
+  private apply(seat: number, a: Action): string | null {
+    const r = act(this.state, seat, a);
+    if (!r.ok) {
+      if (seat !== this.seat) this.apply(seat, this.state.phase === 'branch' ? { t: 'branch', choice: 0 } : { t: 'roll' });
+      return r.error;
+    }
+    if (this.state.phase === 'ended') {
+      this.deadlineAt = 0;
+      this.ended = true;
+      if (this.timer) clearTimeout(this.timer);
+      this.emit({ t: 'events', events: this.mine(r.events), state: viewFor(this.state, this.seat), timeLeft: 0 });
+      const ranking = this.state.ranking!;
+      this.emit({ t: 'result', ranking, coins: 0, place: ranking.indexOf(this.seat) + 1, profile: this.profile });
+    } else {
+      this.schedule(animMs(r.events));
+      this.emit({ t: 'events', events: this.mine(r.events), state: viewFor(this.state, this.seat), timeLeft: this.timeLeft() });
+    }
+    return null;
+  }
+}

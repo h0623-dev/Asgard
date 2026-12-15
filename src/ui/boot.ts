@@ -3,8 +3,8 @@
  *  1) NEXON REPLAY BI: 로고가 뜬 뒤 2초 이상 노출 (건너뛰기 불가)
  *  2) 타이틀: 콘텐츠 고유번호 + 출처 문구 표기, 터치하면 시작
  */
-import { BI_IMAGE_URL, BI_MIN_DISPLAY_MS, CONTENT_ID_LABEL, GAME_TITLE, SOURCE_NOTICE_KO } from '../config';
-import { el } from './dom';
+import { BI_IMAGE_URL, BI_MIN_DISPLAY_MS, CONTENT_ID_LABEL, GAME_TITLE, SOURCE_NOTICE_KO } from '../config.ts';
+import { el } from './dom.ts';
 
 export function runBootSequence(root: HTMLElement): Promise<void> {
   return new Promise((resolve) => {
