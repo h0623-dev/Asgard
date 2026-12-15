@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { villageLayout } from '../src/game/village-map.ts';
+import { CANAL_ROW, HARBOR_ROW, SHORE_ROW, footprint, villageLayout, worldView } from '../src/game/village-map.ts';
 import { BOARDS } from '../src/shared/data.ts';
 
 const board = BOARDS.village;
-const view = { x0: -1, x1: board.cols, y0: -2, y1: board.rows + 1 };
+const view = worldView(board);
 
 /** 에셋 스크립트(scripts/boomhill/build_assets.py)의 MAP 이름들 */
 function builtPieces(): Set<string> {
@@ -26,30 +26,33 @@ describe('village map layout', () => {
   it('draws every path tile as a road, the side paths as dirt, the start row as a boardwalk', () => {
     const roads = new Set(['road_h', 'road_v', 'road_x', 'dirt', 'plank_h', 'plank_v']);
     for (const t of board.tiles) expect(roads.has(at(t.x, t.y)!), `${t.x},${t.y}`).toBe(true);
-    for (const t of board.tiles) {
-      if (t.y === board.rows - 1) expect(at(t.x, t.y)).toBe('plank_h');
-    }
+    const start = board.tiles[board.start];
+    expect(start.y).toBe(HARBOR_ROW);
+    for (const t of board.tiles) if (t.y === HARBOR_ROW) expect(at(t.x, t.y)).toBe('plank_h');
     const forks = board.tiles.filter((t) => t.next.length > 1);
     expect(forks).toHaveLength(2);
     for (const f of forks) expect(at(board.tiles[f.next[1]].x, board.tiles[f.next[1]].y)).toBe('dirt');
     expect(at(board.tiles[forks[0].next[0]].x, board.tiles[forks[0].next[0]].y)).not.toBe('dirt');
-    // 운하를 건너는 칸은 나무 다리, 운하 줄 나머지는 물길
-    expect(at(0, 9)).toBe('plank_v');
-    for (let x = 1; x < board.cols; x++) expect(at(x, 9)).toMatch(/^canal/);
-    // 길이 아닌 칸은 길 그림을 쓰지 않는다
+    // 운하는 길과 한 칸에서만 만나고, 그 칸은 세로 나무 다리
+    const crossing = board.tiles.filter((t) => t.y === CANAL_ROW);
+    expect(crossing).toHaveLength(1);
+    expect(at(crossing[0].x, CANAL_ROW)).toBe('plank_v');
+    for (let x = view.x0; x <= view.x1; x++) if (x !== crossing[0].x) expect(at(x, CANAL_ROW)).toMatch(/^canal/);
+    // 길이 아닌 칸은 찻길·흙길 그림을 쓰지 않는다
     const onPath = new Set(board.tiles.map((t) => `${t.x},${t.y}`));
-    for (const g of layout.ground) if (!onPath.has(`${g.x},${g.y}`)) expect(roads.has(g.piece)).toBe(false);
-    expect(at(3, board.rows)).toBe('sea_edge');
+    for (const g of layout.ground) if (!onPath.has(`${g.x},${g.y}`)) expect(['road_h', 'road_v', 'road_x', 'dirt']).not.toContain(g.piece);
+    // 판 아래쪽은 바다, 판 위아래 끝까지 그린다
+    expect(at(4, SHORE_ROW)).toBe('sea_edge');
+    expect(at(4, view.y1)).toBe('sea');
+    expect(Math.max(...board.tiles.map((t) => t.y))).toBeLessThan(SHORE_ROW);
   });
 
-  it('puts no single-cell decoration on a path tile', () => {
+  it('keeps every decoration off the path', () => {
     const onPath = new Set(board.tiles.map((t) => `${t.x},${t.y}`));
     for (const d of layout.deco) {
-      if (d.wc > 1) continue;
-      expect(onPath.has(`${Math.floor(d.fx)},${Math.ceil(d.fy) - 1}`), `${d.piece} at ${d.fx},${d.fy}`).toBe(false);
+      for (const [x, y] of footprint(d)) expect(onPath.has(`${x},${y}`), `${d.piece} at ${d.fx},${d.fy}`).toBe(false);
     }
-    expect(layout.deco.some((d) => d.piece === 'fountain')).toBe(true);
-    expect(layout.deco.some((d) => d.piece === 'windmill')).toBe(true);
+    for (const p of ['fountain', 'windmill', 'ship_blue', 'house_red', 'bigtree']) expect(layout.deco.some((d) => d.piece === p), p).toBe(true);
   });
 
   it('only uses pieces the asset script builds', () => {

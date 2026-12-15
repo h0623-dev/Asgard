@@ -47,4 +47,6 @@ npm run android:open   # Android Studio 열기 → Generate Signed App Bundle
 - **Capacitor 9**: 웹 빌드를 안드로이드 앱(AAB)으로 패키징
 - **Vite / Vitest**: 빌드, 테스트
 
+- **Web Audio**: 효과음·배경음을 코드로 합성(소리 파일 없음, 붐힐 공식 사운드가 나오면 교체)
+
 판 규칙(`src/shared/`)은 화면과 분리된 순수 로직이라 서버, 오프라인 연습, 테스트, 밸런스 시뮬레이션이 같은 코드를 씁니다.

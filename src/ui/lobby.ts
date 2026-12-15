@@ -13,6 +13,7 @@ import {
 import { QUEUE_SECONDS, type ClientMsg, type SeatInfo } from '../shared/protocol.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
+import { soundToggles } from './sound-ui.ts';
 import { cardIcon, icon, portrait } from './pics.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 
@@ -308,6 +309,8 @@ export class Lobby {
       el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 정보'), el('div', { class: 'grow' }), rename),
         el('p', {}, `${p?.name ?? '손님'} · ${p?.stats.games ?? 0}판 · 1등 ${p?.stats.firsts ?? 0}번`),
         el('p', { class: 'muted' }, '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 앱을 지우면 다시 찾을 수 없습니다.')),
+      el('section', { class: 'card' }, el('h3', {}, '소리'), soundToggles(),
+        el('p', { class: 'muted' }, '배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.')),
       el('section', { class: 'card' }, el('h3', {}, '게임 방법'), el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
       el('section', { class: 'card' }, el('h3', {}, '칸'), tiles),
       el('section', { class: 'card' }, el('h3', {}, '아이템 카드'), el('p', { class: 'muted' }, `선물 상자·요정의 축복·운명의 주사위에서 얻고, ${HAND_MAX}장까지 들 수 있습니다. 내 차례 카드는 굴리기 전에, 전투 카드는 전투 준비 때 씁니다.`), items),

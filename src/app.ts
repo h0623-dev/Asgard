@@ -11,6 +11,7 @@ import type { ClientMsg, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { showModal, toast } from './ui/modal.ts';
+import { playBgm } from './audio/sound.ts';
 
 function loadCachedProfile(): Profile | null {
   try {
@@ -46,6 +47,7 @@ export class App implements LobbyHost, MatchHost {
   }
 
   start(): void {
+    playBgm('lobby');
     this.lobby.show();
     this.lobby.render();
     if (!new URLSearchParams(location.search).has('offline')) this.conn.start();
@@ -83,6 +85,7 @@ export class App implements LobbyHost, MatchHost {
     this.match = null;
     this.local?.stop();
     this.local = null;
+    playBgm('lobby');
     this.lobby.show();
     this.lobby.render();
   }
@@ -136,6 +139,7 @@ export class App implements LobbyHost, MatchHost {
         if (this.match && this.match.id === m.matchId) { this.match.resume(m); break; }
         this.match?.destroy();
         this.lobby.hide();
+        playBgm('board');
         this.match = new MatchView(this.matchRoot, this, m, fromLocal);
         break;
       case 'events':

@@ -5,6 +5,7 @@
 import { CHARACTERS, ITEMS } from '../shared/data.ts';
 import type { SeatInfo } from '../shared/protocol.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
+import { sfx } from '../audio/sound.ts';
 import { el } from './dom.ts';
 import { cardIcon, portrait } from './pics.ts';
 import { wait } from './theme.ts';
@@ -23,11 +24,13 @@ const roll6 = () => 1 + Math.floor(Math.random() * 6);
 async function tumble(slots: HTMLElement[], values: number[], ms: number, cls = ''): Promise<void> {
   const until = Date.now() + ms;
   for (const s of slots) s.classList.add('rolling');
+  sfx('dice');
   while (Date.now() < until) {
     slots.forEach((s) => s.replaceChildren(dieFace(roll6(), cls)));
     await wait(70);
   }
   slots.forEach((s, i) => { s.classList.remove('rolling'); s.replaceChildren(dieFace(values[i], cls)); });
+  sfx('diceStop');
 }
 
 async function fadeOut(box: HTMLElement, ms: number): Promise<void> {
@@ -67,6 +70,7 @@ export async function showJudge(host: HTMLElement, title: string, dice: [number,
   host.append(box);
   await tumble(slots, dice, ms * 0.4, 'judge');
   label.textContent = verdict;
+  sfx(good ? 'good' : 'bad');
   await wait(ms * 0.5);
   await fadeOut(box, ms * 0.1);
 }
@@ -79,6 +83,7 @@ export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'c
     el('div', { class: 'cl-title' }, e.forced ? '결투장! 피할 수 없다' : '결투!'),
     el('div', { class: 'cl-row' }, side(e.a, '공격'), el('div', { class: 'cl-vs' }, 'VS'), side(e.b, '수비')));
   host.append(box);
+  sfx('vs');
   await wait(ms * 0.85);
   await fadeOut(box, ms * 0.15);
 }
@@ -191,6 +196,9 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
   const wName = seats[W.side.seat]?.name ?? '';
   verdict.textContent = W.side.role === 'atk' ? `${wName} 승리! 덤빈 팀이 이겼다` : `${wName} 승리! 막아 냈다`;
   verdict.classList.add('show');
+  if (W.side.seat === mySeat) sfx('win');
+  else if (L.side.seat === mySeat) sfx('lose');
+  else sfx('hit');
   await wait(ms * 0.3);
   await fadeOut(box, ms * 0.06);
 }

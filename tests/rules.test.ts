@@ -9,7 +9,7 @@ import { randomInt } from '../src/shared/rng.ts';
 import { playBotGame, setups, team } from './helpers/sim.ts';
 
 const board = BOARDS.village;
-const at = (x: number, y: number) => board.tiles.find((t) => t.x === x && t.y === y)!;
+const T = (id: number) => board.tiles[id];
 const ofType = (type: TileType) => board.tiles.filter((t) => t.type === type);
 const two = () => createGame(setups([team(['dizni', 'dao', 'bazzi']), team(['kephi', 'marid', 'uni'])]), 1);
 const four = () => createGame(setups([
@@ -163,7 +163,7 @@ describe('moving', () => {
   });
   it('stops at a fork and continues on the chosen way', () => {
     const s = two();
-    const fork = at(4, 8).id;
+    const fork = T(24).id;
     place(s, 0, before(fork));
     place(s, 1, board.start);
     rigMove(s, 3);
@@ -172,12 +172,12 @@ describe('moving', () => {
     expect(find(ev, 'branch')!.steps).toBe(2);
     expect(act(s, 0, { t: 'roll' }).ok).toBe(false);
     ok(act(s, 0, { t: 'branch', choice: 1 }));
-    expect(s.players[0].tile).toBe(at(5, 7).id);
+    expect(s.players[0].tile).toBe(T(70).id);
   });
   it('asks whether to fight when passing a foe, and passing goes on', () => {
     const s = two();
-    const t = at(3, 12).id;
-    place(s, 0, at(1, 12).id);
+    const t = T(3).id;
+    place(s, 0, T(1).id);
     place(s, 1, t);
     s.players[0].hand = [];
     s.players[1].hand = [];
@@ -186,12 +186,12 @@ describe('moving', () => {
     expect(find(ev, 'meet')).toMatchObject({ foe: 1, steps: 2 });
     expect(s.phase).toBe('challenge');
     ok(act(s, 0, { t: 'challenge', fight: false }));
-    expect(s.players[0].tile).toBe(at(5, 12).id);
+    expect(s.players[0].tile).toBe(T(5).id);
   });
   it('fighting a passed foe and winning continues the move', () => {
     const s = two();
-    place(s, 0, at(1, 12).id);
-    place(s, 1, at(3, 12).id);
+    place(s, 0, T(1).id);
+    place(s, 1, T(3).id);
     s.players[0].hand = [];
     s.players[1].hand = [];
     rigMove(s, 4);
@@ -208,11 +208,11 @@ describe('moving', () => {
     ev = ok(act(s, 0, { t: 'challenge', fight: true }));
     const b = find(ev, 'battle')!;
     expect(b.winner).toBe('a');
-    expect(s.players[0].tile).toBe(at(5, 12).id);
+    expect(s.players[0].tile).toBe(T(5).id);
   });
   it('forces a battle when passing a foe on an arena', () => {
     const s = two();
-    const arena = at(0, 9).id;
+    const arena = T(19).id;
     place(s, 0, before(arena));
     place(s, 1, arena);
     s.players[0].hand = [];
@@ -235,7 +235,7 @@ describe('moving', () => {
     const s = two();
     s.round = MAX_ROUNDS;
     s.turn = 1;
-    place(s, 1, at(5, 10).id);
+    place(s, 1, T(13).id);
     place(s, 0, board.start);
     rigMove(s, 1);
     const ev = ok(act(s, 1, { t: 'roll' }));
@@ -246,7 +246,7 @@ describe('moving', () => {
 describe('battle', () => {
   /** 두 자리를 같은 칸에서 만나게 하고(0이 와서 멈춤) 전투 준비까지 */
   function meet(s: GameState) {
-    const t = at(5, 10).id;
+    const t = T(13).id;
     place(s, 0, before(t));
     place(s, 1, t);
     rigMove(s, 1);
@@ -350,8 +350,8 @@ describe('battle', () => {
     s.outs.push(2);
     s.players[0].stats.kos = 1;
     s.players[1].hp = 1;
-    place(s, 1, at(5, 10).id);
-    place(s, 0, before(at(5, 10).id));
+    place(s, 1, T(13).id);
+    place(s, 0, before(T(13).id));
     rig(s, (r) => {
       const t = structuredClone(s);
       t.rng = r.rng;
@@ -386,22 +386,22 @@ describe('tiles', () => {
   }
 
   it('present gives one card; bless fills to five; curse takes all', () => {
-    let r = stepOn(at(2, 12).id, (s) => hand(s, 0, []));
+    let r = stepOn(T(2).id, (s) => hand(s, 0, []));
     expect(r.p.hand).toHaveLength(1);
-    r = stepOn(at(2, 8).id, (s) => hand(s, 0, ['shoe']));
+    r = stepOn(T(22).id, (s) => hand(s, 0, ['shoe']));
     expect(r.p.hand).toHaveLength(HAND_MAX);
-    r = stepOn(at(5, 6).id, (s) => hand(s, 0, ['shoe', 'potion']));
+    r = stepOn(T(33).id, (s) => hand(s, 0, ['shoe', 'potion']));
     expect(r.p.hand).toHaveLength(0);
     expect(find(r.ev, 'tile')!.lost).toBe(2);
   });
   it('water current moves on once per turn', () => {
-    const boost = at(6, 12).id;
+    const boost = T(6).id;
     const { ev, p } = stepOn(boost);
     expect(find(ev, 'boost')!.steps).toBe(3);
     expect(board.route[p.tile].length - board.route[boost].length).toBe(3);
   });
   it('jail holds for three turns and doubles let you out; a needle frees you at once', () => {
-    const jail = at(4, 10).id;
+    const jail = T(14).id;
     let r = stepOn(jail, (s) => hand(s, 0, []));
     expect(r.p.jail).toBe(JAIL_TURNS);
     expect(itemBlockReason(r.s, 0, 0)).toBeTruthy();
@@ -417,20 +417,20 @@ describe('tiles', () => {
     expect(r.p.hand).toHaveLength(0);
   });
   it('a failed escape uses up one jail turn', () => {
-    const r = stepOn(at(4, 10).id, (s) => hand(s, 0, []));
+    const r = stepOn(T(14).id, (s) => hand(s, 0, []));
     r.s.turn = 0;
     rig(r.s, (x) => d6(x) !== d6(x));
     const ev = ok(act(r.s, 0, { t: 'roll' }));
     expect(find(ev, 'escape')).toMatchObject({ ok: false, left: JAIL_TURNS - 1 });
   });
   it('warp jumps to its pair and resets the trail', () => {
-    const w = at(3, 10).id;
+    const w = T(15).id;
     const { p, ev } = stepOn(w);
     expect(find(ev, 'jump')).toMatchObject({ reason: 'warp', to: board.tiles[w].pair });
     expect(p.trail).toEqual(board.route[p.tile]);
   });
   it('fate dice: same → 2 cards, small gap → back 3, big → back 6, 5 → start', () => {
-    const fate = at(2, 0).id;
+    const fate = T(62).id;
     const want = { 0: 'lucky', 1: 'back3', 3: 'back6', 5: 'start' } as const;
     for (const [gap, result] of Object.entries(want)) {
       const s = two();
@@ -449,16 +449,16 @@ describe('tiles', () => {
     }
   });
   it('stardust fills the gauge; lucky and cloudy set the next move die range', () => {
-    let r = stepOn(at(6, 10).id);
+    let r = stepOn(T(12).id);
     expect(r.p.gauge).toBe(GAUGE_PER_STEP + 25);
-    r = stepOn(at(4, 12).id);
+    r = stepOn(T(4).id);
     expect(r.p.luck).toBe('hi');
-    r = stepOn(at(0, 10).id);
+    r = stepOn(T(18).id);
     expect(r.p.luck).toBe('lo');
     // 먹구름 다음 이동은 1~3
     for (let seed = 1; seed < 40; seed++) {
       const s = two();
-      place(s, 0, at(5, 10).id);
+      place(s, 0, T(13).id);
       s.players[1].tile = board.start;
       s.players[0].luck = 'lo';
       s.rng = seed;
@@ -469,11 +469,11 @@ describe('tiles', () => {
     }
   });
   it('weather tiles change the weather', () => {
-    const { s } = stepOn(at(8, 11).id);
+    const { s } = stepOn(T(9).id);
     expect(s.weather).toBe('water');
   });
   it('joker acts as some other tile', () => {
-    const { ev } = stepOn(at(6, 8).id);
+    const { ev } = stepOn(T(26).id);
     const j = find(ev, 'joker')!;
     expect(['item', 'bless', 'curse', 'gauge', 'lucky', 'unlucky', 'jail', 'fate']).toContain(j.as);
   });
@@ -483,7 +483,7 @@ describe('cards and skills', () => {
   it('banana pushes the leading foe back three; turtle slows the leader', () => {
     const s = two();
     hand(s, 0, ['banana', 'turtle']);
-    place(s, 1, at(5, 10).id);
+    place(s, 1, T(13).id);
     expect(leaderFoe(s, 0)).toBe(1);
     const before3 = s.players[1].trail.length;
     const ev = ok(act(s, 0, { t: 'item', slot: 0 }));
@@ -505,7 +505,7 @@ describe('cards and skills', () => {
     hand(s, 0, ['owl']);
     ok(act(s, 0, { t: 'item', slot: 0 }));
     expect(s.players[0].peace).toBe(PEACE_TURNS);
-    const t = at(5, 10).id;
+    const t = T(13).id;
     place(s, 0, before(t));
     place(s, 1, t);
     rigMove(s, 1);
@@ -516,7 +516,7 @@ describe('cards and skills', () => {
   it('a water balloon trap stops the next foe who walks over it', () => {
     const s = two();
     hand(s, 0, ['balloon']);
-    place(s, 0, at(5, 10).id);
+    place(s, 0, T(13).id);
     ok(act(s, 0, { t: 'item', slot: 0 }));
     expect(s.traps).toHaveLength(1);
     place(s, 0, board.start);
@@ -525,11 +525,11 @@ describe('cards and skills', () => {
     // 상대 차례: 함정 앞에서 지나가기
     expect(s.turn).toBe(1);
     hand(s, 1, []);
-    place(s, 1, before(before(at(5, 10).id)));
+    place(s, 1, before(before(T(13).id)));
     rigMove(s, 4);
     const ev = ok(act(s, 1, { t: 'roll' }));
     expect(find(ev, 'trap')).toMatchObject({ owner: 0, turns: 1 });
-    expect(s.players[1].tile).toBe(at(5, 10).id);
+    expect(s.players[1].tile).toBe(T(13).id);
   });
   it('turn skills need gauge; bazzi adds a move die', () => {
     const s = two();
@@ -556,8 +556,8 @@ describe('views', () => {
   });
   it('standings rank finished first, then by distance', () => {
     const s = four();
-    place(s, 2, at(5, 2).id);
-    place(s, 1, at(5, 6).id);
+    place(s, 2, T(53).id);
+    place(s, 1, T(33).id);
     expect(standings(s).slice(0, 2)).toEqual([2, 1]);
   });
   it('every item has a use and a positive weight', () => {

@@ -5,6 +5,7 @@
  * (view-state.ts), 묶음이 끝나면 서버가 보낸 상태로 맞춘다. 행동 버튼은 연출이 끝난 뒤에만 켜진다.
  * 전투 준비 때는 덤빈 팀과 막는 팀이 동시에 고른다(waitingSeats).
  */
+import { sfx } from '../audio/sound.ts';
 import type { BoardScene } from '../game/BoardScene.ts';
 import { applyEvent } from '../game/view-state.ts';
 import type { NetStatus } from '../net/connection.ts';
@@ -18,6 +19,7 @@ import {
 } from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
 import { showModal, toast } from './modal.ts';
+import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
 import { cardIcon, hasArt, icon, portrait } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
@@ -167,9 +169,11 @@ export class MatchView {
     this.weatherEl = el('div', { class: 'm-weather' });
     const emoteBtn = el('button', { type: 'button', class: 'btn small' }, '이모트');
     emoteBtn.addEventListener('click', () => this.openEmotes());
+    const soundBtn = el('button', { type: 'button', class: 'btn small' }, '소리');
+    soundBtn.addEventListener('click', () => showModal('소리', soundToggles(), [{ label: '닫기', primary: true }], { dismissable: true }));
     const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, '나가기');
     leaveBtn.addEventListener('click', () => this.confirmLeave());
-    const head = el('div', { class: 'm-head' }, this.roundEl, this.weatherEl, el('div', { class: 'grow' }), emoteBtn, leaveBtn);
+    const head = el('div', { class: 'm-head' }, this.roundEl, this.weatherEl, el('div', { class: 'grow' }), soundBtn, emoteBtn, leaveBtn);
 
     const players = el('div', { class: 'm-players' });
     this.chips = this.seats.map((s) => {
@@ -198,7 +202,15 @@ export class MatchView {
     this.bannerEl = el('div', { class: 'm-banner' });
     this.netEl = el('div', { class: 'm-net' }, '연결이 끊겼습니다 · 다시 연결하는 중… (그동안 AI가 대신 둡니다)');
     this.netEl.hidden = true;
-    const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, this.netEl);
+    // 전체 지도 보기 ↔ 말 따라가기
+    const mapBtn = el('button', { type: 'button', class: 'm-mapbtn' }, '전체 지도');
+    mapBtn.addEventListener('click', () => {
+      if (!this.scene) return;
+      const on = this.scene.toggleOverview();
+      mapBtn.textContent = on ? '가까이 보기' : '전체 지도';
+      mapBtn.classList.toggle('on', on);
+    });
+    const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, mapBtn, this.netEl);
 
     this.hand = el('div', { class: 'm-hand' });
     this.skills = el('div', { class: 'm-skills' });
@@ -572,7 +584,7 @@ export class MatchView {
     switch (e.e) {
       case 'turn':
         sc.setTurn(e.seat);
-        if (e.seat === this.seat) { this.banner('내 차례!'); navigator.vibrate?.(30); }
+        if (e.seat === this.seat) { this.banner('내 차례!'); sfx('turn'); navigator.vibrate?.(30); }
         break;
       case 'skip':
         sc.floatSeat(e.seat, '갇혀서 쉰다…', '#cfe6ff');
@@ -607,6 +619,7 @@ export class MatchView {
         break;
       case 'boost':
         sc.floatSeat(e.seat, `물살! +${e.steps}칸`, '#7ff0ff');
+        sfx('boost');
         await wait(ms(300));
         break;
       case 'tile':
@@ -614,6 +627,7 @@ export class MatchView {
         break;
       case 'joker':
         sc.floatTile(e.tile, `깜짝! → ${TILE_NAMES[e.as]}`, '#9dffcf');
+        sfx('star');
         this.log(`${this.name(e.seat)}: 깜짝 칸이 ${TILE_NAMES[e.as]}(으)로 변했다`);
         await wait(ms(700));
         break;
@@ -631,6 +645,7 @@ export class MatchView {
         if (e.ok) sc.release(e.seat);
         break;
       case 'draw':
+        sfx('card');
         if (e.full) sc.floatSeat(e.seat, '카드가 가득!', '#ffd84a');
         else sc.floatSeat(e.seat, e.item ? `+${ITEMS[e.item].name}` : '카드 +1', '#ffd84a');
         await wait(ms(400));
@@ -641,6 +656,7 @@ export class MatchView {
       case 'skill': {
         const sk = CHARACTERS[e.char].skill;
         sc.floatSeat(e.seat, `${sk.name}!${e.heal ? ` +${e.heal}` : ''}`, '#ffe9a0');
+        sfx('good');
         this.log(`${this.name(e.seat)}: ${CHARACTERS[e.char].name}의 기술 ${sk.name}`);
         await wait(ms(900));
         break;
@@ -666,6 +682,7 @@ export class MatchView {
       case 'steal': {
         const what = e.items.every((x) => x) ? e.items.map((x) => ITEMS[x!].name).join(', ') : `${e.items.length}장`;
         sc.floatSeat(e.to, `약탈! (${what})`, '#ffd84a');
+        sfx('card');
         this.log(`${this.name(e.to)} → ${this.name(e.from)}의 카드 ${what}을(를) 빼앗았다`);
         await wait(ms(400));
         break;
@@ -696,11 +713,11 @@ export class MatchView {
     const who = this.name(e.seat);
     switch (e.kind) {
       case 'item': sc.floatSeat(e.seat, '선물 상자!', '#ffd84a'); break;
-      case 'bless': sc.floatSeat(e.seat, '요정의 축복!', '#ffb3e6'); this.log(`${who}: 카드를 가득 채웠다`); break;
-      case 'curse': sc.floatSeat(e.seat, e.lost ? `카드 ${e.lost}장 잃음!` : '심술 칸(잃을 카드 없음)', '#c9a0ff'); this.log(`${who}: 심술 칸! 카드를 모두 잃었다`); break;
-      case 'gauge': sc.floatSeat(e.seat, `기술 +${e.gauge ?? 0}%`, '#ffe14d'); break;
-      case 'lucky': sc.floatSeat(e.seat, '행운! 다음 주사위 4~6', '#ffe14d'); break;
-      case 'unlucky': sc.floatSeat(e.seat, '먹구름… 다음 주사위 1~3', '#c8d0e0'); break;
+      case 'bless': sfx('good'); sc.floatSeat(e.seat, '요정의 축복!', '#ffb3e6'); this.log(`${who}: 카드를 가득 채웠다`); break;
+      case 'curse': sfx('bad'); sc.floatSeat(e.seat, e.lost ? `카드 ${e.lost}장 잃음!` : '심술 칸(잃을 카드 없음)', '#c9a0ff'); this.log(`${who}: 심술 칸! 카드를 모두 잃었다`); break;
+      case 'gauge': sfx('star'); sc.floatSeat(e.seat, `기술 +${e.gauge ?? 0}%`, '#ffe14d'); break;
+      case 'lucky': sfx('good'); sc.floatSeat(e.seat, '행운! 다음 주사위 4~6', '#ffe14d'); break;
+      case 'unlucky': sfx('bad'); sc.floatSeat(e.seat, '먹구름… 다음 주사위 1~3', '#c8d0e0'); break;
       case 'weather':
         if (e.weather) {
           sc.setWeather(e.weather);
@@ -719,6 +736,7 @@ export class MatchView {
     const sc = this.scene!;
     const who = this.name(e.seat);
     const name = ITEMS[e.item].name;
+    sfx('use');
     switch (e.item) {
       case 'shoe':
         sc.floatSeat(e.seat, '신발! 주사위 +1개', '#7ff0ff');
@@ -803,6 +821,7 @@ export class MatchView {
     this.ended = true;
     this.renderControls();
     await wait(300);
+    sfx(m.place === 1 ? 'goal' : 'lose');
     const f = this.final;
     const b = BOARDS[f.board];
     const rows = el('div', { class: 'result-list' });

@@ -198,70 +198,77 @@ export const TILE_NAMES: Record<TileType, string> = {
 /** 깜짝 칸이 흉내 내는 발판 */
 export const JOKER_POOL: TileType[] = ['item', 'bless', 'curse', 'gauge', 'lucky', 'unlucky', 'jail', 'fate'];
 
+/** 본길이 지나가는 방향(R 오른쪽, L 왼쪽, U 위, D 아래) */
+const STEP: Record<string, [number, number]> = { R: [1, 0], L: [-1, 0], U: [0, -1], D: [0, 1] };
+
 /**
- * 붐힐마을 한 바퀴: 9×13 칸 위를 지그재그로 올라가는 길(본길 68칸).
- * 두 군데 갈림길(4,8)·(4,4)은 길이가 같고, 지나는 발판이 다르다.
+ * 붐힐마을 한 바퀴: 항구에서 출발해 마을 위쪽 공원까지 굽이굽이 올라가는 길(본길 69칸).
+ * 판은 11×30 칸이고, 길은 칸 사이에 풀밭을 두고 이리저리 휘어진다.
+ * 두 군데 갈림길(24번·44번 칸)은 작은 고리를 이루며 길이가 같고, 지나는 발판이 다르다.
  * 비밀 통로 두 쌍은 양쪽으로 이어진다(앞쪽 칸에 멈추면 뒤로 돌아간다).
  */
 function buildVillageBoard(): Board {
-  const cols = 9;
-  const rows = 13;
-  const coords: [number, number][] = [];
-  const rowsY = [12, 10, 8, 6, 4, 2, 0];
-  rowsY.forEach((y, i) => {
-    const xs = Array.from({ length: cols }, (_, k) => (i % 2 === 0 ? k : cols - 1 - k));
-    for (const x of xs) coords.push([x, y]);
-    if (i < rowsY.length - 1) coords.push([i % 2 === 0 ? cols - 1 : 0, y - 1]);
-  });
+  const cols = 11;
+  const rows = 30;
+  const START: [number, number] = [1, 27];
+  // 고리는 본길이 '오른쪽 3칸 → 위 2칸', 다른 길이 '위 2칸 → 오른쪽 3칸'
+  const RING = 'RRRUU';
+  const MOVES = 'RRRRURURUULLLLLUUURRUURR' + RING + 'UULLLLLLUURURUU' + RING + 'UULLLLLLUUURRRRRRRU';
+  const coords: [number, number][] = [START];
+  for (const m of MOVES) {
+    const [x, y] = coords[coords.length - 1];
+    coords.push([x + STEP[m][0], y + STEP[m][1]]);
+  }
 
   type Spec = TileType | [TileType, Partial<Tile>];
-  const special: Record<string, Spec> = {
-    '0,12': 'start', '2,12': 'item', '4,12': 'lucky', '6,12': ['boost', { n: 3 }], '7,12': 'item',
-    '8,11': ['weather', { el: 'water' }],
-    '7,10': 'item', '6,10': 'gauge', '4,10': 'jail', '3,10': ['warp', { label: 'A' }], '1,10': 'item', '0,10': 'unlucky',
-    '0,9': 'arena',
-    '1,8': 'item', '2,8': 'bless', '3,8': 'unlucky', '5,8': 'item', '6,8': 'joker', '7,8': ['boost', { n: 3 }],
-    '8,6': ['weather', { el: 'fire' }], '7,6': 'item', '5,6': 'curse', '3,6': 'item', '2,6': 'gauge', '1,6': ['warp', { label: 'B' }],
-    '0,5': 'lucky',
-    '0,4': 'item', '2,4': 'arena', '3,4': 'unlucky', '5,4': 'item', '7,4': ['boost', { n: 4 }],
-    '8,3': ['weather', { el: 'wind' }],
-    '8,2': 'item', '7,2': 'jail', '5,2': 'gauge', '4,2': 'item', '3,2': 'curse', '1,2': ['boost', { n: 3 }],
-    '0,1': ['weather', { el: 'earth' }],
-    '0,0': 'item', '2,0': 'fate', '3,0': 'joker', '5,0': 'arena', '6,0': 'unlucky', '7,0': 'item', '8,0': 'goal',
+  // 본길 번호별 발판(나머지는 평범한 길)
+  const special: Record<number, Spec> = {
+    0: 'start', 2: 'item', 4: 'lucky', 6: ['boost', { n: 3 }], 7: 'item',
+    9: ['weather', { el: 'water' }],
+    11: 'item', 12: 'gauge', 14: 'jail', 15: ['warp', { label: 'A' }], 17: 'item', 18: 'unlucky',
+    19: 'arena',
+    21: 'item', 22: 'bless', 23: 'unlucky', 25: 'item', 26: 'joker', 27: ['boost', { n: 3 }],
+    30: ['weather', { el: 'fire' }], 31: 'item', 33: 'curse', 35: 'item', 36: 'gauge', 37: ['warp', { label: 'B' }],
+    39: 'lucky',
+    40: 'item', 42: 'arena', 43: 'unlucky', 45: 'item', 47: ['boost', { n: 4 }],
+    49: ['weather', { el: 'wind' }],
+    50: 'item', 51: 'jail', 53: 'gauge', 54: 'item', 55: 'curse', 57: ['boost', { n: 3 }],
+    59: ['weather', { el: 'earth' }],
+    60: 'item', 62: 'fate', 63: 'joker', 65: 'arena', 66: 'unlucky', 67: 'item', 68: 'goal',
   };
-  // 갈림길의 다른 길(한 줄 위, 길이는 본길과 같다)
-  const branches: { fork: [number, number]; merge: [number, number]; cells: [number, number, Spec][] }[] = [
-    { fork: [4, 8], merge: [8, 7], cells: [[4, 7, 'fate'], [5, 7, 'bless'], [6, 7, ['warp', { label: 'A' }]], [7, 7, 'gauge']] },
-    { fork: [4, 4], merge: [8, 3], cells: [[4, 3, 'bless'], [5, 3, 'fate'], [6, 3, 'joker'], [7, 3, ['warp', { label: 'B' }]]] },
+  // 갈림길의 다른 길(고리의 안쪽을 돌아 본길과 같은 칸에서 만난다)
+  const branches: { fork: number; merge: number; moves: string; cells: Spec[] }[] = [
+    { fork: 24, merge: 29, moves: 'UURR', cells: ['fate', 'bless', ['warp', { label: 'A' }], 'gauge'] },
+    { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'joker', ['warp', { label: 'B' }]] },
   ];
 
   const make = (id: number, x: number, y: number, spec: Spec | undefined): Tile => {
     const [type, extra] = typeof spec === 'string' ? [spec, {}] : spec ? spec : ['plain' as TileType, {}];
     return { id, x, y, type, next: [], ...extra };
   };
-  const tiles: Tile[] = coords.map(([x, y], id) => make(id, x, y, special[`${x},${y}`]));
+  const tiles: Tile[] = coords.map(([x, y], id) => make(id, x, y, special[id]));
   tiles.forEach((t, id) => { if (id + 1 < coords.length) t.next = [id + 1]; });
-  const at = (x: number, y: number) => tiles.find((t) => t.x === x && t.y === y)!;
 
   for (const br of branches) {
-    const fork = at(...br.fork);
-    const merge = at(...br.merge);
-    let prev = fork;
-    for (const [x, y, spec] of br.cells) {
+    let prev = tiles[br.fork];
+    let [x, y] = [prev.x, prev.y];
+    br.cells.forEach((spec, i) => {
+      x += STEP[br.moves[i]][0];
+      y += STEP[br.moves[i]][1];
       const t = make(tiles.length, x, y, spec);
       tiles.push(t);
       prev.next.push(t.id);
       prev = t;
-    }
-    prev.next = [merge.id];
+    });
+    prev.next = [br.merge];
   }
 
   // 비밀 통로 짝 잇기
   const warps = tiles.filter((t) => t.type === 'warp');
   for (const w of warps) w.pair = warps.find((o) => o !== w && o.label === w.label)!.id;
 
-  const start = at(0, 12).id;
-  const goal = at(8, 0).id;
+  const start = 0;
+  const goal = coords.length - 1;
   // 골까지 최소 거리(역방향 BFS)
   const prev: number[][] = tiles.map(() => []);
   for (const t of tiles) for (const n of t.next) prev[n].push(t.id);
