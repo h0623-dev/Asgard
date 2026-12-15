@@ -5,7 +5,7 @@
  */
 import Phaser from 'phaser';
 import { ART_BASE } from '../config.ts';
-import { ITEM_IDS } from '../shared/data.ts';
+import { CHAR_IDS, ITEM_IDS } from '../shared/data.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 export { ART_BASE };
@@ -21,11 +21,18 @@ export interface KitSprite {
   /** 칸(40px) 왼쪽 위 기준으로 그림을 그릴 위치 */
   offset: { x: number; y: number };
   animations: Record<string, KitAnim>;
+  /** 캐릭터: 팀 색 레이어 표시(같은 칸 배치의 흑백 그림, 흰색 = 팀 색 부분). 예전 에셋에는 없다 */
+  team?: string;
 }
 export type KitGroup = 'characters' | 'effects' | 'items' | 'tiles';
-export type Kit = Record<KitGroup, Record<string, KitSprite>>;
+const KIT_GROUPS: KitGroup[] = ['characters', 'effects', 'items', 'tiles'];
+export type Kit = Record<KitGroup, Record<string, KitSprite>> & {
+  /** 자리(seat)별 팀 색 [r, g, b]. null = 원본 그대로(빨강) */
+  team_tint?: (number[] | null)[];
+};
 
 export const kitKey = (name: string) => `kit-${name}`;
+const teamMaskKey = (char: string) => `kit-team-${char}`;
 /** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
 export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker'] as const;
 export const iconKey = (name: string) => `icon-${name}`;
@@ -38,7 +45,7 @@ export const FX_INFO_KEY = 'bh-fx-info';
 /** 전투에서 보여 주는 카드 그림. 키: iconKey(`card_${id}`) */
 export const cardKey = (id: string) => iconKey(`card_${id}`);
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다) */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey)]);
 
 export interface FxPieceInfo {
   frames: number;
@@ -66,9 +73,10 @@ export function queueArt(scene: Phaser.Scene): void {
   load.json('bh-kit', 'kit.json');
   // 스프라이트시트의 칸 크기는 kit.json 에 있으므로 그것을 읽은 뒤 이어서 받는다
   load.once('filecomplete-json-bh-kit', (_key: string, _type: string, kit: Kit) => {
-    for (const group of Object.values(kit)) {
-      for (const [name, meta] of Object.entries(group)) {
+    for (const group of KIT_GROUPS) {
+      for (const [name, meta] of Object.entries(kit[group] ?? {})) {
         load.spritesheet(kitKey(name), 'kit/' + meta.file, { frameWidth: meta.frame_w, frameHeight: meta.frame_h });
+        if (meta.team) load.image(teamMaskKey(name), 'kit/' + meta.team);
       }
     }
   });
@@ -111,25 +119,81 @@ export function registerFx(scene: Phaser.Scene): Record<string, FxPieceInfo> | n
 
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 
+function createAnims(scene: Phaser.Scene, name: string, meta: KitSprite): void {
+  for (const [anim, a] of Object.entries(meta.animations)) {
+    const key = `${name}:${anim}`;
+    if (scene.anims.exists(key)) continue;
+    scene.anims.create({
+      key,
+      frames: a.frames.map((frame) => ({ key: kitKey(name), frame })),
+      frameRate: 1000 / avg(a.frame_ms),
+      repeat: a.loop ? -1 : 0,
+    });
+  }
+}
+
 /** create()에서 호출. 애니메이션 키: `${이름}:${동작}` (예: 'bazzi:idle_right') */
 export function registerAnims(scene: Phaser.Scene): Kit {
   const kit = scene.cache.json.get('bh-kit') as Kit;
-  const anims = scene.anims;
-  for (const group of Object.values(kit)) {
-    for (const [name, meta] of Object.entries(group)) {
-      for (const [anim, a] of Object.entries(meta.animations)) {
-        const key = `${name}:${anim}`;
-        if (anims.exists(key)) continue;
-        anims.create({
-          key,
-          frames: a.frames.map((frame) => ({ key: kitKey(name), frame })),
-          frameRate: 1000 / avg(a.frame_ms),
-          repeat: a.loop ? -1 : 0,
-        });
-      }
-    }
+  for (const group of KIT_GROUPS) {
+    for (const [name, meta] of Object.entries(kit[group] ?? {})) createAnims(scene, name, meta);
   }
   return kit;
+}
+
+/**
+ * 팀 색 픽셀(원본은 빨강 계열)을 tint 색으로: 가장 밝은 값 hi, 어두운 값 lo 로 lo + (hi-lo)*색/255.
+ * 에셋 파이프라인(scripts/boomhill/build_assets.py team_color)과 같은 식이다.
+ */
+function recolor(src: HTMLImageElement | HTMLCanvasElement, mask: HTMLImageElement | HTMLCanvasElement, tint: number[]): HTMLCanvasElement {
+  const w = src.width;
+  const h = src.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(mask, 0, 0);
+  const m = ctx.getImageData(0, 0, w, h).data;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(src, 0, 0);
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const t = m[i] / 255;
+    if (!t || !d[i + 3]) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const hi = Math.max(r, g, b);
+    const lo = Math.min(r, g, b);
+    for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * (1 - t) + (lo + ((hi - lo) * tint[c]) / 255) * t);
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/**
+ * 자리(seat) 색으로 칠한 캐릭터(크레이지아케이드처럼 팀 색 부분만 바뀐다).
+ * 처음 한 번 그림과 애니메이션을 만들고, 이름을 돌려준다: 그림 키 kitKey(이름), 애니메이션 `${이름}:${동작}`.
+ * 0번 자리(빨강)나 팀 색 표시가 없는 예전 에셋이면 원래 캐릭터 이름 그대로.
+ */
+export function teamChar(scene: Phaser.Scene, char: string, seat: number): string {
+  const kit = scene.cache.json.get('bh-kit') as Kit | undefined;
+  const meta = kit?.characters?.[char];
+  const tint = kit?.team_tint?.[seat];
+  if (!meta || !tint || !scene.textures.exists(teamMaskKey(char)) || !scene.textures.exists(kitKey(char))) return char;
+  const name = `${char}@${seat}`;
+  const key = kitKey(name);
+  if (!scene.textures.exists(key)) {
+    const src = scene.textures.get(kitKey(char)).getSourceImage() as HTMLImageElement;
+    const mask = scene.textures.get(teamMaskKey(char)).getSourceImage() as HTMLImageElement;
+    const tex = scene.textures.addCanvas(key, recolor(src, mask, tint));
+    if (!tex) return char;
+    // 스프라이트시트처럼 번호 프레임(왼쪽 위부터 줄마다)
+    for (let i = 0; i < meta.frame_count; i++) {
+      tex.add(i, 0, (i % meta.columns) * meta.frame_w, Math.floor(i / meta.columns) * meta.frame_h, meta.frame_w, meta.frame_h);
+    }
+  }
+  createAnims(scene, name, meta);
+  return name;
 }
 
 /** 키트 그림의 기준점: 'feet' = 칸 아래쪽 가운데(캐릭터, 타일), 'center' = 칸 가운데(효과) */

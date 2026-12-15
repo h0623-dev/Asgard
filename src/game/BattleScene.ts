@@ -15,7 +15,7 @@ import { CHARACTERS, ITEMS, type CharId } from '../shared/data.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, kitKey, kitOrigin, registerFx, type FxPieceInfo, type Kit } from './art.ts';
+import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, kitKey, kitOrigin, registerFx, teamChar, type FxPieceInfo, type Kit } from './art.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
@@ -50,6 +50,8 @@ interface Side {
   group: Phaser.GameObjects.Container;
   hero: Phaser.GameObjects.Sprite;
   heroChar: CharId;
+  /** 팀 색으로 칠한 그림 이름(애니메이션 `${heroLook}:${동작}`) */
+  heroLook: string;
   heroX: number;
   heroScale: number;
   mates: { sprite: Phaser.GameObjects.Sprite; char: CharId }[];
@@ -429,8 +431,9 @@ export class BattleScene extends Phaser.Scene {
     const sprite = (char: CharId, x: number, y: number, scale: number) => {
       const meta = this.kit!.characters[char];
       const o = kitOrigin(meta, 'feet');
-      const s = this.add.sprite(x, y, kitKey(char), meta.animations[`idle_${face}`]?.frames[0] ?? 0).setOrigin(o.x, o.y).setScale(scale);
-      s.play(`${char}:idle_${face}`);
+      const look = teamChar(this, char, f.seat);
+      const s = this.add.sprite(x, y, kitKey(look), meta.animations[`idle_${face}`]?.frames[0] ?? 0).setOrigin(o.x, o.y).setScale(scale);
+      s.play(`${look}:idle_${face}`);
       return s;
     };
     // 뒤에 선 두 팀원
@@ -471,7 +474,7 @@ export class BattleScene extends Phaser.Scene {
     plate.add([bg, roleBg, roleText, name, hpBar, hpText]);
     root.add(plate);
     const side: Side = {
-      info: f, role, dir, col, group, hero, heroChar, heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
+      info: f, role, dir, col, group, hero, heroChar, heroLook: teamChar(this, heroChar, f.seat), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
     };
     this.drawHp(side, f.hp);
     return side;
@@ -699,14 +702,14 @@ export class BattleScene extends Phaser.Scene {
     const feet = this.Y(FEET);
     this.tweens.killTweensOf(W.hero);
     W.hero.y = feet;
-    W.hero.play(`${W.heroChar}:walk_${W.dir > 0 ? 'right' : 'left'}`);
+    W.hero.play(`${W.heroLook}:walk_${W.dir > 0 ? 'right' : 'left'}`);
     const trail = this.burst('star_trail', from - W.dir * 30 * u, feet - 50 * u, 1.5, W.dir < 0);
     if (trail) this.tweens.add({ targets: trail, x: from + dash - W.dir * 40 * u, duration: ms * 0.2 });
     sfx('boost');
     this.tweens.add({ targets: W.hero, x: from + dash, duration: ms * 0.2, ease: 'Quad.easeIn' });
     await wait(ms * 0.2);
     if (!alive()) return;
-    W.hero.play(`${W.heroChar}:idle_${W.dir > 0 ? 'right' : 'left'}`);
+    W.hero.play(`${W.heroLook}:idle_${W.dir > 0 ? 'right' : 'left'}`);
 
     // 물풍선이 날아간다
     const bMeta = this.kit!.effects.balloon;
@@ -839,7 +842,7 @@ export class BattleScene extends Phaser.Scene {
     const b = this.add.sprite(L.hero.x, feet, kitKey('trap_bubble'), 0).setOrigin(o.x, o.y).setScale(L.heroScale);
     this.root!.add(b);
     b.play('trap_bubble:trap');
-    L.hero.play(`${L.heroChar}:trapped`, true);
+    L.hero.play(`${L.heroLook}:trapped`, true);
     sfx('bubble');
     b.setScale(L.heroScale * 0.2);
     this.tweens.add({ targets: b, scale: L.heroScale, duration: 220, ease: 'Back.easeOut' });
@@ -849,7 +852,7 @@ export class BattleScene extends Phaser.Scene {
     if (!b.active) return;
     b.play('trap_bubble:pop_die');
     b.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => b.destroy());
-    L.hero.play(`${L.heroChar}:die`);
+    L.hero.play(`${L.heroLook}:die`);
     sfx('pop');
     this.burst('bubbles', L.hero.x, feet - 60 * u, 2.2);
     await wait(ms * 0.4);
@@ -866,7 +869,7 @@ export class BattleScene extends Phaser.Scene {
     this.letters('lose', L.col, this.Y(132), 140);
     this.tweens.killTweensOf(W.hero);
     W.hero.y = this.Y(FEET);
-    W.hero.play(`${W.heroChar}:hurrah`);
+    W.hero.play(`${W.heroLook}:hurrah`);
     for (const m of W.mates) this.tweens.add({ targets: m.sprite, y: m.sprite.y - 16 * u, duration: 160, yoyo: true, repeat: 2, ease: 'Quad.easeOut' });
     this.burst('confetti', W.heroX, this.Y(FEET - 100), 2.3);
     this.time.delayedCall(260, () => this.burst('confetti', W.heroX - W.dir * 50 * u, this.Y(FEET - 130), 1.8));
@@ -874,7 +877,7 @@ export class BattleScene extends Phaser.Scene {
     if (!ko) {
       this.tweens.killTweensOf(L.hero);
       L.hero.y = this.Y(FEET);
-      if (!lose.blocked) L.hero.play(`${L.heroChar}:faint`);
+      if (!lose.blocked) L.hero.play(`${L.heroLook}:faint`);
       L.hero.setTint(0xb8bcc8);
       for (const m of L.mates) m.sprite.setTint(0x9aa0b0);
     }

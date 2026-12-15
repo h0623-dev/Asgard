@@ -15,7 +15,7 @@ import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile
 import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, type Kit } from './art.ts';
+import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, teamChar, type Kit } from './art.ts';
 import { WORLD_MARGIN, villageLayout, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 
@@ -36,6 +36,8 @@ export interface BoardInit {
 interface Token {
   seat: number;
   char: CharId;
+  /** 팀 색으로 칠한 그림의 이름(애니메이션 `${look}:${동작}`) */
+  look: string;
   root: Phaser.GameObjects.Container;
   /** 깡충 뛰는 부분(몸). 발밑 그림자(base)는 땅에 남는다 */
   hop: Phaser.GameObjects.Container;
@@ -621,10 +623,11 @@ export class BoardScene extends Phaser.Scene {
     const hop = this.add.container(0, 0);
     root.add([base, hop]);
     let body: Phaser.GameObjects.Sprite | null = null;
+    const look = this.art ? teamChar(this, char, seat) : char;
     if (this.art) {
       const meta = this.kit!.characters[char];
       const o = kitOrigin(meta, 'feet');
-      body = this.add.sprite(0, 0, kitKey(char), 0).setOrigin(o.x, o.y).setScale(S * 0.95);
+      body = this.add.sprite(0, 0, kitKey(look), 0).setOrigin(o.x, o.y).setScale(S * 0.95);
       hop.add(body);
     } else {
       hop.add(this.add.circle(0, -cell * 0.36, cell * 0.3, SEAT_COLORS[seat]).setStrokeStyle(Math.max(1.5, cell * 0.06), 0xffffff));
@@ -632,19 +635,19 @@ export class BoardScene extends Phaser.Scene {
     }
     const tag = this.text(0, -cell * (this.art ? 1.45 : 0.8), '', 0.22, '#cfe6ff').setVisible(false);
     root.add(tag);
-    const tk: Token = { seat, char, root, hop, base, body, bubble: null, tag, tile, facing, moving: false };
+    const tk: Token = { seat, char, look, root, hop, base, body, bubble: null, tag, tile, facing, moving: false };
     this.idle(tk);
     return tk;
   }
 
   private idle(tk: Token): void {
     if (this.view.players[tk.seat]?.out) return;
-    if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.char}:idle_${tk.facing}`, true);
+    if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.look}:idle_${tk.facing}`, true);
   }
 
   private walk(tk: Token, dir: Dir): void {
     tk.facing = dir;
-    if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.char}:walk_${dir}`, true);
+    if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.look}:walk_${dir}`, true);
   }
 
   /** 같은 칸에 여럿이면 옆으로 나란히 */
@@ -695,7 +698,7 @@ export class BoardScene extends Phaser.Scene {
       b.play('trap_bubble:trap');
       tk.root.add(b);
       tk.bubble = b;
-      if (tk.body?.active) tk.body.play(`${tk.char}:trapped`, true);
+      if (tk.body?.active) tk.body.play(`${tk.look}:trapped`, true);
     } else {
       const b = this.add.circle(0, -cell * 0.4, cell * 0.44).setStrokeStyle(Math.max(2, cell * 0.07), 0x9fd8ff).setFillStyle(0x9fd8ff, 0.25);
       tk.root.add(b);
@@ -889,8 +892,8 @@ export class BoardScene extends Phaser.Scene {
     const ax = A.root.x;
     const bx = B.root.x;
     const aRight = bx >= ax;
-    if (A.body?.active) A.body.play(`${A.char}:walk_${aRight ? 'right' : 'left'}`, true);
-    if (B.body?.active) B.body.play(`${B.char}:walk_${aRight ? 'left' : 'right'}`, true);
+    if (A.body?.active) A.body.play(`${A.look}:walk_${aRight ? 'right' : 'left'}`, true);
+    if (B.body?.active) B.body.play(`${B.look}:walk_${aRight ? 'left' : 'right'}`, true);
     await Promise.all([
       this.tween({ targets: A.root, x: ax + (aRight ? d : -d), duration: ms * 0.22, yoyo: true, ease: 'Quad.easeIn' }),
       this.tween({ targets: B.root, x: bx + (aRight ? -d : d), duration: ms * 0.22, yoyo: true, ease: 'Quad.easeIn' }),
@@ -924,7 +927,7 @@ export class BoardScene extends Phaser.Scene {
     await wait(ms * 0.4);
     this.popBubble(tk, false);
     sfx('pop');
-    if (tk.body?.active) tk.body.play(`${tk.char}:die`);
+    if (tk.body?.active) tk.body.play(`${tk.look}:die`);
     this.floatSeat(seat, '탈락!', '#ff8a8a');
     await wait(ms * 0.35);
     this.view.players[seat].out = true;
@@ -978,7 +981,7 @@ export class BoardScene extends Phaser.Scene {
   hurrah(seat: number): void {
     const tk = this.tokens[seat];
     if (!tk) return;
-    if (tk.body?.active) tk.body.play(`${tk.char}:hurrah`);
+    if (tk.body?.active) tk.body.play(`${tk.look}:hurrah`);
     this.floatSeat(seat, '골인!', '#ffd84a');
   }
 

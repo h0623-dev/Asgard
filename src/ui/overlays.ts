@@ -78,7 +78,7 @@ export async function showJudge(host: HTMLElement, title: string, dice: [number,
 /** 결투 시작: 두 팀이 마주 선다 */
 export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'clash' }>, seats: SeatInfo[], colors: string[], ms: number): Promise<void> {
   const side = (seat: number, role: string) => el('div', { class: 'cl-side', style: `--c:${colors[seat]}` },
-    portrait(seats[seat].team[role === '공격' ? 0 : 1].id, 56), el('b', {}, seats[seat].name), el('small', {}, role === '공격' ? '덤빈 팀' : '막는 팀'));
+    portrait(seats[seat].team[role === '공격' ? 0 : 1].id, 56, '', seat), el('b', {}, seats[seat].name), el('small', {}, role === '공격' ? '덤빈 팀' : '막는 팀'));
   const box = el('div', { class: 'clash-pop' },
     el('div', { class: 'cl-title' }, e.forced ? '결투장! 피할 수 없다' : '결투!'),
     el('div', { class: 'cl-row' }, side(e.a, '공격'), el('div', { class: 'cl-vs' }, 'VS'), side(e.b, '수비')));
@@ -93,7 +93,7 @@ interface SidePart { root: HTMLElement; dice: HTMLElement; slots: HTMLElement[];
 function pickTag(s: BattleSide): HTMLElement | null {
   if (!s.pick) return null;
   if (s.pick.card) return el('div', { class: 'bt-tag card' }, cardIcon(s.pick.card, 22), el('span', {}, ITEMS[s.pick.card].name));
-  if (s.pick.skill) return el('div', { class: 'bt-tag skill' }, portrait(s.pick.skill, 22), el('span', {}, CHARACTERS[s.pick.skill].skill.name));
+  if (s.pick.skill) return el('div', { class: 'bt-tag skill' }, portrait(s.pick.skill, 22, '', s.seat), el('span', {}, CHARACTERS[s.pick.skill].skill.name));
   return null;
 }
 
@@ -118,7 +118,7 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
     const res = el('div', { class: 'bt-res' });
     const root = el('div', { class: `bt-side ${atk ? 'atk' : 'def'}${s.seat === mySeat ? ' me' : ''}`, style: `--c:${colors[s.seat]}` },
       el('div', { class: 'bt-role' }, atk ? '덤빈 팀 · 공격 주사위' : '막는 팀 · 방어 주사위'),
-      el('div', { class: 'bt-head' }, portrait(s.char, 54), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[s.char].name), el('small', {}, seats[s.seat]?.name ?? ''))),
+      el('div', { class: 'bt-head' }, portrait(s.char, 54, '', s.seat), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[s.char].name), el('small', {}, seats[s.seat]?.name ?? ''))),
       tags, dice, total, calc, res);
     parts.push({ root, dice, slots, total, calc, res, side: s });
     arena.append(root);

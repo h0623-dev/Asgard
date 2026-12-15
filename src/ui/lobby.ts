@@ -159,7 +159,7 @@ export class Lobby {
     for (let i = 0; i < 4; i++) {
       const s = room.seats[i];
       list.append(s
-        ? el('div', { class: 'room-seat' }, portrait(s.team[0].id, 32), el('span', {}, s.name))
+        ? el('div', { class: 'room-seat' }, portrait(s.team[0].id, 32, '', i), el('span', {}, s.name))
         : el('div', { class: 'room-seat empty' }, el('div', { class: 'pic empty', style: '--s:32px' }), el('span', {}, '빈자리 (AI)')));
     }
     const leave = el('button', { type: 'button', class: 'btn' }, '방 나가기');

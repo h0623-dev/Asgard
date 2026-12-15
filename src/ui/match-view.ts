@@ -193,7 +193,7 @@ export class MatchView {
       const badge = el('div', { class: 'chip-badge' });
       const emote = el('div', { class: 'chip-emote' });
       const root = el('button', { type: 'button', class: `chip${s.seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[s.seat]}` },
-        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
+        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26, '', s.seat), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
         el('div', { class: 'hp' }, hpFill, hpText),
         el('div', { class: 'gauge' }, gauge),
         el('div', { class: 'chip-bot' }, cards, info),
@@ -327,7 +327,7 @@ export class MatchView {
       const sk = CHARACTERS[m.id].skill;
       const ok = this.skillReason(idx) === null;
       const btn = el('button', { type: 'button', class: `skill-btn w-${sk.when}${ok ? '' : ' dim'}${me.gauge >= sk.cost ? ' full' : ''}${this.popKey === `s${idx}` ? ' sel' : ''}` },
-        portrait(m.id, 22), el('span', {}, sk.name), el('small', {}, `${sk.cost}%`));
+        portrait(m.id, 22, '', this.seat), el('span', {}, sk.name), el('small', {}, `${sk.cost}%`));
       btn.addEventListener('click', () => this.openSkill(idx));
       return btn;
     }));
@@ -449,7 +449,7 @@ export class MatchView {
       const sk = CHARACTERS[m.id].skill;
       if (sk.when !== 'battle') return;
       const why = pickBlockReason(f, this.seat, { k: 'skill', idx });
-      const b = el('button', { type: 'button', class: `btn prep skill${why ? ' dim' : ''}` }, portrait(m.id, 26), el('div', {}, el('b', {}, `${sk.name} (${sk.cost}%)`), el('small', {}, sk.desc)));
+      const b = el('button', { type: 'button', class: `btn prep skill${why ? ' dim' : ''}` }, portrait(m.id, 26, '', this.seat), el('div', {}, el('b', {}, `${sk.name} (${sk.cost}%)`), el('small', {}, sk.desc)));
       if (why) b.disabled = true;
       b.addEventListener('click', () => pick({ k: 'skill', idx }));
       opts.push(b);
@@ -523,7 +523,7 @@ export class MatchView {
     const f = this.final;
     const use = el('button', { type: 'button', class: 'btn primary' }, f.phase === 'battle' ? '이 기술로 싸우기' : '기술 쓰기');
     use.addEventListener('click', () => this.sendAct({ t: 'act', a: f.phase === 'battle' ? { t: 'battle', pick: { k: 'skill', idx } } : { t: 'skill', idx } }));
-    const body = el('div', { class: 'pop-body' }, portrait(m.id, 40),
+    const body = el('div', { class: 'pop-body' }, portrait(m.id, 40, '', this.seat),
       el('div', {}, el('b', {}, `${CHARACTERS[m.id].name} · ${sk.name} (${sk.cost}%)`), el('p', {}, `${sk.when === 'battle' ? '전투 준비 때' : '내 차례에 굴리기 전'} · ${sk.desc}`)));
     this.pop.replaceChildren(body, reason ? el('div', { class: 'pop-why' }, reason) : use);
     this.pop.hidden = false;
@@ -837,7 +837,7 @@ export class MatchView {
       const def = CHARACTERS[m.id];
       const st = charStats(m.id, m.level);
       const role = i === 0 ? `공격 주사위 ${st.atk}개 · 공격력 ${st.power}` : i === 1 ? `방어 주사위 ${st.def}개` : `작전 +${st.wit}`;
-      list.append(el('div', { class: 'ti-row' }, portrait(m.id, 36),
+      list.append(el('div', { class: 'ti-row' }, portrait(m.id, 36, '', seat),
         el('div', { class: 'ti-text' }, el('b', {}, `${POSITIONS[i]} · ${def.name} Lv.${m.level} (${ELEMENT_NAMES[def.el]})`),
           el('span', { class: 'ti-role' }, role),
           el('small', {}, `기술 ${def.skill.name}(${def.skill.cost}%): ${def.skill.desc}`))));
@@ -876,7 +876,7 @@ export class MatchView {
       const p = f.players[seat];
       const s = this.seats[seat];
       rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[seat]}` },
-        el('b', { class: 'rr-place' }, PLACE_LABEL[i]), portrait(s.team[0].id, 32),
+        el('b', { class: 'rr-place' }, PLACE_LABEL[i]), portrait(s.team[0].id, 32, '', seat),
         el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`)));
     });
     const st = f.players[this.seat].stats;

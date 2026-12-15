@@ -34,13 +34,18 @@ function img(src: string, alt: string, onFail: () => void): HTMLImageElement {
   return i;
 }
 
-/** 캐릭터 얼굴(희귀도 테두리) */
-export function portrait(id: CharId, size = 40, extra = ''): HTMLElement {
+/**
+ * 캐릭터 얼굴(희귀도 테두리). seat 를 주면 그 자리(팀) 색으로 칠한 얼굴(1~3번 자리. 0번은 원본 빨강).
+ * 팀 색 얼굴이 없는 예전 에셋이면 원본 얼굴을 쓴다.
+ */
+export function portrait(id: CharId, size = 40, extra = '', seat = 0): HTMLElement {
   const def = CHARACTERS[id];
   const box = el('div', { class: `pic face r-${def.rarity} ${extra}`, style: `--s:${size}px` });
   const fb = () => box.append(fallback(def.name.slice(0, 1), `c-${id}`));
-  if (artOk) box.append(img(`${ART_BASE}kit/portraits/${id}.png`, def.name, fb));
-  else fb();
+  const plain = () => box.append(img(`${ART_BASE}kit/portraits/${id}.png`, def.name, fb));
+  if (!artOk) fb();
+  else if (seat > 0) box.append(img(`${ART_BASE}kit/portraits/${id}_${seat}.png`, def.name, plain));
+  else plain();
   return box;
 }
 

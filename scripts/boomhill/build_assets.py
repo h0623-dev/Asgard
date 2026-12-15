@@ -12,15 +12,21 @@ import shutil
 import sys
 
 KIT_FILES = {
-    'characters': ['dao', 'bazzi', 'dizni', 'marid'],
+    'characters': [],  # 캐릭터는 모두 원본 레이어로 합성한다(BOMBERS)
     'effects': ['balloon', 'stream', 'trap_bubble'],
     'items': [],
     'tiles': ['grass', 'grass_alt', 'road', 'box_red', 'box_orange', 'house_red', 'house_blue', 'tree'],
 }
 
-# 샘플 키트에 없는 캐릭터: 원본(2d/020_bomber)의 부위 레이어를 키트와 같은 방식으로 합성한다.
+# 캐릭터: 원본(2d/020_bomber)의 부위 레이어를 샘플 키트와 같은 방식으로 합성한다.
+# (샘플 키트의 다오·배찌·디지니·마리드도 같은 코드로 합성하면 키트 그림과 같다)
+# 팀 색 레이어(…LayerAdjust)는 따로 표시해 두어 팀마다 색을 바꿔 칠한다(TEAM_TINT).
 # 게임 데이터(src/shared/data.ts CHAR_IDS)의 id -> 원본 캐릭터 코드
 BOMBERS = {
+    'dao': 'C00',
+    'bazzi': 'C06',
+    'dizni': 'C01',
+    'marid': 'C04',
     'uni': 'C02',
     'mos': 'C03',
     'ethi': 'C05',
@@ -34,6 +40,10 @@ BOMBER_ACTIONS = {
     'die': 'Die', 'faint': 'Faint', 'hurrah': 'Hurrah',
 }
 SHEET_COLUMNS = 8
+# 자리(seat)별 팀 색. 원본 그림의 팀 색은 빨강이라 0번 자리는 그대로 쓴다.
+# 팀 색 픽셀 (r,g,b)는 가장 밝은 값 hi, 가장 어두운 값 lo 로 lo + (hi-lo)*색/255 가 된다
+# (빨강 255,0,0 -> 색 그대로, 밝은 반사광은 흰빛, 그늘은 어둡게). 게임(src/game/art.ts)도 같은 식을 쓴다.
+TEAM_TINT = [None, (40, 110, 255), (30, 185, 60), (255, 200, 0)]
 
 # 아이콘: 이름 -> 원본 그림(첫 프레임만 쓴다)
 ICONS = {
@@ -314,11 +324,12 @@ def compose_bomber(bnb_dir, code, Image):
             with open(base + '.json', encoding='utf-8') as f:
                 atlas = json.load(f)
             sheet = Image.open(base + '.png').convert('RGBA')
+            adjust = base.endswith('Adjust')
             for fr in atlas['frames']:
                 parts = per_index.setdefault(fr['index'], [])  # 빈 프레임도 깜빡임 연출에 쓰이므로 남긴다
                 if fr.get('empty') or not fr.get('w'):
                     continue
-                parts.append((sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h'])), fr['center']))
+                parts.append((sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h'])), fr['center'], adjust))
             for anim in atlas.get('animations') or []:
                 for nm in anim['name'].split('+'):
                     nm = nm.strip()
@@ -331,22 +342,32 @@ def compose_bomber(bnb_dir, code, Image):
         frames = {}
         for index, parts in per_index.items():
             canvas = Image.new('RGBA', (ANCHOR * 2, ANCHOR * 2), (0, 0, 0, 0))
-            for crop, c in parts:
-                canvas.alpha_composite(crop, (ANCHOR - c['x'], ANCHOR - c['y']))
-            frames[index] = canvas
+            # 팀 색 표시: 같은 순서로 덮되 팀 색 레이어는 흰색, 나머지는 검은색으로 칠한다
+            mask = Image.new('RGBA', (ANCHOR * 2, ANCHOR * 2), (0, 0, 0, 0))
+            for crop, c, adjust in parts:
+                pos = (ANCHOR - c['x'], ANCHOR - c['y'])
+                canvas.alpha_composite(crop, pos)
+                solid = Image.new('RGBA', crop.size, (255, 255, 255, 255) if adjust else (0, 0, 0, 255))
+                solid.putalpha(crop.getchannel('A'))
+                mask.alpha_composite(solid, pos)
+            frames[index] = (canvas, mask)
         order = [i for i in (seq['frames'] if seq else sorted(frames)) if i in frames]
         ms = [m or 100 for m in (seq['frame_ms'] if seq else [100] * len(order))][:len(order)]
         actions[kit_name] = (frames, order, ms, [i for i in release['frames'] if i in frames] if release else None)
 
     # 모든 프레임을 담는 공통 크기
-    boxes = [im.getbbox() for frames, _, _, _ in actions.values() for im in frames.values()]
+    boxes = [im.getbbox() for frames, _, _, _ in actions.values() for im, _ in frames.values()]
     boxes = [b for b in boxes if b]
     x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
     x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
     fw, fh = x1 - x0, y1 - y0
-    tiles, animations = [], {}
-    def add(im):
+    tiles, masks, animations = [], [], {}
+    def add(pair):
+        im, mask = pair
         tiles.append(im.crop((x0, y0, x1, y1)))
+        # 보이는 픽셀 가운데 팀 색 레이어가 맨 위인 정도(0~255)
+        m = mask.crop((x0, y0, x1, y1))
+        masks.append(Image.composite(m.getchannel('R'), Image.new('L', m.size, 0), m.getchannel('A').point(lambda a: 255 if a else 0)))
         return len(tiles) - 1
     for kit_name, (frames, order, ms, release) in actions.items():
         sheet_index = {i: add(frames[i]) for i in sorted(set(order) | set(release or []))}
@@ -365,27 +386,46 @@ def compose_bomber(bnb_dir, code, Image):
             animations[kit_name] = {'frames': seq, 'frame_ms': ms, 'loop': False}
     rows = (len(tiles) + SHEET_COLUMNS - 1) // SHEET_COLUMNS
     sheet = Image.new('RGBA', (SHEET_COLUMNS * fw, rows * fh), (0, 0, 0, 0))
+    team = Image.new('L', sheet.size, 0)
     for i, im in enumerate(tiles):
         sheet.paste(im, ((i % SHEET_COLUMNS) * fw, (i // SHEET_COLUMNS) * fh))
+        team.paste(masks[i], ((i % SHEET_COLUMNS) * fw, (i // SHEET_COLUMNS) * fh))
     # 키트 offset: 칸 왼쪽 위에서 본 프레임 왼쪽 위. 기준점은 칸 왼쪽, 맨 아랫줄(위에서 CELL-1)
     meta = {
         'frame_w': fw, 'frame_h': fh, 'columns': SHEET_COLUMNS, 'frame_count': len(tiles),
         'offset': {'x': x0 - ANCHOR, 'y': y0 - ANCHOR + CELL - 1}, 'animations': animations,
     }
-    return sheet, meta
+    return sheet, meta, team
 
 
-def portrait(sheet, meta, Image):
-    """정면(idle_down) 첫 프레임의 윗부분을 정사각형으로 잘라 초상화로 쓴다"""
+def team_color(px, m, tint):
+    """팀 색 레이어 픽셀(빨강 계열)을 tint 색으로. m(0~255)은 팀 색 레이어가 덮은 정도"""
+    r, g, b, a = px
+    if not m or not a:
+        return px
+    hi, lo = max(r, g, b), min(r, g, b)
+    t = m / 255
+    out = [round(c * (1 - t) + (lo + (hi - lo) * k / 255) * t) for c, k in zip((r, g, b), tint)]
+    return (*out, a)
+
+
+def portrait(sheet, meta, Image, team=None):
+    """정면(idle_down) 첫 프레임의 윗부분을 정사각형으로 잘라 초상화로 쓴다. team 을 주면 같은 자리의 팀 색 표시도"""
     i = meta['animations']['idle_down']['frames'][0]
     fw, fh, cols = meta['frame_w'], meta['frame_h'], meta['columns']
-    frame = sheet.crop(((i % cols) * fw, (i // cols) * fh, (i % cols) * fw + fw, (i // cols) * fh + fh))
+    box = ((i % cols) * fw, (i // cols) * fh, (i % cols) * fw + fw, (i // cols) * fh + fh)
+    frame = sheet.crop(box)
     bx0, by0, bx1, by1 = frame.getbbox()
     side = max(bx1 - bx0, 1)
     cx = (bx0 + bx1) // 2
+    sq = (cx - side // 2, by0, cx - side // 2 + side, by0 + side)
     out = Image.new('RGBA', (side, side), (0, 0, 0, 0))
-    out.paste(frame.crop((cx - side // 2, by0, cx - side // 2 + side, by0 + side)), (0, 0))
-    return out
+    out.paste(frame.crop(sq), (0, 0))
+    if team is None:
+        return out
+    m = Image.new('L', (side, side), 0)
+    m.paste(team.crop(box).crop(sq), (0, 0))
+    return out, m
 
 
 def build(hub_dir, bnb_dir, out_dir):
@@ -408,18 +448,28 @@ def build(hub_dir, bnb_dir, out_dir):
             shutil.copyfile(os.path.join(kit_src, meta['file']), os.path.join(out_dir, 'kit', meta['file']))
             kit_out[group][name] = {k: meta[k] for k in ('file', 'frame_w', 'frame_h', 'columns', 'frame_count', 'offset', 'animations') if k in meta}
 
-    # 1-1) 키트에 없는 캐릭터 합성
-    for cid, code in BOMBERS.items():
-        sheet, meta = compose_bomber(bnb_dir, code, Image)
-        meta = {'file': f'characters/{cid}.png', **meta}
-        sheet.save(os.path.join(out_dir, 'kit', meta['file']), optimize=True)
-        kit_out['characters'][cid] = meta
-
-    # 1-2) 초상화(모든 캐릭터)
+    # 1-1) 캐릭터 합성: 그림 시트와 팀 색 표시(같은 칸 배치의 흑백 그림)
+    # 1-2) 초상화: 원본(빨강)은 {id}.png, 다른 자리 색은 {id}_{자리}.png
     os.makedirs(os.path.join(out_dir, 'kit', 'portraits'), exist_ok=True)
-    for cid, meta in kit_out['characters'].items():
-        sheet = Image.open(os.path.join(out_dir, 'kit', meta['file'])).convert('RGBA')
-        portrait(sheet, meta, Image).save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}.png'), optimize=True)
+    kit_out['team_tint'] = [list(t) if t else None for t in TEAM_TINT]
+    for cid, code in BOMBERS.items():
+        sheet, meta, team = compose_bomber(bnb_dir, code, Image)
+        meta = {'file': f'characters/{cid}.png', 'team': f'characters/{cid}_team.png', **meta}
+        sheet.save(os.path.join(out_dir, 'kit', meta['file']), optimize=True)
+        team.save(os.path.join(out_dir, 'kit', meta['team']), optimize=True)
+        kit_out['characters'][cid] = meta
+        face, face_team = portrait(sheet, meta, Image, team)
+        face.save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}.png'), optimize=True)
+        for seat, tint in enumerate(TEAM_TINT):
+            if not tint:
+                continue
+            px, mk = face.load(), face_team.load()
+            out = face.copy()
+            po = out.load()
+            for y in range(face.height):
+                for x in range(face.width):
+                    po[x, y] = team_color(px[x, y], mk[x, y], tint)
+            out.save(os.path.join(out_dir, 'kit', 'portraits', f'{cid}_{seat}.png'), optimize=True)
 
     # 1-3) 아이콘(첫 프레임)
     os.makedirs(os.path.join(out_dir, 'kit', 'icons'), exist_ok=True)
