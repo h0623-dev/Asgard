@@ -556,7 +556,7 @@ export class Lobby {
     return el('div', { class: 'tab-plaza' },
       el('section', { class: 'card plaza-users' },
         el('div', { class: 'row' }, el('h3', {}, `접속 중 ${this.onlineCount}명`), el('div', { class: 'grow' }),
-          el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 친구 신청·차단')),
+          el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 친구 신청·차단·신고')),
         this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
       this.liveCard(),
       el('section', { class: 'card plaza-chat' }, el('h3', {}, '광장 채팅'), this.plazaBox.el,
