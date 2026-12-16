@@ -65,6 +65,8 @@ export const STORAGE_KEYS = {
   updateFailed: 'boomhill-dice/update-failed',
   /** 대전 탭에서 마지막으로 고른 판 방식·판 */
   playPrefs: 'boomhill-dice/play-prefs',
+  /** 채팅에서 차단한 사람(공개 번호와 그때의 이름). 이 기기에만 저장 */
+  blocked: 'boomhill-dice/blocked',
 } as const;
 
 /**

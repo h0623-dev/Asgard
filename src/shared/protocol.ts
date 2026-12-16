@@ -10,7 +10,8 @@ export type { Profile };
 /**
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
- *    (같은 4 안에서 Google 로그인 google·googleSwitch 를 더했다. 모르는 메시지는 서로 무시하므로 버전은 그대로)
+ *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice 를 더했다.
+ *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
 export const PROTOCOL_VERSION = 4;
@@ -20,6 +21,23 @@ export type EmoteId = (typeof EMOTES)[number];
 export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[] }
 /** 방에서 고르는 판: 판 id 또는 무작위 */
 export type BoardPick = BoardId | 'random';
+/** 채팅하는 곳: 광장(판 밖의 모두) / 방 / 판(모두) / 판(우리 편만, 팀전) */
+export type ChatChannel = 'plaza' | 'room' | 'match' | 'side';
+export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 'side'];
+/**
+ * 채팅 한 줄. uid 는 보낸 사람의 공개 번호(계정 번호에서 만든 것, 차단에 쓴다). sys 는 서버 알림(들어옴·나감).
+ * seat 은 판 채팅에서 보낸 자리
+ */
+export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean }
+/** 접속한 사람의 지금 상태 */
+export type UserState = 'lobby' | 'room' | 'queue' | 'match';
+/** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터 */
+export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number }
+/** 광장 접속자 목록에 보내는 최대 인원 */
+export const PLAZA_LIST_MAX = 100;
+/** 광장에서 새로 들어온 사람에게 보여 주는 지난 글 수(서버 메모리에만 있다) */
+export const PLAZA_HISTORY = 40;
+
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
 export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean }
 
@@ -52,14 +70,20 @@ export type ClientMsg =
    */
   | { t: 'google'; idToken: string; auto?: boolean }
   /** google other 를 받은 뒤 "그 기록으로 바꾸기" */
-  | { t: 'googleSwitch' };
+  | { t: 'googleSwitch' }
+  /** 채팅 보내기(src/shared/chat.ts 로 다듬어 같은 곳에 있는 사람에게 보낸다) */
+  | { t: 'chat'; ch: ChatChannel; text: string }
+  /** 광장 화면을 열었다/닫았다: 연 동안 접속자 목록을 받는다(열 때 지난 글도) */
+  | { t: 'plaza'; open: boolean }
+  /** 내가 있는 방으로 그 사람을 부른다 */
+  | { t: 'invite'; uid: string };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
 
 export type ServerMsg =
   /** google: 이 계정이 Google 계정에 연결되어 있다 */
-  | { t: 'welcome'; token: string; profile: Profile; google?: boolean }
+  | { t: 'welcome'; token: string; profile: Profile; google?: boolean; uid?: string }
   /**
    * Google 로그인 결과. linked: 이 계정이 연결됨 / other: 그 Google 계정은 다른 기록에 연결되어 있음(googleSwitch 로 바꿀 수 있다)
    * failed: 확인하지 못함(auto 로그인이면 앱은 조용히 넘긴다)
@@ -78,6 +102,13 @@ export type ServerMsg =
   | { t: 'left' }
   /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */
   | { t: 'deleted' }
+  | { t: 'chat'; line: ChatLine }
+  /** 광장 접속자 목록(online: 모두 몇 명인지). history 는 광장을 열 때만 */
+  | { t: 'plaza'; online: number; users: OnlineUser[]; history?: ChatLine[] }
+  /** 다른 사람이 방으로 불렀다 */
+  | { t: 'invite'; from: string; uid: string; code: string; mode: ModeId }
+  /** 알림 한 줄(초대를 보냈음 등). 앱은 잠깐 띄운다 */
+  | { t: 'notice'; message: string }
   /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
   | { t: 'update' };
 

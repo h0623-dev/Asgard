@@ -45,7 +45,7 @@ export class App implements LobbyHost, MatchHost {
 
   constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
     this.matchRoot = matchRoot;
-    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false } };
+    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '' };
     this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
     this.conn.onMessage = (m) => this.onServer(m, false);
     this.conn.onStatus = (s) => {
@@ -178,6 +178,9 @@ export class App implements LobbyHost, MatchHost {
     showUpdateRequired();
   }
 
+  /** 내 공개 번호(판 채팅에서 내 글 표시) */
+  myUid(): string { return this.state.uid; }
+
   /** 판 화면을 닫고 로비로 */
   endMatch(): void {
     this.match?.destroy();
@@ -201,6 +204,7 @@ export class App implements LobbyHost, MatchHost {
         storage.save(STORAGE_KEYS.token, m.token);
         this.setProfile(m.profile);
         this.state.google.linked = m.google === true;
+        this.state.uid = m.uid ?? '';
         if (this.googleAsk) { this.googleAsk = null; this.state.google.busy = false; }
         if (switched) toast(`Google 계정의 기록('${m.profile.name}')을 불러왔습니다`);
         else void this.googleAuto();
@@ -258,6 +262,19 @@ export class App implements LobbyHost, MatchHost {
         break;
       case 'emote':
         this.match?.onEmote(m.seat, m.id);
+        break;
+      case 'chat':
+        if (m.line.ch === 'match' || m.line.ch === 'side') this.match?.onChat(m.line);
+        else this.lobby.onChat(m.line);
+        break;
+      case 'plaza':
+        this.lobby.onPlaza(m);
+        break;
+      case 'invite':
+        if (!this.match) this.lobby.onInvite(m);
+        break;
+      case 'notice':
+        toast(m.message);
         break;
       case 'result':
         if (!fromLocal) this.setProfile(m.profile);

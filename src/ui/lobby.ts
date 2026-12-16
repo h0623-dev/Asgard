@@ -1,5 +1,5 @@
 /**
- * 로비: 대전(빠른 대전·방·연습) / 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
+ * 로비: 대전(빠른 대전·방·연습) / 광장(접속자·채팅) / 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
@@ -13,9 +13,15 @@ import {
 import {
   DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, summonRates, validName, type Profile,
 } from '../shared/progression.ts';
-import { QUEUE_SECONDS, type BoardPick, type ClientMsg, type RoomMember } from '../shared/protocol.ts';
+import { hasBadWord } from '../shared/chat.ts';
+import {
+  QUEUE_SECONDS, type BoardPick, type ChatLine, type ClientMsg, type OnlineUser, type RoomMember, type ServerMsg, type UserState,
+} from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
+import { sfx } from '../audio/sound.ts';
+import { block, blockedList, isBlocked, unblock } from './blocks.ts';
+import { ChatBox } from './chat-box.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { showModal, toast } from './modal.ts';
@@ -31,6 +37,8 @@ export interface LobbyState {
   room: { code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number } | null;
   /** Google 로그인. available: 이 앱에서 쓸 수 있음 / linked: 이 계정이 연결됨 / busy: 로그인하는 중 */
   google: { available: boolean; linked: boolean; busy: boolean };
+  /** 내 공개 번호(서버 welcome). 채팅에서 내 글을 알아보는 데 쓴다 */
+  uid: string;
 }
 
 export interface LobbyHost {
@@ -57,8 +65,11 @@ function loadPrefs(): { mode: ModeId; board: BoardPick } {
 const boardName = (b: BoardPick) => (b === 'random' ? '무작위' : BOARDS[b].name);
 const boardDesc = (b: BoardPick) => (b === 'random' ? '여섯 판 가운데 하나를 무작위로 고릅니다' : BOARDS[b].desc);
 
-type Tab = 'play' | 'chars' | 'summon' | 'info';
-const TABS: [Tab, string][] = [['play', '대전'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
+type Tab = 'play' | 'plaza' | 'chars' | 'summon' | 'info';
+const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
+const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중' };
+/** 사람 보기에 쓰는 것(접속자 목록 또는 채팅 줄에서) */
+type Person = { uid: string; name: string } & Partial<OnlineUser>;
 const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
 const pct = (r: number) => `${(r * 100).toFixed(r * 100 < 10 ? 1 : 0)}%`;
 
@@ -76,6 +87,18 @@ export class Lobby {
   private board: BoardPick;
   /** 대전 탭 위쪽 마을 마당(한 번 만들어 계속 쓴다: 다시 그려도 걷던 자리 그대로) */
   private yard: LobbyYard | null = null;
+  /** 광장 채팅·방 채팅(한 번 만들어 계속 쓴다: 다시 그려도 쓰던 글이 남는다) */
+  private readonly plazaBox: ChatBox;
+  private readonly roomBox: ChatBox;
+  /** 방 채팅이 어느 방의 것인가(방이 바뀌면 비운다) */
+  private chatRoom = '';
+  private users: OnlineUser[] = [];
+  private onlineCount = 0;
+  /** 광장 탭 밖에서 온 광장 글 수 */
+  private unread = 0;
+  /** 서버에 광장을 열었다고 알렸다(접속자 목록을 받는 중) */
+  private plazaSent = false;
+  private tabBtns = new Map<Tab, HTMLButtonElement>();
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -85,11 +108,23 @@ export class Lobby {
     this.body = el('main', { class: 'l-body' });
     this.nav = el('nav', { class: 'l-tabs' });
     for (const [id, label] of TABS) {
-      const b = el('button', { type: 'button', class: 'l-tab', 'data-tab': id }, label);
+      const b = el('button', { type: 'button', class: 'l-tab', 'data-tab': id }, label, el('i', { class: 'tab-badge' }));
       b.addEventListener('click', () => { this.tab = id; this.body.scrollTop = 0; this.render(); });
       this.nav.append(b);
+      this.tabBtns.set(id, b);
     }
     root.append(this.head, this.body, this.nav);
+    const myUid = () => this.host.state.uid;
+    this.plazaBox = new ChatBox({
+      placeholder: '광장에 이야기하기', channels: [{ id: 'plaza', label: '광장' }], myUid, empty: '아직 아무도 말하지 않았어요. 먼저 인사해 보세요!',
+      onSend: (text) => this.host.send({ t: 'chat', ch: 'plaza', text }),
+      onName: (l) => this.showPerson(this.personOf(l)),
+    });
+    this.roomBox = new ChatBox({
+      placeholder: '방 사람들에게 이야기하기', channels: [{ id: 'room', label: '방' }], myUid, empty: '방 사람들끼리만 보이는 채팅입니다',
+      onSend: (text) => this.host.send({ t: 'chat', ch: 'room', text }),
+      onName: (l) => this.showPerson(this.personOf(l)),
+    });
   }
 
   show(): void { this.root.hidden = false; }
@@ -102,18 +137,85 @@ export class Lobby {
     this.render();
     return true;
   }
-  hide(): void { this.root.hidden = true; }
+  hide(): void {
+    this.root.hidden = true;
+    this.syncPlaza();
+  }
 
   render(): void {
+    this.syncPlaza();
     if (this.root.hidden) return;
     const scroll = this.body.scrollTop;
+    // 입력 중인 칸(채팅·방 코드)은 다시 그린 뒤에도 그대로 이어 쓰게 한다
+    const active = document.activeElement;
+    const keep = active instanceof HTMLInputElement && this.body.contains(active)
+      ? { node: active, start: active.selectionStart, end: active.selectionEnd } : null;
+    const room = this.host.state.room?.code ?? '';
+    if (room !== this.chatRoom) { this.roomBox.clear(); this.chatRoom = room; }
+    if (this.tab === 'plaza') this.unread = 0;
     this.renderHead();
-    for (const b of this.nav.children) b.classList.toggle('active', (b as HTMLElement).dataset.tab === this.tab);
-    const content = this.tab === 'play' ? this.playTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
+    this.renderNav();
+    const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.plazaTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.replaceChildren(content);
     this.body.scrollTop = scroll;
+    for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
+    if (keep?.node.isConnected) {
+      keep.node.focus({ preventScroll: true });
+      try { keep.node.setSelectionRange(keep.start, keep.end); } catch { /* 숫자 칸 등 */ }
+    }
     this.yard?.wake();
     this.syncQueueTimer();
+  }
+
+  private renderNav(): void {
+    for (const [id, b] of this.tabBtns) {
+      b.classList.toggle('active', id === this.tab);
+      const badge = b.querySelector('.tab-badge') as HTMLElement;
+      const n = id === 'plaza' ? this.unread : 0;
+      badge.textContent = n > 99 ? '99+' : String(n);
+      badge.hidden = n === 0;
+    }
+  }
+
+  /** 광장 탭을 보고 있는 동안만 서버에서 접속자 목록을 받는다 */
+  private syncPlaza(): void {
+    if (!this.online) { this.plazaSent = false; return; }
+    const want = this.tab === 'plaza' && !this.root.hidden;
+    if (want === this.plazaSent) return;
+    this.plazaSent = want;
+    this.host.send({ t: 'plaza', open: want });
+  }
+
+  // ── 채팅·광장(앱이 서버 메시지를 넘겨준다) ──
+  onChat(line: ChatLine): void {
+    if (line.ch === 'plaza') {
+      const shown = this.plazaBox.add(line);
+      if (shown && !line.sys && line.uid !== this.host.state.uid && (this.tab !== 'plaza' || this.root.hidden)) {
+        this.unread++;
+        this.renderNav();
+      }
+    } else if (line.ch === 'room') {
+      this.roomBox.add(line);
+    }
+  }
+
+  onPlaza(m: Extract<ServerMsg, { t: 'plaza' }>): void {
+    this.users = m.users;
+    this.onlineCount = m.online;
+    if (m.history) this.plazaBox.setLines(m.history);
+    if (this.tab === 'plaza') this.render();
+  }
+
+  /** 다른 사람이 방으로 불렀다. 차단한 사람이거나 이미 방·대전 줄에 있으면 넘긴다 */
+  onInvite(m: Extract<ServerMsg, { t: 'invite' }>): void {
+    const st = this.host.state;
+    if (isBlocked(m.uid) || st.room || st.queue || this.root.hidden) return;
+    sfx('turn');
+    showModal(`${m.from}님이 불렀어요`, `${MODES[m.mode].name} 방(코드 ${m.code})에 들어갈까요?`, [
+      { label: '차단', onClick: () => this.confirmBlock({ uid: m.uid, name: m.from }) },
+      { label: '다음에', back: true },
+      { label: '들어가기', primary: true, onClick: () => { this.tab = 'play'; this.host.send({ t: 'joinRoom', code: m.code }); } },
+    ]);
   }
 
   private get p(): Profile | null { return this.host.state.profile; }
@@ -271,17 +373,20 @@ export class Lobby {
       start.addEventListener('click', () => this.host.send({ t: 'startRoom' }));
       actions.append(start);
     }
+    const invite = el('button', { type: 'button', class: 'btn small' }, '광장에서 부르기');
+    invite.addEventListener('click', () => { this.tab = 'plaza'; this.body.scrollTop = 0; this.render(); });
     const card = el('section', { class: 'card room' },
-      el('p', { class: 'muted' }, '친구에게 방 코드를 알려 주세요'),
+      el('p', { class: 'muted' }, '친구에게 방 코드를 알려 주거나 광장에서 불러 보세요'),
       el('div', { class: 'room-code' }, room.code),
       el('p', { class: 'room-rule' }, `${mode.name} · ${boardName(room.board)}`), list, actions,
-      room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'));
-    if (!room.host) return card;
+      el('div', { class: 'row' }, room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'), el('div', { class: 'grow' }), invite));
+    this.roomBox.setEnabled(true);
+    const chat = el('section', { class: 'card room-chat' }, el('h3', {}, '방 채팅'), this.roomBox.el);
+    if (!room.host) return el('div', { class: 'room-box' }, card, chat);
     // 방장: 판 방식과 판을 바꿀 수 있다
-    const box = el('div', { class: 'room-box' }, card,
+    return el('div', { class: 'room-box' }, card, chat,
       this.modeCard(room.mode, (m) => this.host.send({ t: 'roomSet', mode: m })),
       this.boardCard('판', room.board, (b) => this.host.send({ t: 'roomSet', board: b })));
-    return box;
   }
 
   private teamCard(): HTMLElement {
@@ -299,6 +404,77 @@ export class Lobby {
     const hp = team.reduce((sum, id) => sum + charStats(id, p?.chars[id] ?? 1).hp, 0);
     return el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 팀'), el('div', { class: 'grow' }), edit),
       slots, el('p', { class: 'muted' }, `팀 체력 ${hp} · 공격 자리는 덤빌 때, 수비 자리는 막을 때 주사위를 굴리고, 작전 자리는 전투 값에 보너스를 더합니다.`));
+  }
+
+  // ── 광장 ──────────────────────────────────────────
+  private plazaTab(): HTMLElement {
+    const box = el('div', { class: 'tab-plaza' });
+    if (!this.online) {
+      this.plazaBox.setEnabled(false, '서버에 연결된 뒤에 이야기할 수 있습니다');
+      const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
+      retry.addEventListener('click', () => this.host.reconnect());
+      box.append(el('section', { class: 'card' }, el('p', { class: 'notice' }, '광장은 서버에 연결되어 있을 때 열립니다.'), el('div', { class: 'row' }, retry)),
+        el('section', { class: 'card plaza-chat' }, this.plazaBox.el));
+      return box;
+    }
+    this.plazaBox.setEnabled(true);
+    const me = this.host.state.uid;
+    const inRoom = !!this.host.state.room;
+    const strip = el('div', { class: 'user-strip' });
+    for (const u of this.users) {
+      const b = el('button', { type: 'button', class: `user-chip s-${u.state}${u.uid === me ? ' me' : ''}${isBlocked(u.uid) ? ' blocked' : ''}` },
+        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, u.uid === me ? `나 · ${STATE_LABEL[u.state]}` : STATE_LABEL[u.state]));
+      b.addEventListener('click', () => this.showPerson(u));
+      strip.append(b);
+    }
+    const more = this.onlineCount > this.users.length ? el('p', { class: 'muted' }, `그 밖에 ${this.onlineCount - this.users.length}명이 더 있어요`) : el('span');
+    return el('div', { class: 'tab-plaza' },
+      el('section', { class: 'card plaza-users' },
+        el('div', { class: 'row' }, el('h3', {}, `접속 중 ${this.onlineCount}명`), el('div', { class: 'grow' }),
+          el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 전적·차단')),
+        this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
+      el('section', { class: 'card plaza-chat' }, el('h3', {}, '광장 채팅'), this.plazaBox.el,
+        el('p', { class: 'muted' }, '판 밖에 있는 모든 사람에게 보입니다. 욕설·주소·전화번호는 가려지고, 저장되지 않습니다.')));
+  }
+
+  /** 채팅 줄의 보낸 사람 → 접속자 목록에 있으면 그 정보까지 */
+  private personOf(l: ChatLine): Person {
+    return this.users.find((u) => u.uid === l.uid) ?? { uid: l.uid, name: l.name };
+  }
+
+  /** 사람 보기: 전적, 방으로 부르기, 차단 */
+  private showPerson(u: Person): void {
+    const me = u.uid === this.host.state.uid;
+    const blocked = isBlocked(u.uid);
+    const body = el('div', { class: 'person' },
+      u.lead ? portrait(u.lead, 64) : el('span'),
+      el('div', {}, el('b', {}, u.name),
+        u.games !== undefined ? el('p', {}, `${u.games}판 · 1등 ${u.firsts ?? 0}번`) : el('span'),
+        el('p', { class: 'muted' }, u.state ? `지금: ${STATE_LABEL[u.state]}` : '지금은 광장 목록에 없어요'),
+        blocked ? el('p', { class: 'notice' }, '차단한 사람입니다') : el('span')));
+    const actions: Parameters<typeof showModal>[2] = [{ label: '닫기', back: true }];
+    if (!me) {
+      actions.unshift(blocked
+        ? { label: '차단 풀기', onClick: () => { unblock(u.uid); this.blocksChanged(); toast(`${u.name}님 차단을 풀었습니다`); } }
+        : { label: '차단', danger: true, onClick: () => this.confirmBlock(u) });
+      if (this.host.state.room && u.state === 'lobby' && !blocked) {
+        actions.push({ label: '방으로 부르기', primary: true, onClick: () => this.host.send({ t: 'invite', uid: u.uid }) });
+      }
+    }
+    showModal(me ? '나' : u.name, body, actions, { dismissable: true });
+  }
+
+  private confirmBlock(u: { uid: string; name: string }): void {
+    showModal(`${u.name}님을 차단할까요?`, '이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 정보 탭에서 풀 수 있습니다.', [
+      { label: '취소', back: true },
+      { label: '차단', danger: true, onClick: () => { block(u.uid, u.name); this.blocksChanged(); toast(`${u.name}님을 차단했습니다`); } },
+    ]);
+  }
+
+  private blocksChanged(): void {
+    this.plazaBox.refresh();
+    this.roomBox.refresh();
+    this.render();
   }
 
   // ── 캐릭터 ────────────────────────────────────────
@@ -425,6 +601,7 @@ export class Lobby {
         el('p', {}, `${p?.name ?? '손님'} · ${p?.stats.games ?? 0}판 · 1등 ${p?.stats.firsts ?? 0}번`),
         ...this.accountInfo(),
         el('div', { class: 'row account-row' }, privacyLink, el('div', { class: 'grow' }), remove)),
+      this.blockedCard(),
       el('section', { class: 'card' }, el('h3', {}, '소리'), soundToggles(),
         el('p', { class: 'muted' }, '배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.')),
       el('section', { class: 'card' }, el('h3', {}, '게임 방법'), el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
@@ -434,6 +611,23 @@ export class Lobby {
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
+  }
+
+  /** 차단한 사람 목록(이 기기에만 저장) */
+  private blockedCard(): HTMLElement {
+    const list = blockedList();
+    const card = el('section', { class: 'card' }, el('h3', {}, '차단한 사람'));
+    if (!list.length) {
+      card.append(el('p', { class: 'muted' }, '차단한 사람이 없습니다. 채팅에서 이름을 누르면 차단할 수 있어요.'));
+      return card;
+    }
+    for (const b of list) {
+      const off = el('button', { type: 'button', class: 'btn small' }, '풀기');
+      off.addEventListener('click', () => { unblock(b.uid); this.blocksChanged(); });
+      card.append(el('div', { class: 'row blocked-row' }, el('span', {}, b.name), el('div', { class: 'grow' }), off));
+    }
+    card.append(el('p', { class: 'muted' }, '차단한 사람의 채팅 글과 부르기가 보이지 않습니다. 이 목록은 이 기기에만 저장됩니다.'));
+    return card;
   }
 
   /** 계정 종류(손님 / Google 계정 연결)와 로그인 버튼 */
@@ -476,6 +670,7 @@ export class Lobby {
         label: '바꾸기', primary: true, keepOpen: true, onClick: () => {
           const name = input.value.trim();
           if (!validName(name)) { toast('이름은 2~10자, 한글·영문·숫자·_만 쓸 수 있습니다'); return; }
+          if (hasBadWord(name)) { toast('이름에 쓸 수 없는 말이 들어 있습니다'); return; }
           this.host.send({ t: 'rename', name });
           close();
         },

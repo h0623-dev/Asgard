@@ -13,7 +13,9 @@ import type { NetStatus } from '../net/connection.ts';
 import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
-import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { block } from './blocks.ts';
+import { ChatBox } from './chat-box.ts';
 import {
   MAX_ROUNDS, battleBase, itemBlockReason, pickBlockReason, skillBlockReason, teamPower, waitingSeats,
   type GameEvent, type GameView, type Pick, type PlayerView,
@@ -29,6 +31,8 @@ import { SEAT_CSS, wait } from './theme.ts';
 export interface MatchHost {
   send(msg: ClientMsg): boolean;
   endMatch(): void;
+  /** 내 공개 번호(판 채팅에서 내 글 표시) */
+  myUid(): string;
 }
 
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
@@ -90,6 +94,11 @@ export class MatchView {
   private pop!: HTMLElement;
   /** 열린 팝업: 카드 칸 번호 또는 기술(팀 자리) */
   private popKey: string | null = null;
+  /** 판 채팅(다른 사람이 있는 온라인 판에서만) */
+  private chat: ChatBox | null = null;
+  private chatPanel: HTMLElement | null = null;
+  private chatBtn: HTMLButtonElement | null = null;
+  private chatUnread = 0;
 
   constructor(root: HTMLElement, host: MatchHost, start: StartMsg, local: boolean) {
     this.root = root;
@@ -173,12 +182,79 @@ export class MatchView {
   }
 
   onEmote(seat: number, id: EmoteId): void {
+    this.bubble(seat, [icon(`emote_${id}`, '', 30), el('span', {}, EMOTE_TEXT[id])], false);
+  }
+
+  /** 판 채팅 한 줄: 채팅 창에 넣고, 창이 닫혀 있으면 보낸 사람 칸 아래 말풍선과 채팅 단추의 숫자 */
+  onChat(line: ChatLine): void {
+    if (!this.chat || !this.chat.add(line)) return;
+    if (line.seat !== undefined) this.bubble(line.seat, [el('span', {}, line.ch === 'side' ? `(우리 편) ${line.text}` : line.text)], true);
+    if (this.chatPanel?.hidden && line.uid !== this.host.myUid()) {
+      this.chatUnread++;
+      this.paintChatBtn();
+    }
+  }
+
+  private bubble(seat: number, content: Node[], say: boolean): void {
     const chip = this.chips[seat];
     if (!chip) return;
-    chip.emote.replaceChildren(icon(`emote_${id}`, '', 30), el('span', {}, EMOTE_TEXT[id]));
+    chip.emote.replaceChildren(...content);
+    chip.emote.classList.toggle('say', say);
     chip.emote.classList.remove('show');
     void chip.emote.offsetWidth;
     chip.emote.classList.add('show');
+  }
+
+  private paintChatBtn(): void {
+    if (!this.chatBtn) return;
+    const badge = this.chatBtn.querySelector('.tab-badge') as HTMLElement;
+    badge.textContent = this.chatUnread > 99 ? '99+' : String(this.chatUnread);
+    badge.hidden = this.chatUnread === 0;
+  }
+
+  private toggleChat(open = this.chatPanel?.hidden === true): void {
+    if (!this.chatPanel || !this.chat) return;
+    this.chatPanel.hidden = !open;
+    this.chatBtn?.classList.toggle('on', open);
+    if (open) {
+      this.chatUnread = 0;
+      this.paintChatBtn();
+      this.chat.scrollDown();
+    }
+  }
+
+  /** 판 채팅 창: 이모트 줄 + 채팅(팀전은 모두 / 우리 편) */
+  private buildChat(): HTMLElement {
+    const team = this.team;
+    this.chat = new ChatBox({
+      placeholder: '판 사람들에게 이야기하기',
+      channels: team
+        ? [{ id: 'match', label: '모두', placeholder: '모두에게' }, { id: 'side', label: '우리 편', placeholder: '우리 편에게' }]
+        : [{ id: 'match', label: '모두' }],
+      myUid: () => this.host.myUid(),
+      empty: team ? '이 판의 사람들끼리 이야기합니다. 우리 편만 보게 하려면 \'우리 편\'을 고르세요.' : '이 판의 사람들끼리 이야기합니다.',
+      onSend: (text, ch) => this.host.send({ t: 'chat', ch, text }),
+      colorOf: (l) => (l.seat !== undefined ? SEAT_CSS[this.tint[l.seat] ?? l.seat] : undefined),
+      onName: (l) => {
+        if (l.uid === this.host.myUid() || !l.uid) return;
+        showModal(l.name, '이 사람의 채팅 글과 부르기를 보지 않을까요? 차단 목록은 이 기기에만 저장되고, 로비 정보 탭에서 풀 수 있습니다.', [
+          { label: '취소', back: true },
+          { label: '차단', danger: true, onClick: () => { block(l.uid, l.name); this.chat?.refresh(); toast(`${l.name}님을 차단했습니다`); } },
+        ]);
+      },
+    });
+    const emotes = el('div', { class: 'm-chat-emotes' });
+    for (const id of EMOTES) {
+      const b = el('button', { type: 'button', class: 'emote-btn small' }, icon(`emote_${id}`, '', 26), el('span', {}, EMOTE_TEXT[id]));
+      b.addEventListener('click', () => this.host.send({ t: 'emote', id }));
+      emotes.append(b);
+    }
+    const close = el('button', { type: 'button', class: 'btn small ghost' }, '닫기');
+    close.addEventListener('click', () => this.toggleChat(false));
+    const panel = el('div', { class: 'm-chat' }, el('div', { class: 'row m-chat-head' }, el('b', {}, '판 채팅'), el('div', { class: 'grow' }), close), emotes, this.chat.el);
+    panel.hidden = true;
+    this.chatPanel = panel;
+    return panel;
   }
 
   // ── 화면 만들기 ────────────────────────────────────
@@ -188,8 +264,13 @@ export class MatchView {
     r.hidden = false;
     this.roundEl = el('div', { class: 'm-round' });
     this.weatherEl = el('div', { class: 'm-weather' });
-    const emoteBtn = el('button', { type: 'button', class: 'btn small' }, '이모트');
-    emoteBtn.addEventListener('click', () => this.openEmotes());
+    // 다른 사람이 있는 온라인 판: 채팅 창(이모트 포함). 혼자 하는 연습: 이모트만
+    const chatOn = !this.local && this.seats.some((x) => x.seat !== this.seat && !x.bot);
+    const emoteBtn = el('button', { type: 'button', class: 'btn small m-chatbtn' }, chatOn ? '채팅' : '이모트', el('i', { class: 'tab-badge' }));
+    if (chatOn) {
+      this.chatBtn = emoteBtn;
+      emoteBtn.addEventListener('click', () => this.toggleChat());
+    } else emoteBtn.addEventListener('click', () => this.openEmotes());
     const soundBtn = el('button', { type: 'button', class: 'btn small' }, '소리');
     soundBtn.addEventListener('click', () => showModal('소리', soundToggles(), [{ label: '닫기', primary: true }], { dismissable: true }));
     const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, '나가기');
@@ -239,6 +320,7 @@ export class MatchView {
       mapBtn.classList.toggle('on', on);
     });
     const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, mapBtn, this.netEl);
+    if (chatOn) fieldWrap.append(this.buildChat());
     this.fieldWrap = fieldWrap;
 
     this.hand = el('div', { class: 'm-hand' });
@@ -880,6 +962,7 @@ export class MatchView {
 
   /** 안드로이드 뒤로가기: 전체 지도면 가까이 보기로, 아니면 나가기 확인 */
   back(): void {
+    if (this.chatPanel && !this.chatPanel.hidden) { this.toggleChat(false); return; }
     if (this.scene?.isOverview && this.mapBtn) { this.mapBtn.click(); return; }
     this.confirmLeave();
   }

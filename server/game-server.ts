@@ -10,18 +10,22 @@
  *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
  * - Google 로그인(google.ts): 손님 계정을 Google 계정에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
+ * - 채팅: 광장(판 밖의 모두) · 방 · 판(모두 / 우리 편). 글은 src/shared/chat.ts 로 다듬고(욕설·주소 가림) 같은 곳의 사람에게만
+ *   보낸다. 저장하지 않는다 — 광장의 최근 글 PLAZA_HISTORY 개만 메모리에 두어 새로 들어온 사람에게 보여 준다
+ * - 광장 접속자 목록(이름·대표 캐릭터·상태)과 방으로 부르기(초대)
  */
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type CharId, type ModeId } from '../src/shared/data.ts';
+import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, setTeam, summon, teamOf, validName, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import {
-  BATTLE_SECONDS, EMOTES, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  type BoardPick, type ClientMsg, type RecordSummary, type SeatInfo, type ServerMsg,
+  BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
+  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type OnlineUser, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
@@ -42,7 +46,19 @@ export interface ServerOptions {
   log?: (msg: string) => void;
   /** Google 로그인 확인(google.ts). 없으면 Google 로그인을 받지 않는다 */
   google?: GoogleVerifier | null;
+  /** 광장을 연 사람에게 접속자 목록을 다시 보내는 간격(ms, 바뀌었을 때만) */
+  plazaMs?: number;
 }
+
+/** 채팅 사이 최소 간격(ms) */
+const CHAT_GAP_MS = 1000;
+/** 같은 글을 다시 보낼 수 있는 간격(ms) */
+const CHAT_REPEAT_MS = 5000;
+/** 초대 사이 최소 간격(ms) */
+const INVITE_GAP_MS = 3000;
+
+/** 다른 사람에게 보이는 공개 번호(계정 번호로 만든 것. 거꾸로 계정 번호를 알 수 없다). 차단에 쓴다 */
+export const publicId = (profileId: string): string => createHash('sha256').update(`uid:${profileId}`).digest('base64url').slice(0, 12);
 
 /**
  * 접속 하나. Node 서버의 ws(attach)와 Cloudflare Durable Object 의 WebSocket(cloudflare/game-hub.ts)을 같은 모양으로 맞춘다
@@ -86,6 +102,13 @@ class Session {
   googleBusy = false;
   /** Google 계정이 다른 기록에 연결되어 있어 바꿀지 묻는 중: 그 Google key */
   pendingGoogle: string | null = null;
+  /** 공개 번호(publicId) */
+  uid = '';
+  /** 광장 화면을 열어 두었다(접속자 목록을 받는다) */
+  plazaOpen = false;
+  lastChat = 0;
+  lastChatText = '';
+  lastInvite = 0;
   readonly conn: Conn;
   constructor(conn: Conn) { this.conn = conn; }
 }
@@ -149,6 +172,13 @@ export class GameServer {
   /** 프로필 id → 진행 중인 판(재접속용) */
   private active = new Map<string, Match>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private plazaTimer: ReturnType<typeof setInterval> | null = null;
+  /** 광장의 최근 글(메모리에만, 서버가 다시 켜지면 사라진다) */
+  private plazaHistory: ChatLine[] = [];
+  private chatSeq = 0;
+  /** 마지막으로 보낸 접속자 목록(바뀌었을 때만 다시 보낸다) */
+  private lastUsers = '';
+  private readonly plazaMs: number;
   private readonly store: ProfileStore;
   private readonly turnMs: number;
   private readonly battleMs: number;
@@ -169,6 +199,7 @@ export class GameServer {
     this.botThinkMs = opts.botThinkMs ?? 700;
     this.log = opts.log ?? (() => {});
     this.verifyGoogle = opts.google ?? null;
+    this.plazaMs = opts.plazaMs ?? 2000;
   }
 
   /** Node 서버(server/main.ts, 테스트): ws 의 WebSocketServer 에 붙인다 */
@@ -189,9 +220,10 @@ export class GameServer {
     this.start();
   }
 
-  /** 응답 없는 연결 정리(20초마다). attach 가 부르고, Cloudflare 는 직접 부른다 */
+  /** 응답 없는 연결 정리(20초마다)와 광장 접속자 목록 보내기. attach 가 부르고, Cloudflare 는 직접 부른다 */
   start(): void {
     if (this.heartbeat) return;
+    this.plazaTimer = setInterval(() => this.pushPlaza(), this.plazaMs);
     this.heartbeat = setInterval(() => {
       for (const s of this.sessions) {
         s.budget = 20;
@@ -205,6 +237,7 @@ export class GameServer {
 
   close(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
+    if (this.plazaTimer) clearInterval(this.plazaTimer);
     for (const q of this.queues.values()) if (q.timer) clearTimeout(q.timer);
     for (const m of this.matches.values()) if (m.timer) clearTimeout(m.timer);
     for (const s of this.sessions) s.conn.close();
@@ -281,6 +314,7 @@ export class GameServer {
       case 'rename': {
         const name = typeof msg.name === 'string' ? msg.name.trim() : '';
         if (!validName(name)) { this.send(s, { t: 'error', message: '이름은 2~10자, 한글·영문·숫자·_만 쓸 수 있습니다' }); return; }
+        if (hasBadWord(name)) { this.send(s, { t: 'error', message: '이름에 쓸 수 없는 말이 들어 있습니다' }); return; }
         this.applyProfile(s, { ok: true, profile: { ...s.profile, name } });
         return;
       }
@@ -318,6 +352,9 @@ export class GameServer {
         });
         return;
       case 'googleSwitch': this.googleSwitch(s); return;
+      case 'chat': this.chat(s, msg.ch, msg.text); return;
+      case 'plaza': this.plaza(s, msg.open === true); return;
+      case 'invite': this.invite(s, msg.uid); return;
       default: return;
     }
   }
@@ -350,7 +387,8 @@ export class GameServer {
       }
     }
     s.profile = profile;
-    this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id) });
+    s.uid = publicId(profile.id);
+    this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid });
     const m = this.active.get(profile.id);
     if (m && !m.ended) this.resume(s, m);
   }
@@ -424,6 +462,7 @@ export class GameServer {
     this.leaveRoom(s);
     this.store.delete(id);
     s.profile = null;
+    s.uid = '';
     s.pendingGoogle = null;
     s.fresh = false;
     this.log('account deleted');
@@ -534,6 +573,7 @@ export class GameServer {
     room.members.push({ s, side: this.openSide(room) });
     s.room = room;
     this.roomStatus(room);
+    this.roomNote(room, `${s.profile!.name}님이 들어왔습니다`);
   }
 
   private roomSet(s: Session, mode: unknown, board: unknown): void {
@@ -577,6 +617,7 @@ export class GameServer {
     if (!room.members.length) { this.rooms.delete(room.code); return; }
     if (room.host === s) room.host = room.members[0].s;
     this.roomStatus(room);
+    if (s.profile) this.roomNote(room, `${s.profile.name}님이 나갔습니다`);
   }
 
   private roomStatus(room: Room): void {
@@ -807,5 +848,108 @@ export class GameServer {
     if (now - s.lastEmote < 1500) return;
     s.lastEmote = now;
     this.broadcast(m, { t: 'emote', seat: s.seat, id: id as (typeof EMOTES)[number] });
+  }
+
+  // ── 채팅·광장·초대 ──
+  private inMatch(s: Session): boolean {
+    return !!(s.match && !s.match.ended);
+  }
+
+  private chatLine(ch: ChatChannel, text: string, from?: Session): ChatLine {
+    return { ch, id: ++this.chatSeq, uid: from?.uid ?? '', name: from?.profile?.name ?? '', text, at: Date.now(), ...(from ? {} : { sys: true }) };
+  }
+
+  /** 방 알림(들어옴·나감) */
+  private roomNote(room: Room, text: string): void {
+    const line = this.chatLine('room', text);
+    for (const m of room.members) this.send(m.s, { t: 'chat', line });
+  }
+
+  /**
+   * 채팅: 글을 다듬어(cleanChat) 같은 곳의 사람에게 보낸다. 광장은 판 밖의 모두, 방은 방 사람,
+   * 판은 그 판의 사람(side 는 같은 편만). 서버 기록(로그)에 글을 남기지 않는다
+   */
+  private chat(s: Session, ch: unknown, raw: unknown): void {
+    if (!CHAT_CHANNELS.includes(ch as ChatChannel) || typeof raw !== 'string' || raw.length > 1000) return;
+    const text = cleanChat(raw);
+    if (!text) return;
+    const now = Date.now();
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (now - s.lastChat < CHAT_GAP_MS) { err('채팅은 1초에 한 번 보낼 수 있어요'); return; }
+    if (text === s.lastChatText && now - s.lastChat < CHAT_REPEAT_MS) { err('같은 말을 잇달아 보낼 수 없어요'); return; }
+    const line = this.chatLine(ch as ChatChannel, text, s);
+    let to: Session[];
+    if (ch === 'plaza') {
+      if (this.inMatch(s)) { err('판이 끝난 뒤에 광장에서 이야기할 수 있어요'); return; }
+      to = [...this.sessions].filter((x) => x.profile && !this.inMatch(x));
+      this.plazaHistory.push(line);
+      if (this.plazaHistory.length > PLAZA_HISTORY) this.plazaHistory.shift();
+    } else if (ch === 'room') {
+      if (!s.room) { err('방에 있을 때 쓸 수 있어요'); return; }
+      to = s.room.members.map((m) => m.s);
+    } else {
+      const m = s.match;
+      if (!m || m.ended) { err('진행 중인 판이 없습니다'); return; }
+      if (ch === 'side' && !isTeamMode(m.state)) return;
+      const side = m.state.players[s.seat].side;
+      line.seat = s.seat;
+      to = m.seats.flatMap((r, seat) => (r.session && (ch === 'match' || m.state.players[seat].side === side) ? [r.session] : []));
+    }
+    s.lastChat = now;
+    s.lastChatText = text;
+    for (const x of to) this.send(x, { t: 'chat', line });
+  }
+
+  private stateOf(s: Session): UserState {
+    if (this.inMatch(s)) return 'match';
+    if (s.room) return 'room';
+    if (s.queued) return 'queue';
+    return 'lobby';
+  }
+
+  /** 광장 접속자 목록: 로비에 있는 사람 먼저, 그다음 방·줄·대전 중. 이름순 */
+  private users(): { online: number; users: OnlineUser[] } {
+    const order: Record<UserState, number> = { lobby: 0, room: 1, queue: 2, match: 3 };
+    const all = [...this.sessions].filter((x) => x.profile).map((x): OnlineUser => {
+      const p = x.profile!;
+      return { uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts };
+    });
+    all.sort((a, b) => order[a.state] - order[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { online: all.length, users: all.slice(0, PLAZA_LIST_MAX) };
+  }
+
+  /** 광장을 열면 접속자 목록과 지난 글을 보낸다. 연 동안은 pushPlaza 가 목록을 다시 보낸다 */
+  private plaza(s: Session, open: boolean): void {
+    s.plazaOpen = open;
+    if (!open) return;
+    this.send(s, { t: 'plaza', ...this.users(), history: this.plazaHistory });
+  }
+
+  /** 광장을 연 사람들에게 접속자 목록이 바뀌었으면 보낸다(plazaMs 마다) */
+  private pushPlaza(): void {
+    const viewers = [...this.sessions].filter((x) => x.plazaOpen && x.profile && !this.inMatch(x));
+    if (!viewers.length) { this.lastUsers = ''; return; }
+    const list = this.users();
+    const json = JSON.stringify(list);
+    if (json === this.lastUsers) return;
+    this.lastUsers = json;
+    for (const x of viewers) this.send(x, { t: 'plaza', ...list });
+  }
+
+  /** 내가 있는 방으로 광장의 다른 사람을 부른다(로비에서 쉬고 있는 사람만) */
+  private invite(s: Session, uid: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    const room = s.room;
+    if (!room) { err('먼저 방을 만들거나 방에 들어가 주세요'); return; }
+    if (room.members.length >= MODES[room.mode].seats) { err('방이 가득 찼습니다'); return; }
+    const now = Date.now();
+    if (now - s.lastInvite < INVITE_GAP_MS) { err('잠시 뒤에 다시 불러 주세요'); return; }
+    const target = typeof uid === 'string' ? [...this.sessions].find((x) => x.profile && x.uid === uid) : undefined;
+    if (!target || target === s) { err('그 사람을 찾을 수 없습니다'); return; }
+    if (target.room === room) { err('이미 같은 방에 있습니다'); return; }
+    if (target.room || target.queued || this.inMatch(target)) { err('지금은 부를 수 없습니다(대전 중이거나 다른 방에 있어요)'); return; }
+    s.lastInvite = now;
+    this.send(target, { t: 'invite', from: s.profile!.name, uid: s.uid, code: room.code, mode: room.mode });
+    this.send(s, { t: 'notice', message: `${target.profile!.name}님을 방으로 불렀습니다` });
   }
 }
