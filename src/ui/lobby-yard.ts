@@ -1,13 +1,13 @@
 /**
  * 로비 '대전' 탭 위쪽의 마을 마당: 가진 캐릭터(팀 먼저, 최대 6명)가 붐힐마을 잔디밭을 걸어 다닌다.
- * 캐릭터는 저마다의 색(kit.json char_color)이고, 누르면 만세하며 캐릭터 이름이 뜬다.
+ * 캐릭터는 저마다의 색(kit.json char_color)이고, 누르면 만세한다(캐릭터 이름은 띄우지 않는다).
  * 팀 맨 앞(공격 자리, 판에서 내 말) 캐릭터 머리 위에는 내 닉네임이 늘 보인다.
  * 로비에서는 Phaser 를 받지 않으므로 canvas 2D 로 그린다. 에셋이 없으면 보이지 않는다.
  * 화면에 보일 때만 움직이고(탭을 옮기거나 판에 들어가면 멈춤), '동작 줄이기' 설정이면 걷지 않는다.
  */
 import { sfx } from '../audio/sound.ts';
 import { ART_BASE } from '../config.ts';
-import { CHARACTERS, type CharId } from '../shared/data.ts';
+import type { CharId } from '../shared/data.ts';
 import { el } from './dom.ts';
 import { hasArt } from './pics.ts';
 import { recolor } from './recolor.ts';
@@ -23,8 +23,6 @@ const SPEED = 44;
 const CHEER_MS = 1700;
 /** 발에서 닉네임 표 가운데까지(캐릭터 머리 꼭대기는 발에서 60~67px 위) */
 const TAG_UP = 78;
-/** 닉네임 표와 그 위 이름 풍선이 들어갈 자리를 남기려고, 팀 맨 앞 캐릭터는 이만큼 더 아래에서 걷는다 */
-const LEAD_DOWN = 24;
 interface Anim { frames: number[]; frame_ms: number[]; loop: boolean }
 interface SpriteMeta {
   file: string;
@@ -176,32 +174,26 @@ export class LobbyYard {
   private sync(): void {
     if (!this.kit) return;
     this.walkers = this.walkers.filter((w) => this.want.includes(w.id));
-    // 팀 맨 앞이 바뀌면 그 캐릭터가 걷는 곳도 바뀐다
-    for (const w of this.walkers) {
-      const b = this.bounds(w.id);
-      w.y = Math.max(b.y0, w.y);
-      w.ty = Math.max(b.y0, w.ty);
-    }
     for (const id of this.want) {
       if (this.walkers.some((w) => w.id === id)) continue;
       void this.sheet(id).then((sheet) => {
         if (!sheet || !this.want.includes(id) || this.walkers.some((w) => w.id === id)) return;
         const meta = this.kit!.characters[id];
-        const [x, y] = this.spot(id);
+        const [x, y] = this.spot();
         this.walkers.push({ id, sheet, meta, x, y, dir: 'down', tx: x, ty: y, moving: false, wait: rand(200, 1600), t: rand(0, 1000), cheer: 0 });
         this.wake();
       });
     }
   }
 
-  /** 걸을 수 있는 곳(팀 맨 앞 캐릭터는 머리 위 닉네임 자리만큼 아래쪽) */
-  private bounds(id?: CharId) {
-    return { x0: 18, x1: Math.max(40, this.W - 18), y0: BACK + 46 + (id && id === this.lead ? LEAD_DOWN : 0), y1: HEIGHT - 8 };
+  /** 걸을 수 있는 곳(맨 위에 서도 머리 위 닉네임이 마당 안에 들어온다) */
+  private bounds() {
+    return { x0: 18, x1: Math.max(40, this.W - 18), y0: BACK + 46, y1: HEIGHT - 8 };
   }
 
   /** 빈 곳(다른 캐릭터와 겹치지 않게, 몇 번 해 보고 안 되면 아무 데나) */
-  private spot(id: CharId): [number, number] {
-    const b = this.bounds(id);
+  private spot(): [number, number] {
+    const b = this.bounds();
     for (let i = 0; ; i++) {
       const x = rand(b.x0, b.x1);
       const y = rand(b.y0, b.y1);
@@ -301,7 +293,7 @@ export class LobbyYard {
     w.wait -= dt;
     if (w.wait > 0 || this.still) return;
     // 크레이지아케이드처럼 가로나 세로 한 방향으로만 걷는다
-    const b = this.bounds(w.id);
+    const b = this.bounds();
     const across = Math.random() < 0.6;
     const len = rand(40, 150) * (Math.random() < 0.5 ? -1 : 1);
     const tx = across ? Math.min(b.x1, Math.max(b.x0, w.x + len)) : w.x;
@@ -341,7 +333,6 @@ export class LobbyYard {
       ctx.drawImage(w.sheet, (f % m.columns) * m.frame_w, Math.floor(f / m.columns) * m.frame_h, m.frame_w, m.frame_h, dx, dy, m.frame_w, m.frame_h);
     }
     for (const w of list) if (w.id === this.lead && this.nick) this.tag(w);
-    for (const w of list) if (w.cheer > 0) this.bubble(w);
   }
 
   /** 만세할 때 깡충 뛰는 높이(위로 음수) */
@@ -349,46 +340,32 @@ export class LobbyYard {
     return w.cheer > 0 ? -Math.abs(Math.sin(((CHEER_MS - w.cheer) / 260) * Math.PI)) * 6 : 0;
   }
 
-  /** 둥근 이름표: 가운데 (x, y), 글자 크기 size. 화면 밖으로 나가지 않게 x 를 당긴다 */
-  private pill(text: string, x: number, y: number, size: number, color: string, bg: string, border?: string): void {
+  /** 내 닉네임(팀 맨 앞 캐릭터 머리 위, 늘 보인다). 마당 밖으로 나가지 않게 가로 위치를 당긴다 */
+  private tag(w: Walker): void {
     const { ctx } = this;
-    ctx.font = `700 ${size}px system-ui, sans-serif`;
-    const h = size + 9;
-    const bw = ctx.measureText(text).width + 14;
-    const cx = Math.min(this.W - bw / 2 - 4, Math.max(bw / 2 + 4, x));
-    ctx.fillStyle = bg;
+    ctx.font = '700 11px system-ui, sans-serif';
+    const h = 20;
+    const bw = ctx.measureText(this.nick).width + 14;
+    const x = Math.min(this.W - bw / 2 - 4, Math.max(bw / 2 + 4, w.x));
+    const y = w.y - TAG_UP + this.hop(w);
+    ctx.fillStyle = 'rgba(14, 20, 36, 0.8)';
     ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') ctx.roundRect(cx - bw / 2, y - h / 2, bw, h, h / 2);
-    else ctx.rect(cx - bw / 2, y - h / 2, bw, h);
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(x - bw / 2, y - h / 2, bw, h, h / 2);
+    else ctx.rect(x - bw / 2, y - h / 2, bw, h);
     ctx.fill();
-    if (border) {
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(255, 225, 77, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe14d';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, y + 0.5);
-  }
-
-  /** 내 닉네임(팀 맨 앞 캐릭터 머리 위, 늘 보인다) */
-  private tag(w: Walker): void {
-    this.pill(this.nick, w.x, w.y - TAG_UP + this.hop(w), 11, '#ffe14d', 'rgba(14, 20, 36, 0.8)', 'rgba(255, 225, 77, 0.55)');
+    ctx.fillText(this.nick, x, y + 0.5);
   }
 
   /** 만세(첫 프레임은 원본에서 2초 가까이 멈춰 있어 빼고 되풀이) */
   private cheerAnim(m: SpriteMeta): Anim | undefined {
     const h = m.animations.hurrah;
     return h && { frames: h.frames.slice(1), frame_ms: h.frame_ms.slice(1), loop: true };
-  }
-
-  /** 누른 캐릭터의 이름 풍선(닉네임이 달린 캐릭터는 닉네임 위에) */
-  private bubble(w: Walker): void {
-    const up = w.id === this.lead && this.nick ? TAG_UP + 23 : TAG_UP;
-    this.ctx.globalAlpha = Math.min(1, w.cheer / 250);
-    this.pill(CHARACTERS[w.id].name, w.x, Math.max(12, w.y - up + this.hop(w)), 12, '#ffffff', 'rgba(14, 20, 36, 0.85)');
-    this.ctx.globalAlpha = 1;
   }
 
   private tap(e: PointerEvent): void {
