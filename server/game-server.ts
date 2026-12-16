@@ -9,6 +9,7 @@
  * - 판 진행: 모든 주사위·규칙은 서버가 처리, 행동 제한 시간이 지나면 봇이 대신 둔다
  *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
+ * - Google Play 게임즈 로그인(google.ts): 손님 계정을 Google 에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket, WebSocketServer } from 'ws';
@@ -20,13 +21,14 @@ import {
 } from '../src/shared/progression.ts';
 import {
   BATTLE_SECONDS, EMOTES, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg,
+  type BoardPick, type ClientMsg, type RecordSummary, type SeatInfo, type ServerMsg,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
   type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
-import type { ProfileStore } from './store.ts';
+import type { GoogleVerifier } from './google.ts';
+import { googleKey, type ProfileStore } from './store.ts';
 
 export interface ServerOptions {
   store: ProfileStore;
@@ -38,6 +40,8 @@ export interface ServerOptions {
   /** 봇이 생각하는 척하는 시간(ms) */
   botThinkMs?: number;
   log?: (msg: string) => void;
+  /** Google Play 게임즈 로그인 확인(google.ts). 없으면 Google 로그인을 받지 않는다 */
+  google?: GoogleVerifier | null;
 }
 
 class Session {
@@ -52,6 +56,12 @@ class Session {
   budget = 20;
   /** 앱의 빌드 번호(hello) */
   build = '';
+  /** 이 연결의 hello 가 방금 만든 손님 계정(Google 로 기존 기록을 찾으면 묻지 않고 바꾼다) */
+  fresh = false;
+  /** Google 확인 중(한 번에 하나만) */
+  googleBusy = false;
+  /** Google 계정이 다른 기록에 연결되어 있어 바꿀지 묻는 중: 그 Google key */
+  pendingGoogle: string | null = null;
   readonly ws: WebSocket;
   constructor(ws: WebSocket) { this.ws = ws; }
 }
@@ -102,6 +112,10 @@ function parseAction(a: unknown): Action | null {
 const isCharId = (x: unknown): x is CharId => typeof x === 'string' && (CHAR_IDS as readonly string[]).includes(x);
 const modeOf = (x: unknown): ModeId => (isModeId(x) ? x : 'solo');
 const boardPick = (x: unknown): BoardPick | null => (x === 'random' || isBoardId(x) ? x : null);
+/** Google 계정에 연결된 기록을 바꿀지 물을 때 보여 줄 것 */
+const summary = (p: Profile): RecordSummary => ({
+  name: p.name, coins: p.coins, chars: Object.keys(p.chars).length, games: p.stats.games, firsts: p.stats.firsts,
+});
 
 export class GameServer {
   private sessions = new Set<Session>();
@@ -118,6 +132,7 @@ export class GameServer {
   private readonly animScale: number;
   private readonly botThinkMs: number;
   private readonly log: (msg: string) => void;
+  private readonly verifyGoogle: GoogleVerifier | null;
   /** 지금 내보낸 업데이트 묶음의 빌드 번호(latest.json). 이것과 다른 앱은 업데이트를 요구한다. null 이면 확인 안 함 */
   private release: string | null = null;
 
@@ -129,6 +144,7 @@ export class GameServer {
     this.animScale = opts.animScale ?? 1;
     this.botThinkMs = opts.botThinkMs ?? 700;
     this.log = opts.log ?? (() => {});
+    this.verifyGoogle = opts.google ?? null;
   }
 
   attach(wss: WebSocketServer): void {
@@ -242,6 +258,14 @@ export class GameServer {
       case 'act': this.humanAct(s, msg.a); return;
       case 'emote': this.emote(s, msg.id); return;
       case 'deleteAccount': this.deleteAccount(s); return;
+      case 'google':
+        this.google(s, msg.code, msg.auto === true).catch((err) => {
+          s.googleBusy = false;
+          this.log(`google error: ${(err as Error).message ?? err}`);
+          this.send(s, { t: 'google', state: 'failed', message: 'Google 로그인을 확인하지 못했습니다. 잠시 뒤에 다시 해 주세요' });
+        });
+        return;
+      case 'googleSwitch': this.googleSwitch(s); return;
       default: return;
     }
   }
@@ -258,9 +282,14 @@ export class GameServer {
     if (this.release && s.build !== this.release) { this.requireUpdate(s); return; }
     let token = typeof msg.token === 'string' && msg.token.length < 100 ? msg.token : '';
     let profile = token ? this.store.byToken(token) : null;
+    s.fresh = !profile;
     if (profile) this.store.touch(profile.id, Date.now());
     else [token, profile] = this.store.create(Date.now());
-    // 같은 계정의 예전 연결은 끊는다
+    this.enter(s, token, profile);
+  }
+
+  /** 이 연결을 계정에 붙인다: 같은 계정의 예전 연결은 끊고, 하던 판이 있으면 돌아간다 */
+  private enter(s: Session, token: string, profile: Profile): void {
     for (const o of this.sessions) {
       if (o !== s && o.profile?.id === profile.id) {
         this.send(o, { t: 'error', message: '다른 기기에서 접속했습니다' });
@@ -269,9 +298,69 @@ export class GameServer {
       }
     }
     s.profile = profile;
-    this.send(s, { t: 'welcome', token, profile });
+    this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id) });
     const m = this.active.get(profile.id);
     if (m && !m.ended) this.resume(s, m);
+  }
+
+  // ── Google Play 게임즈 로그인 ──
+  /**
+   * 앱이 보낸 인증 코드를 Google 에 확인한다.
+   * - 그 Google 계정을 쓰는 기록이 없으면: 지금 계정에 연결
+   * - 지금 계정이 이미 그 Google 계정이면: 연결됨
+   * - 다른 기록에 연결되어 있으면: 이 연결이 방금 만든 빈 손님 계정이면 묻지 않고 그 기록으로 바꾸고(앱을 다시 설치한 경우),
+   *   아니면 그 기록을 보여 주고 바꿀지 묻는다(googleSwitch)
+   */
+  private async google(s: Session, code: unknown, auto: boolean): Promise<void> {
+    const fail = (message: string) => this.send(s, { t: 'google', state: 'failed', message });
+    if (!this.verifyGoogle) { fail('아직 Google 로그인을 쓸 수 없습니다'); return; }
+    if (typeof code !== 'string' || !code || code.length > 512) { fail('잘못된 로그인 정보입니다'); return; }
+    if (s.googleBusy) return;
+    s.googleBusy = true;
+    let playerId: string | null;
+    try { playerId = await this.verifyGoogle(code); } finally { s.googleBusy = false; }
+    if (!this.sessions.has(s) || !s.profile) return; // 확인하는 동안 연결이 끊겼다
+    if (!playerId) { fail('Google 로그인을 확인하지 못했습니다'); return; }
+    const key = googleKey(playerId);
+    const owner = this.store.byGoogle(key);
+    const me = s.profile;
+    if (owner?.id === me.id) { this.send(s, { t: 'google', state: 'linked' }); return; }
+    if (!owner) {
+      if (this.store.googleLinked(me.id)) { fail('이 계정은 다른 Google 계정에 연결되어 있습니다'); return; }
+      this.store.linkGoogle(me.id, key);
+      s.fresh = false; // Google 에 연결한 기록은 더 이상 버려도 되는 빈 손님 계정이 아니다
+      this.log(`google linked${auto ? ' (auto)' : ''}`);
+      this.send(s, { t: 'google', state: 'linked' });
+      return;
+    }
+    s.pendingGoogle = key;
+    if (s.fresh && me.stats.games === 0 && !this.inPlay(s)) { this.googleSwitch(s); return; }
+    this.send(s, { t: 'google', state: 'other', other: summary(owner) });
+  }
+
+  /**
+   * Google 계정에 연결된 기록으로 바꾼다. 지금 계정이 Google 에 연결되지 않은 손님이면 지운다
+   * (그 열쇠는 이 기기에만 있고, 이 기기는 새 열쇠를 받으므로 다시 찾을 길이 없다. 바꾸기 전에 앱이 그렇게 알린다)
+   */
+  private googleSwitch(s: Session): void {
+    const key = s.pendingGoogle;
+    const me = s.profile!;
+    if (!key) { this.send(s, { t: 'error', message: '먼저 Google 로그인이 필요합니다' }); return; }
+    if (this.inPlay(s)) { this.send(s, { t: 'error', message: '대전이 끝난 뒤에 바꿀 수 있습니다' }); return; }
+    const owner = this.store.byGoogle(key);
+    s.pendingGoogle = null;
+    if (!owner) { this.send(s, { t: 'error', message: 'Google 계정에 연결된 기록을 찾지 못했습니다' }); return; }
+    if (!this.store.googleLinked(me.id)) this.store.delete(me.id);
+    s.fresh = false;
+    this.log('google sign-in: switched to the linked record');
+    this.store.touch(owner.id, Date.now());
+    this.enter(s, this.store.addToken(owner.id, Date.now()), owner);
+  }
+
+  /** 판·방·빠른 대전 줄에 있다 */
+  private inPlay(s: Session): boolean {
+    const m = s.profile ? this.active.get(s.profile.id) : undefined;
+    return !!((m && !m.ended) || (s.match && !s.match.ended) || s.room || s.queued);
   }
 
   /** 이용자가 앱에서 계정을 지운다. 판 도중이면 끝난 뒤에 */
@@ -283,6 +372,8 @@ export class GameServer {
     this.leaveRoom(s);
     this.store.delete(id);
     s.profile = null;
+    s.pendingGoogle = null;
+    s.fresh = false;
     this.log('account deleted');
     this.send(s, { t: 'deleted' });
   }

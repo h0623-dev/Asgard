@@ -10,6 +10,7 @@ export type { Profile };
 /**
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
+ *    (같은 4 안에서 Google Play 게임즈 로그인 google·googleSwitch 를 더했다. 모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
 export const PROTOCOL_VERSION = 4;
@@ -44,10 +45,26 @@ export type ClientMsg =
   | { t: 'act'; a: Action }
   | { t: 'emote'; id: EmoteId }
   /** 내 계정(손님 프로필)을 서버에서 지운다. 판 도중에는 안 됨 */
-  | { t: 'deleteAccount' };
+  | { t: 'deleteAccount' }
+  /**
+   * Google Play 게임즈 로그인: 앱이 받은 서버용 인증 코드. 서버가 Google 에 확인한 뒤 이 계정을 연결하거나,
+   * 이미 다른 기록에 연결된 Google 계정이면 그 기록을 알려 준다(google other). auto: 앱이 켜질 때 저절로 한 로그인
+   */
+  | { t: 'google'; code: string; auto?: boolean }
+  /** google other 를 받은 뒤 "그 기록으로 바꾸기" */
+  | { t: 'googleSwitch' };
+
+/** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
+export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
 
 export type ServerMsg =
-  | { t: 'welcome'; token: string; profile: Profile }
+  /** google: 이 계정이 Google Play 게임즈에 연결되어 있다 */
+  | { t: 'welcome'; token: string; profile: Profile; google?: boolean }
+  /**
+   * Google 로그인 결과. linked: 이 계정이 연결됨 / other: 그 Google 계정은 다른 기록에 연결되어 있음(googleSwitch 로 바꿀 수 있다)
+   * failed: 확인하지 못함(auto 로그인이면 앱은 조용히 넘긴다)
+   */
+  | { t: 'google'; state: 'linked' } | { t: 'google'; state: 'other'; other: RecordSummary } | { t: 'google'; state: 'failed'; message: string }
   | { t: 'profile'; profile: Profile; note?: string; summoned?: { id: CharId; duplicate: boolean } }
   | { t: 'error'; message: string }
   | { t: 'queue'; mode: ModeId; waiting: number; need: number; seconds: number }

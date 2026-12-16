@@ -7,18 +7,27 @@
  *   INACTIVE_DAYS  기본 365. 이 기간 동안 접속하지 않은 손님 계정은 지운다(개인정보처리방침과 맞춤)
  *   RELEASE_MANIFEST  자동 업데이트 안내 파일(npm run release:web 이 만든 latest.json, compose 에서는 /release/latest.json).
  *                     빌드 번호가 다른 앱에는 "업데이트가 필요합니다"를 보낸다. 없으면 확인하지 않는다(개발용)
+ *   PLAY_GAMES_APP_ID, GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET
+ *                     Google Play 게임즈 로그인(server/google.ts). 셋 다 있어야 켜지고, 없으면 손님 계정만 쓴다
  *
  * GET /health 로 상태를 확인할 수 있다. 게임은 같은 주소의 WebSocket(/ws)으로 접속한다.
  */
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { GameServer } from './game-server.ts';
+import { playGamesConfig, playGamesVerifier } from './google.ts';
 import { watchRelease } from './release.ts';
 import { SqliteStore } from './store.ts';
 
 const port = Number(process.env.PORT ?? 8787);
 const store = new SqliteStore(process.env.DB_FILE ?? './data/game.db');
-const game = new GameServer({ store, log: (m) => console.log(new Date().toISOString(), m) });
+const playGames = playGamesConfig();
+const game = new GameServer({
+  store,
+  google: playGames ? playGamesVerifier(playGames) : null,
+  log: (m) => console.log(new Date().toISOString(), m),
+});
+console.log(`Google Play 게임즈 로그인: ${playGames ? '켜짐' : '꺼짐(PLAY_GAMES_APP_ID·GOOGLE_OAUTH_CLIENT_ID·GOOGLE_OAUTH_CLIENT_SECRET 없음)'}`);
 
 const http = createServer((req, res) => {
   if (req.url === '/health') {

@@ -6,11 +6,13 @@ import { STORAGE_KEYS, serverUrl } from './config.ts';
 import { Connection } from './net/connection.ts';
 import { LocalMatch } from './net/local-match.ts';
 import { exitApp } from './platform/native.ts';
+import { playGamesAvailable, playGamesSignIn } from './platform/play-games.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
 import type { ModeId } from './shared/data.ts';
-import type { BoardPick, ClientMsg, ServerMsg } from './shared/protocol.ts';
+import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
+import { el } from './ui/dom.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
 import { showUpdateRequired } from './ui/update-ui.ts';
@@ -36,10 +38,14 @@ export class App implements LobbyHost, MatchHost {
   /** 새 버전이 나와 끝내기만 남았다(자동 업데이트) */
   private outdated = false;
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 서버에 보낸 Google 로그인: 켤 때 저절로(auto) / 버튼(manual) */
+  private googleAsk: 'auto' | 'manual' | null = null;
+  /** 켤 때 저절로 하는 Google 로그인은 한 번만 */
+  private googleAutoTried = false;
 
   constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
     this.matchRoot = matchRoot;
-    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null };
+    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false } };
     this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
     this.conn.onMessage = (m) => this.onServer(m, false);
     this.conn.onStatus = (s) => {
@@ -56,6 +62,7 @@ export class App implements LobbyHost, MatchHost {
     this.lobby.show();
     this.lobby.render();
     if (!new URLSearchParams(location.search).has('offline')) this.conn.start();
+    void playGamesAvailable().then((ok) => { this.state.google.available = ok; this.lobby.render(); });
     // 앱이 다시 앞으로 오면 바로 다시 연결
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && !this.kicked && this.state.net === 'offline') this.conn.reconnectNow();
@@ -91,6 +98,63 @@ export class App implements LobbyHost, MatchHost {
     if (this.state.net === 'online') { this.send({ t: 'practice', mode, board }); return; }
     const profile = this.state.profile ?? newProfile('local', '나', Date.now());
     this.local = new LocalMatch(profile, (m) => this.onServer(m, true), mode, board);
+  }
+
+  /** 정보 탭의 'Google Play 게임즈로 로그인' */
+  async googleSignIn(): Promise<void> {
+    const g = this.state.google;
+    if (g.busy) return;
+    if (this.state.net !== 'online') { toast('서버에 연결된 뒤에 로그인할 수 있습니다'); return; }
+    g.busy = true;
+    this.lobby.render();
+    const r = await playGamesSignIn(true);
+    if (r.ok && this.conn.send({ t: 'google', code: r.code })) {
+      this.googleAsk = 'manual';
+      return; // busy 는 서버 답에서 푼다
+    }
+    g.busy = false;
+    this.lobby.render();
+    if (!r.ok) toast(r.reason === 'cancelled' ? 'Google Play 게임즈에 로그인하지 않았습니다' : r.reason === 'nocode' ? '로그인 정보를 받지 못했습니다. 잠시 뒤에 다시 해 주세요' : '이 앱에서는 Google 로그인을 쓸 수 없습니다');
+    else toast('서버에 연결되어 있지 않습니다');
+  }
+
+  /** 켤 때: 이 기기가 이미 Google Play 게임즈에 로그인되어 있으면 묻지 않고 서버에 알린다(연결하거나 기록 되찾기) */
+  private async googleAuto(): Promise<void> {
+    if (this.googleAutoTried || this.state.google.linked) return;
+    this.googleAutoTried = true;
+    const r = await playGamesSignIn(false);
+    if (r.ok && !this.state.google.linked && !this.googleAsk && this.conn.send({ t: 'google', code: r.code, auto: true })) this.googleAsk = 'auto';
+  }
+
+  private onGoogle(m: Extract<ServerMsg, { t: 'google' }>): void {
+    const ask = this.googleAsk;
+    this.googleAsk = null;
+    this.state.google.busy = false;
+    if (m.state === 'linked') {
+      const was = this.state.google.linked;
+      this.state.google.linked = true;
+      if (!was) toast('Google Play 게임즈에 연결했습니다. 이제 기기를 바꿔도 기록을 되찾을 수 있어요');
+    } else if (m.state === 'other') {
+      this.askSwitch(m.other);
+    } else if (ask === 'manual') {
+      toast(m.message);
+    }
+    this.lobby.render();
+  }
+
+  /** Google 계정에 다른 기록이 있다: 그 기록으로 바꿀지 묻는다 */
+  private askSwitch(other: RecordSummary): void {
+    const me = this.state.profile;
+    const lose = this.state.google.linked
+      ? '지금 기록은 원래 연결된 Google 계정에 그대로 남습니다.'
+      : `바꾸면 지금 이 기기의 손님 기록${me ? `('${me.name}')` : ''}은 지워지고 되돌릴 수 없습니다.`;
+    const body = el('div', {},
+      el('p', { class: 'record-card' }, el('b', {}, other.name), ` · 코인 ${other.coins} · 캐릭터 ${other.chars}명 · ${other.games}판 · 1등 ${other.firsts}번`),
+      el('p', {}, `이 기록으로 바꿀까요? ${lose}`));
+    showModal('Google 계정에 다른 기록이 있어요', body, [
+      { label: '지금 기록 계속하기', back: true },
+      { label: '그 기록으로 바꾸기', primary: true, onClick: () => { if (this.send({ t: 'googleSwitch' })) this.googleAsk = 'manual'; } },
+    ]);
   }
 
   reconnect(): void {
@@ -129,9 +193,14 @@ export class App implements LobbyHost, MatchHost {
 
   private onServer(m: ServerMsg, fromLocal: boolean): void {
     switch (m.t) {
-      case 'welcome':
+      case 'welcome': {
+        const switched = this.googleAsk !== null && this.state.profile?.id !== m.profile.id;
         storage.save(STORAGE_KEYS.token, m.token);
         this.setProfile(m.profile);
+        this.state.google.linked = m.google === true;
+        if (this.googleAsk) { this.googleAsk = null; this.state.google.busy = false; }
+        if (switched) toast(`Google 계정의 기록('${m.profile.name}')을 불러왔습니다`);
+        else void this.googleAuto();
         // 판 도중 끊겼다 붙었는데 판이 돌아오지 않으면 그 사이 끝난 것
         if (this.match && !this.match.local) {
           if (this.resumeTimer) clearTimeout(this.resumeTimer);
@@ -140,6 +209,10 @@ export class App implements LobbyHost, MatchHost {
           }, 2500);
         }
         this.lobby.render();
+        break;
+      }
+      case 'google':
+        this.onGoogle(m);
         break;
       case 'profile':
         this.setProfile(m.profile);
@@ -192,6 +265,7 @@ export class App implements LobbyHost, MatchHost {
         storage.remove(STORAGE_KEYS.token);
         storage.remove(STORAGE_KEYS.profile);
         this.state.profile = null;
+        this.state.google.linked = false;
         this.kicked = true;
         this.conn.stop();
         this.lobby.render();

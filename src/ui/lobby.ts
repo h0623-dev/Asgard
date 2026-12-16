@@ -28,6 +28,8 @@ export interface LobbyState {
   net: NetStatus;
   queue: { mode: ModeId; waiting: number; need: number; seconds: number; at: number } | null;
   room: { code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number } | null;
+  /** Google Play 게임즈 로그인. available: 이 앱에서 쓸 수 있음 / linked: 이 계정이 연결됨 / busy: 로그인하는 중 */
+  google: { available: boolean; linked: boolean; busy: boolean };
 }
 
 export interface LobbyHost {
@@ -35,6 +37,7 @@ export interface LobbyHost {
   send(msg: ClientMsg): boolean;
   practice(mode: ModeId, board: BoardPick): void;
   reconnect(): void;
+  googleSignIn(): void;
 }
 
 /** 마지막으로 고른 판 방식·판(기기에만 저장) */
@@ -419,7 +422,7 @@ export class Lobby {
     return el('div', { class: 'tab-info' },
       el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 정보'), el('div', { class: 'grow' }), rename),
         el('p', {}, `${p?.name ?? '손님'} · ${p?.stats.games ?? 0}판 · 1등 ${p?.stats.firsts ?? 0}번`),
-        el('p', { class: 'muted' }, '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 앱을 지우면 다시 찾을 수 없고, 1년 동안 접속하지 않으면 서버에서 지워집니다.'),
+        ...this.accountInfo(),
         el('div', { class: 'row account-row' }, privacyLink, el('div', { class: 'grow' }), remove)),
       el('section', { class: 'card' }, el('h3', {}, '소리'), soundToggles(),
         el('p', { class: 'muted' }, '배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.')),
@@ -432,11 +435,31 @@ export class Lobby {
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
   }
 
+  /** 계정 종류(손님 / Google Play 게임즈 연결)와 로그인 버튼 */
+  private accountInfo(): HTMLElement[] {
+    const g = this.host.state.google;
+    if (g.linked) {
+      return [
+        el('p', { class: 'account-kind linked' }, 'Google Play 게임즈 연결됨'),
+        el('p', { class: 'muted' }, '기기를 바꾸거나 앱을 다시 설치해도 Google Play 게임즈로 로그인하면 이 기록을 되찾습니다. 1년 동안 접속하지 않으면 서버에서 지워집니다.'),
+      ];
+    }
+    const text = '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 1년 동안 접속하지 않으면 서버에서 지워집니다.';
+    if (!g.available) return [el('p', { class: 'muted' }, `${text} 앱을 지우면 다시 찾을 수 없습니다.`)];
+    const login = el('button', { type: 'button', class: 'btn small primary google-login' }, g.busy ? '로그인하는 중…' : 'Google Play 게임즈로 로그인');
+    if (g.busy) login.setAttribute('disabled', '');
+    login.addEventListener('click', () => this.host.googleSignIn());
+    return [
+      el('p', { class: 'muted' }, `${text} Google Play 게임즈로 로그인하면 기기를 바꾸거나 앱을 다시 설치해도 기록을 되찾을 수 있습니다.`),
+      el('div', { class: 'row account-row' }, login),
+    ];
+  }
+
   /** 계정 지우기(서버의 프로필 삭제). 되돌릴 수 없어 한 번 더 묻는다 */
   private deleteAccount(): void {
     if (!this.online || !this.p) { toast('서버에 연결된 뒤에 지울 수 있습니다'); return; }
     showModal('계정을 지울까요?',
-      `'${this.p.name}' 계정의 닉네임, 캐릭터, 코인, 전적이 서버에서 바로 지워지고 되돌릴 수 없습니다.`, [
+      `'${this.p.name}' 계정의 닉네임, 캐릭터, 코인, 전적이 서버에서 바로 지워지고 되돌릴 수 없습니다.${this.host.state.google.linked ? ' Google Play 게임즈 연결도 함께 지워집니다.' : ''}`, [
         { label: '취소', primary: true, back: true },
         { label: '지우기', danger: true, onClick: () => { this.host.send({ t: 'deleteAccount' }); } },
       ]);
