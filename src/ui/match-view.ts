@@ -61,7 +61,10 @@ export class MatchView {
   private scene: BoardScene | null = null;
   /** 보드 위 전투 무대(붐힐 에셋이 있을 때). 없으면 DOM 연출 */
   private stageOf: () => BattleScene | null = () => null;
+  /** 보드 모듈을 받은 뒤에는 바로 부를 수 있게 들고 있는다(판을 닫을 때 화면을 숨기기 전에 장면부터 내린다) */
+  private stopBoard: (() => void) | null = null;
   private ended = false;
+  private mapBtn: HTMLButtonElement | null = null;
   private tick: ReturnType<typeof setInterval>;
 
   // DOM
@@ -100,6 +103,7 @@ export class MatchView {
     void import('../game/board-game.ts')
       .then((m) => {
         this.stageOf = m.battleStage;
+        this.stopBoard = m.stopBoard;
         return m.startBoard(this.field, { view: this.final, art: hasArt(), onTileTap: (id) => this.onTileTap(id) });
       })
       .then((scene) => {
@@ -115,9 +119,11 @@ export class MatchView {
   destroy(): void {
     this.destroyed = true;
     clearInterval(this.tick);
+    // 장면을 먼저 내린다: 화면을 숨기면 캔버스 크기가 바뀌는데, 그때 전투 무대가 남아 있으면 다시 그리려 한다
+    if (this.stopBoard) this.stopBoard();
+    else void import('../game/board-game.ts').then((m) => m.stopBoard());
     this.root.hidden = true;
     this.root.replaceChildren();
-    void import('../game/board-game.ts').then((m) => m.stopBoard());
   }
 
   // ── 서버 메시지 ────────────────────────────────────
@@ -212,6 +218,7 @@ export class MatchView {
     this.netEl.hidden = true;
     // 전체 지도 보기 ↔ 말 따라가기
     const mapBtn = el('button', { type: 'button', class: 'm-mapbtn' }, '전체 지도');
+    this.mapBtn = mapBtn;
     mapBtn.addEventListener('click', () => {
       if (!this.scene) return;
       const on = this.scene.toggleOverview();
@@ -856,10 +863,16 @@ export class MatchView {
     }
   }
 
+  /** 안드로이드 뒤로가기: 전체 지도면 가까이 보기로, 아니면 나가기 확인 */
+  back(): void {
+    if (this.scene?.isOverview && this.mapBtn) { this.mapBtn.click(); return; }
+    this.confirmLeave();
+  }
+
   private confirmLeave(): void {
     if (this.ended) { this.host.endMatch(); return; }
     showModal('판에서 나갈까요?', '나가면 이번 판 보상을 받지 못하고, 남은 판은 AI가 대신 둡니다.', [
-      { label: '계속하기', primary: true },
+      { label: '계속하기', primary: true, back: true },
       { label: '나가기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
     ]);
   }
@@ -887,6 +900,6 @@ export class MatchView {
         el('small', {}, `순위 ${PLACE_COINS[m.place - 1] ?? 0} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
     const body = el('div', {}, rows, reward);
     showModal(m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`, body,
-      [{ label: '로비로', primary: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
+      [{ label: '로비로', primary: true, back: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
   }
 }

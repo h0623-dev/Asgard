@@ -300,6 +300,7 @@ p { margin: 6px 0; font-size: 13px; line-height: 1.5; }
 
 /* 팝업 */
 .overlay { position: fixed; inset: 0; background: rgba(5,8,15,.72); display: grid; place-items: center; z-index: 100; padding: 20px; }
+.overlay.top { z-index: 250; }
 .modal { width: min(360px, 100%); max-height: 86vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; text-align: center; }
 .modal-title { font-weight: 900; font-size: 18px; margin-bottom: 10px; }
 .modal-body { color: var(--muted); font-size: 14px; line-height: 1.5; }

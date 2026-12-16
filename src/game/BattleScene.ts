@@ -85,6 +85,8 @@ export class BattleScene extends Phaser.Scene {
   private fighting = false;
   /** 장면을 비울 때마다 올라간다: 진행 중이던 연출은 다음 단계에서 멈춘다 */
   private run = 0;
+  /** 장면이 없어졌다(판에서 나가면 장면을 지운다): 이어지던 연출은 아무것도 만들지 않고 멈춘다 */
+  private dead = false;
   private vs: Phaser.GameObjects.Text | null = null;
   private sub: Phaser.GameObjects.Text | null = null;
   private prep: Phaser.GameObjects.Container | null = null;
@@ -99,17 +101,30 @@ export class BattleScene extends Phaser.Scene {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize, this);
       this.clear();
     });
+    // 장면을 지울 때(scene.remove)는 SHUTDOWN 없이 DESTROY 만 온다. 그림은 장면과 함께 지워지니 표시만 한다
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize, this);
+      this.dead = true;
+      this.run++;
+      this.fighting = false;
+      this.root = this.blocker = null;
+      this.sides = [];
+      this.vs = this.sub = this.note = null;
+      this.prep = null;
+      this.panel = null;
+    });
   }
 
   /** 붐힐 에셋(캐릭터 키트·전투 연출)이 있어야 쓸 수 있다 */
   usable(): boolean {
-    return this.sys.isActive() && this.textures.exists(FX_KEY) && this.cache.json.exists('bh-kit') && this.textures.exists(kitKey('dao'));
+    return !this.dead && this.sys.isActive() && this.textures.exists(FX_KEY) && this.cache.json.exists('bh-kit') && this.textures.exists(kitKey('dao'));
   }
 
   get isOpen(): boolean { return !!this.root; }
 
   /** 결투 시작: 무대를 펼치고 두 팀이 들어온다. 닫지 않고 전투 준비 동안 남는다 */
   async open(info: StageInfo, ms: number): Promise<void> {
+    if (this.dead) return;
     this.build(info);
     const run = this.run;
     const { u } = this;
@@ -162,10 +177,11 @@ export class BattleScene extends Phaser.Scene {
   /** 전투 한 판. 끝나면 무대를 닫는다 */
   async fight(e: BattleEvent, info: StageInfo, ms: number): Promise<void> {
     const t0 = Date.now();
+    if (this.dead) return;
     if (!this.root) await this.open(info, Math.min(900, ms * 0.15));
-    if (!this.root) return;
+    if (!this.root || this.dead) return;
     const run = this.run;
-    const alive = () => run === this.run && !!this.root;
+    const alive = () => run === this.run && !!this.root && !this.dead;
     this.fighting = true;
     const [A, B] = this.sides;
     const W = e.winner === 'a' ? A : B;
@@ -270,9 +286,17 @@ export class BattleScene extends Phaser.Scene {
 
   private Y(y: number): number { return this.top + y * this.u; }
 
+  /** 판을 닫을 때: 무대를 닫고, 이어지던 연출과 크기 바뀜 알림을 멈춘다 */
+  retire(): void {
+    if (this.dead) return;
+    this.scale.off(Phaser.Scale.Events.RESIZE, this.onResize, this);
+    this.clear();
+    this.dead = true;
+  }
+
   private onResize(): void {
-    // 준비 중이면 새 크기로 다시 그린다(전투 중에는 끝나면 닫히므로 그대로 둔다)
-    if (!this.root || this.fighting || !this.info) return;
+    // 준비 중이면 새 크기로 다시 그린다(전투 중에는 끝나면 닫히므로 그대로 둔다). 숨겨져 아주 작아졌으면 그리지 않는다
+    if (this.dead || !this.root || this.fighting || !this.info || this.scale.width < 64 || this.scale.height < 64) return;
     const info = this.info;
     info.ready = [this.sides[0]?.readyTag !== null, this.sides[1]?.readyTag !== null];
     this.build(info);
@@ -334,8 +358,9 @@ export class BattleScene extends Phaser.Scene {
     const tile = 40 * gs;
     if (map) {
       this.village(map, horizon);
-      for (let y = horizon, r = 0; y < H + bleed; y += tile - 0.5, r++) {
-        for (let x = -tile, c = 1; x < W + bleed; x += tile - 0.5, c++) {
+      const step = Math.max(4, tile - 0.5);
+      for (let y = horizon, r = 0; y < H + bleed; y += step, r++) {
+        for (let x = -tile, c = 1; x < W + bleed; x += step, c++) {
           root.add(this.add.image(x, y, MAP_KEY, (r + c) % 2 ? 'grass1:0' : 'grass0:0').setOrigin(0).setScale(gs + 0.02));
         }
       }
@@ -412,7 +437,7 @@ export class BattleScene extends Phaser.Scene {
     // 울타리
     if (map.fence_white) {
       const w = map.fence_white.w * vs;
-      for (let x = 0; x < W + w; x += w) {
+      for (let x = 0; w > 0 && x < W + w; x += w) {
         if (Math.abs(x + w / 2 - W / 2) < fw * 0.6) continue;
         put('fence_white', x + w / 2, horizon + 18 * u);
       }

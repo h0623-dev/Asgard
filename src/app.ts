@@ -5,12 +5,13 @@
 import { STORAGE_KEYS, serverUrl } from './config.ts';
 import { Connection } from './net/connection.ts';
 import { LocalMatch } from './net/local-match.ts';
+import { exitApp } from './platform/native.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
 import type { ClientMsg, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
-import { showModal, toast } from './ui/modal.ts';
+import { modalBack, showModal, toast } from './ui/modal.ts';
 import { playBgm } from './audio/sound.ts';
 
 function loadCachedProfile(): Profile | null {
@@ -55,6 +56,20 @@ export class App implements LobbyHost, MatchHost {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && !this.kicked && this.state.net === 'offline') this.conn.reconnectNow();
     });
+  }
+
+  /**
+   * 안드로이드 뒤로가기: 대화상자 닫기 → (판) 전체 지도 닫기·나가기 확인 → (로비) 대전 탭으로 → 게임 끝내기 확인.
+   * 시작 화면에서도 같은 순서(끝내기 확인이 시작 화면 위에 뜬다)
+   */
+  back(): void {
+    if (modalBack()) return;
+    if (this.match) { this.match.back(); return; }
+    if (this.lobby.back()) return;
+    showModal('게임을 끝낼까요?', '언제든 다시 와서 주사위를 굴려 주세요!', [
+      { label: '계속하기', primary: true, back: true },
+      { label: '끝내기', danger: true, onClick: exitApp },
+    ], { top: true });
   }
 
   send(msg: ClientMsg): boolean {

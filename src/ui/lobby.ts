@@ -65,6 +65,15 @@ export class Lobby {
   }
 
   show(): void { this.root.hidden = false; }
+
+  /** 안드로이드 뒤로가기: 다른 탭이면 '대전' 탭으로 돌아가고 true */
+  back(): boolean {
+    if (this.root.hidden || this.tab === 'play') return false;
+    this.tab = 'play';
+    this.body.scrollTop = 0;
+    this.render();
+    return true;
+  }
   hide(): void { this.root.hidden = true; }
 
   render(): void {
@@ -299,7 +308,7 @@ export class Lobby {
     const body = el('div', { class: 'summon-result' }, portrait(r.id, 96),
       el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]),
       el('p', {}, r.duplicate ? `이미 있는 캐릭터라 ${DUPLICATE_REFUND} 코인을 돌려받았습니다` : '새 캐릭터를 얻었습니다!'));
-    showModal(r.duplicate ? '중복' : '획득!', body, [{ label: '확인', primary: true }]);
+    showModal(r.duplicate ? '중복' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
     this.render();
   }
 
@@ -332,7 +341,7 @@ export class Lobby {
     const input = el('input', { class: 'name-input', maxlength: '10', value: this.p?.name ?? '' });
     const body = el('div', {}, input, el('p', { class: 'muted' }, '2~10자, 한글·영문·숫자·_'));
     const close = showModal('이름 바꾸기', body, [
-      { label: '취소' },
+      { label: '취소', back: true },
       {
         label: '바꾸기', primary: true, keepOpen: true, onClick: () => {
           const name = input.value.trim();

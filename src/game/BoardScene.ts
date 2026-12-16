@@ -159,7 +159,9 @@ export class BoardScene extends Phaser.Scene {
     this.input.on(Phaser.Input.Events.GAME_OUT, release);
     const relayout = () => this.relayout();
     this.scale.on(Phaser.Scale.Events.RESIZE, relayout);
+    // 판에서 나가면 장면을 지운다(scene.remove: SHUTDOWN 없이 DESTROY). 어느 쪽이든 게임 전체의 크기 바뀜 알림을 뗀다
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, relayout));
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => this.scale.off(Phaser.Scale.Events.RESIZE, relayout));
     this.relayout();
     this.cfg.onReady(this);
   }
