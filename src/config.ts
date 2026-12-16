@@ -67,6 +67,10 @@ export const STORAGE_KEYS = {
   playPrefs: 'boomhill-dice/play-prefs',
   /** 채팅에서 차단한 사람(공개 번호와 그때의 이름). 이 기기에만 저장 */
   blocked: 'boomhill-dice/blocked',
+  /** 튜토리얼을 서버 없이 끝냈다: 다음에 접속하면 보상을 받으러 알린다 */
+  tutorialPending: 'boomhill-dice/tutorial-pending',
+  /** 처음 접속한 이용자에게 튜토리얼을 권했다(한 번만) */
+  tutorialAsked: 'boomhill-dice/tutorial-asked',
 } as const;
 
 /**

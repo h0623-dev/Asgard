@@ -47,6 +47,8 @@ export interface Profile extends DecoState {
   /** 카드 덱(src/shared/deck.ts) DECK_SLOTS 칸과 판에 가져갈 칸 */
   decks: SavedDeck[];
   deckSlot: number;
+  /** 튜토리얼을 끝까지 했는지(보상은 처음 한 번만, src/shared/tutorial.ts) */
+  tutorial: boolean;
   // 꾸미기(decos·wear·bomb·plate)는 DecoState(src/shared/deco.ts)
 }
 
@@ -74,7 +76,7 @@ export function newProfile(id: string, name: string, now: number): Profile {
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
-    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, ...emptyDecoState(),
+    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, tutorial: false, ...emptyDecoState(),
   };
 }
 
@@ -113,7 +115,7 @@ export function repairProfile(p: Profile): Profile {
   return {
     id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), chars, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
-    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), ...repairDecoState({ ...p, chars }),
+    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, ...repairDecoState({ ...p, chars }),
   };
 }
 

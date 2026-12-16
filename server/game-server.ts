@@ -30,6 +30,7 @@ import {
   applyMatch, levelUp, rollSeason, setTeam, summon, teamOf, validName, type MatchKind, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import { seasonOf } from '../src/shared/ranking.ts';
+import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
   RANKING_MAX, WATCH_MAX,
@@ -382,6 +383,7 @@ export class GameServer {
       case 'useDeck': this.applyProfile(s, useDeck(s.profile, msg.slot)); return;
       case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char)); return;
       case 'wearDeco': this.applyProfile(s, wearDeco(s.profile, msg.kind, msg.id, msg.char)); return;
+      case 'tutorialDone': if (!s.profile.tutorial) this.applyProfile(s, completeTutorial(s.profile)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
       case 'practice':

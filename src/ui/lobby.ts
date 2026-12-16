@@ -16,6 +16,7 @@ import {
   type MatchRecord, type Profile,
 } from '../shared/progression.ts';
 import { KIND_NAMES, RANK_PLACE, RANK_START, RANK_TEAM, TIERS, seasonEnd, seasonName, seasonOf, tierOf } from '../shared/ranking.ts';
+import { TUTORIAL_COINS } from '../shared/tutorial.ts';
 import { hasBadWord } from '../shared/chat.ts';
 import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
@@ -56,6 +57,8 @@ export interface LobbyHost {
   readonly state: LobbyState;
   send(msg: ClientMsg): boolean;
   practice(mode: ModeId, board: BoardPick): void;
+  /** 튜토리얼(따라 하기 판) */
+  tutorial(): void;
   reconnect(): void;
   googleSignIn(): void;
 }
@@ -335,6 +338,7 @@ export class Lobby {
     this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님', p?.wear ?? {});
     box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
+    if (p && !p.tutorial && !st.queue && !st.room) box.append(this.tutorialCard());
     const mode = MODES[this.mode];
     const ais = mode.seats - 1;
     if (!this.online) {
@@ -379,6 +383,15 @@ export class Lobby {
       el('p', { class: 'muted' }, `전투에서 이길 때마다 +${WIN_COINS} · 상대 팀을 탈락시키면 +${KO_COINS} · 연습은 절반`),
       el('p', { class: 'muted' }, '랭크전은 순위에 따라 랭크 점수도 오르내립니다(랭킹 탭)')));
     return box;
+  }
+
+  /** 튜토리얼을 아직 끝내지 않았으면 대전 탭 위쪽에 */
+  private tutorialCard(): HTMLElement {
+    const go = el('button', { type: 'button', class: 'btn primary' }, '튜토리얼 하기', el('small', {}, `보상 ${TUTORIAL_COINS} 코인`));
+    go.addEventListener('click', () => this.host.tutorial());
+    return el('section', { class: 'card tutorial-card' },
+      el('div', { class: 'row' }, portrait('bazzi', 44), el('div', { class: 'grow' }, el('b', {}, '처음이라면 튜토리얼부터!'),
+        el('p', { class: 'muted' }, '한 판을 따라 해 보며 주사위·카드·전투를 배워요. 처음 끝내면 코인을 받아요.')), go));
   }
 
   private savePrefs(): void {
@@ -998,13 +1011,22 @@ export class Lobby {
       this.blockedCard(),
       el('section', { class: 'card' }, el('h3', {}, '소리'), soundToggles(),
         el('p', { class: 'muted' }, '배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.')),
-      el('section', { class: 'card' }, el('h3', {}, '게임 방법'), el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
+      el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '게임 방법'), el('div', { class: 'grow' }), this.tutorialButton()),
+        el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
       el('section', { class: 'card' }, el('h3', {}, '칸'), tiles),
       el('section', { class: 'card' }, el('h3', {}, '아이템 카드'), el('p', { class: 'muted' }, `선물 상자·요정의 축복·운명의 주사위에서 얻고, ${HAND_MAX}장까지 들 수 있습니다. 내 차례 카드는 굴리기 전에, 전투 카드는 전투 준비 때 씁니다.`), items),
       el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
+  }
+
+  /** 정보 탭의 튜토리얼 단추(끝냈으면 '다시 하기') */
+  private tutorialButton(): HTMLElement {
+    const done = this.p?.tutorial === true;
+    const b = el('button', { type: 'button', class: `btn small${done ? '' : ' primary'}` }, done ? '튜토리얼 다시 하기' : `튜토리얼 · 보상 ${TUTORIAL_COINS}`);
+    b.addEventListener('click', () => this.host.tutorial());
+    return b;
   }
 
   /** 차단한 사람 목록(이 기기에만 저장) */

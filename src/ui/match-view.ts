@@ -18,6 +18,7 @@ import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ChatLine, type ClientMsg, ty
 import type { FriendRel } from '../shared/friends.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
+import { Coach, type CoachLink } from './coach.ts';
 import {
   MAX_ROUNDS, battleBase, itemBlockReason, pickBlockReason, skillBlockReason, teamPower, waitingSeats,
   type GameEvent, type GameView, type Pick, type PlayerView,
@@ -36,6 +37,8 @@ export interface MatchHost {
   endMatch(): void;
   /** 내 공개 번호(판 채팅에서 내 글 표시) */
   myUid(): string;
+  /** 튜토리얼을 그만두거나 끝냈을 때 보상 설명(로비 문구와 같게) */
+  tutorialNote?(): string;
   /** 그 사람과 나의 친구 사이(없으면 null) */
   friendRel(uid: string): FriendRel | null;
 }
@@ -58,6 +61,11 @@ export class MatchView {
   /** 내 자리(관전이면 -1) */
   private readonly seat: number;
   private readonly practice: boolean;
+  /** 튜토리얼 판(기기 안, 안내 말풍선) */
+  private readonly tutorial: boolean;
+  private coach: Coach | null = null;
+  /** 연출을 다 마쳤을 때(튜토리얼이 다음 안내로 넘어간다) */
+  private idleHook: (() => void) | null = null;
   /** 관전(남의 판을 보기만 한다: 조작·카드·판 채팅 없음) */
   readonly watching: boolean;
   /** 이 판을 관전하는 사람 수 */
@@ -119,6 +127,7 @@ export class MatchView {
     this.seat = start.seat;
     this.seats = start.seats;
     this.practice = start.practice;
+    this.tutorial = start.tutorial === true;
     this.watching = start.watch === true;
     this.watchers = start.watchers ?? 0;
     this.view = structuredClone(start.state);
@@ -145,9 +154,20 @@ export class MatchView {
     this.tick = setInterval(() => this.updateTimer(), 200);
   }
 
+  /** 튜토리얼: 안내 말풍선을 붙이고, 연출이 끝날 때마다 알린다 */
+  attachCoach(link: CoachLink & { idle(): void }): void {
+    this.coach?.destroy();
+    this.coach = new Coach(this.root, link);
+    this.idleHook = () => link.idle();
+    if (!this.playing && this.scene && !this.queue.length) link.idle();
+  }
+
   destroy(): void {
     this.destroyed = true;
     clearInterval(this.tick);
+    this.coach?.destroy();
+    this.coach = null;
+    this.idleHook = null;
     // 장면을 먼저 내린다: 화면을 숨기면 캔버스 크기가 바뀌는데, 그때 전투 무대가 남아 있으면 다시 그리려 한다
     if (this.stopBoard) this.stopBoard();
     else void import('../game/board-game.ts').then((m) => m.stopBoard());
@@ -391,7 +411,7 @@ export class MatchView {
   private renderPlayers(): void {
     const v = this.view;
     const b = BOARDS[v.board];
-    setText(this.roundEl, `${Math.min(v.round, MAX_ROUNDS)}/${MAX_ROUNDS}R${this.practice ? ' · 연습' : ''}`);
+    setText(this.roundEl, `${Math.min(v.round, MAX_ROUNDS)}/${MAX_ROUNDS}R${this.tutorial ? ' · 튜토리얼' : this.practice ? ' · 연습' : ''}`);
     setText(this.weatherEl, weatherShort(v.weather));
     this.weatherEl.dataset.el = v.weather ?? '';
     v.players.forEach((p, i) => {
@@ -724,7 +744,9 @@ export class MatchView {
       this.renderPlayers();
     }
     this.playing = false;
-    if (!this.destroyed) this.renderControls();
+    if (this.destroyed) return;
+    this.renderControls();
+    this.idleHook?.();
   }
 
   private name(seat: number): string { return this.seats[seat]?.name ?? '?'; }
@@ -1023,6 +1045,13 @@ export class MatchView {
   private confirmLeave(): void {
     if (this.ended) { this.host.endMatch(); return; }
     if (this.watching) { this.host.send({ t: 'unwatch' }); this.host.endMatch(); return; }
+    if (this.tutorial) {
+      showModal('튜토리얼을 그만할까요?', `${this.host.tutorialNote?.() ?? ''}정보 탭에서 언제든 다시 할 수 있어요.`, [
+        { label: '계속하기', primary: true, back: true },
+        { label: '그만하기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
+      ]);
+      return;
+    }
     showModal('판에서 나갈까요?', '나가면 이번 판 보상을 받지 못하고, 남은 판은 AI가 대신 둡니다.', [
       { label: '계속하기', primary: true, back: true },
       { label: '나가기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },

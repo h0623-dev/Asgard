@@ -16,7 +16,7 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate 를 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate, 튜토리얼 보상 tutorialDone 을 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -123,7 +123,9 @@ export type ClientMsg =
   /** 꾸미기 사기(코인). 장식이면 char 에게 바로 입힌다 */
   | { t: 'buyDeco'; id: DecoId; char?: CharId }
   /** 꾸미기 입히기·떼기(id null). 장식(머리·등·손)은 char 가 있어야 한다 */
-  | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId };
+  | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId }
+  /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */
+  | { t: 'tutorialDone' };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
@@ -141,7 +143,8 @@ export type ServerMsg =
   | { t: 'queue'; mode: ModeId; waiting: number; need: number; seconds: number }
   | { t: 'room'; code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number }
   /** watch: 관전(seat 은 -1, 카드는 모두 가려진다). watchers: 지금 관전하는 사람 수 */
-  | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean; watch?: boolean; watchers?: number }
+  /** tutorial: 기기 안에서 도는 튜토리얼 판(서버는 보내지 않는다) */
+  | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean; watch?: boolean; watchers?: number; tutorial?: boolean }
   | { t: 'events'; events: GameEvent[]; state: GameView; timeLeft: number }
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }

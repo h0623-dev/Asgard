@@ -5,11 +5,13 @@
 import { STORAGE_KEYS, serverUrl } from './config.ts';
 import { Connection } from './net/connection.ts';
 import { LocalMatch } from './net/local-match.ts';
+import { TutorialMatch } from './net/tutorial-match.ts';
 import { exitApp } from './platform/native.ts';
 import { googleAvailable, googleSignIn as signInWithGoogle, googleSignOut } from './platform/google-sign-in.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile, type SeasonRecord } from './shared/progression.ts';
 import { seasonName, tierOf } from './shared/ranking.ts';
+import { TUTORIAL_COINS } from './shared/tutorial.ts';
 import type { ModeId } from './shared/data.ts';
 import type { FriendRel } from './shared/friends.ts';
 import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/protocol.ts';
@@ -19,7 +21,7 @@ import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
 import { showUpdateRequired } from './ui/update-ui.ts';
 import { playBgm, sfx } from './audio/sound.ts';
-import { icon } from './ui/pics.ts';
+import { icon, portrait } from './ui/pics.ts';
 import { tierPill } from './ui/tier.ts';
 
 function loadCachedProfile(): Profile | null {
@@ -41,7 +43,7 @@ export class App implements LobbyHost, MatchHost {
   private seasonEnded: SeasonRecord | null = null;
   /** 판 도중에 찍힌 출석 도장(판을 닫은 뒤 알린다) */
   private attended: Extract<ServerMsg, { t: 'attend' }> | null = null;
-  private local: LocalMatch | null = null;
+  private local: LocalMatch | TutorialMatch | null = null;
   private kicked = false;
   /** 새 버전이 나와 끝내기만 남았다(자동 업데이트) */
   private outdated = false;
@@ -106,6 +108,58 @@ export class App implements LobbyHost, MatchHost {
     if (this.state.net === 'online') { this.send({ t: 'practice', mode, board }); return; }
     const profile = this.state.profile ?? newProfile('local', '나', Date.now());
     this.local = new LocalMatch(profile, (m) => this.onServer(m, true), mode, board);
+  }
+
+  /** 튜토리얼(기기 안에서 도는 따라 하기 판). 서버에 연결돼 있든 아니든 같다 */
+  tutorial(): void {
+    if (this.match || this.local) return;
+    if (this.state.queue || this.state.room) { toast('대전을 찾거나 방에 있을 때는 할 수 없어요'); return; }
+    storage.save(STORAGE_KEYS.tutorialAsked, '1');
+    const profile = this.state.profile ?? newProfile('local', '나', Date.now());
+    const tm = new TutorialMatch(profile, (m) => this.onServer(m, true));
+    tm.onDone = () => this.tutorialDone();
+    this.local = tm;
+  }
+
+  /** 튜토리얼을 그만둘 때 보상 설명 */
+  tutorialNote(): string {
+    return this.state.profile?.tutorial ? '' : `끝까지 하면 처음 한 번 ${TUTORIAL_COINS} 코인을 받아요. `;
+  }
+
+  /** 튜토리얼 끝: 처음이면 서버에 보상을 받으러 알리고(연결이 없으면 다음에), 완료 창 */
+  private tutorialDone(): void {
+    sfx('goal');
+    const first = !this.state.profile?.tutorial;
+    let reward = '보상은 처음 한 번만 받아요. 언제든 다시 해 볼 수 있어요.';
+    if (first) {
+      if (this.conn.send({ t: 'tutorialDone' })) reward = `보상으로 ${TUTORIAL_COINS} 코인을 받았어요!`;
+      else {
+        storage.save(STORAGE_KEYS.tutorialPending, '1');
+        reward = `서버에 연결되면 ${TUTORIAL_COINS} 코인을 받아요.`;
+      }
+    }
+    const body = el('div', { class: 'tutorial-done' }, portrait('bazzi', 72),
+      el('p', {}, '주사위 굴리기, 카드, 덤비기와 전투, 기술 게이지까지 모두 해 봤어요. 이제 진짜 판에서 실력을 보여 주세요!'),
+      first ? el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${TUTORIAL_COINS}`)) : el('span'),
+      el('p', { class: 'muted' }, reward));
+    showModal('튜토리얼 완료!', body, [
+      { label: '연습 판 하기', onClick: () => { this.endMatch(); this.practice('solo', 'random'); } },
+      { label: '로비로', primary: true, back: true, onClick: () => this.endMatch() },
+    ], { cls: 'result' });
+  }
+
+  /** 처음 접속한 이용자(판을 한 번도 안 했고 튜토리얼도 안 함)에게 한 번 권한다 */
+  private offerTutorial(p: Profile): void {
+    if (p.tutorial || p.stats.games > 0 || this.match || storage.load(STORAGE_KEYS.tutorialAsked)) return;
+    storage.save(STORAGE_KEYS.tutorialAsked, '1');
+    const body = el('div', { class: 'tutorial-done' }, portrait('bazzi', 72),
+      el('p', {}, '한 판을 같이 해 보면서 하는 법을 알려 줄게요. 3분이면 충분해요!'),
+      el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${TUTORIAL_COINS}`)),
+      el('p', { class: 'muted' }, '끝까지 하면 처음 한 번 코인을 받아요. 정보 탭에서 언제든 할 수 있어요.'));
+    showModal('처음 오셨나요?', body, [
+      { label: '나중에', back: true },
+      { label: '튜토리얼 하기', primary: true, onClick: () => this.tutorial() },
+    ]);
   }
 
   /** 정보 탭의 'Google 계정으로 로그인' */
@@ -230,6 +284,11 @@ export class App implements LobbyHost, MatchHost {
         if (this.googleAsk) { this.googleAsk = null; this.state.google.busy = false; }
         if (switched) toast(`Google 계정의 기록('${m.profile.name}')을 불러왔습니다`);
         else void this.googleAuto();
+        // 서버 없이 끝낸 튜토리얼의 보상
+        if (storage.load(STORAGE_KEYS.tutorialPending)) {
+          storage.remove(STORAGE_KEYS.tutorialPending);
+          if (!m.profile.tutorial) this.conn.send({ t: 'tutorialDone' });
+        }
         // 관전하다 끊겼으면 같은 판을 다시 본다(판이 끝났으면 아래에서 로비로)
         if (this.match?.watching) this.conn.send({ t: 'watch', match: this.match.id });
         // 판 도중 끊겼다 붙었는데 판이 돌아오지 않으면 그 사이 끝난 것
@@ -240,6 +299,7 @@ export class App implements LobbyHost, MatchHost {
           }, 2500);
         }
         this.lobby.render();
+        this.offerTutorial(this.state.profile!);
         break;
       }
       case 'google':
@@ -277,6 +337,7 @@ export class App implements LobbyHost, MatchHost {
         this.lobby.hide();
         playBgm('board');
         this.match = new MatchView(this.matchRoot, this, m, fromLocal);
+        if (m.tutorial && this.local instanceof TutorialMatch) this.match.attachCoach(this.local);
         break;
       case 'events':
         this.match?.onEvents(m);
