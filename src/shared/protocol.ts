@@ -4,7 +4,7 @@
  */
 import type { BoardId, CharId, ModeId } from './data.ts';
 import type { FriendRel } from './friends.ts';
-import type { Profile } from './progression.ts';
+import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
@@ -12,7 +12,7 @@ export type { Profile };
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
  *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
- *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote 를 더했다.
+ *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -33,8 +33,12 @@ export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 
 export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean }
 /** 접속한 사람의 지금 상태 */
 export type UserState = 'lobby' | 'room' | 'queue' | 'match';
-/** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터 */
-export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number }
+/** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터. points: 이번 시즌 랭크 점수(랭크전을 했을 때만) */
+export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number; points?: number }
+/** 랭킹 한 줄(src/shared/ranking.ts). wins: 개인전 1등·팀전 이김 */
+export interface RankRow { rank: number; uid: string; name: string; lead: CharId; points: number; games: number; wins: number }
+/** 랭킹에 보여 주는 인원 */
+export const RANKING_MAX = 100;
 /** 광장 접속자 목록에 보내는 최대 인원 */
 export const PLAZA_LIST_MAX = 100;
 /** 광장에서 새로 들어온 사람에게 보여 주는 지난 글 수(서버 메모리에만 있다) */
@@ -44,7 +48,7 @@ export const PLAZA_HISTORY = 40;
  * 친구 목록 한 줄(src/shared/friends.ts). state: 친구가 접속해 있으면 지금 상태, 아니면 'off'
  * (신청만 한 사이에는 접속 여부를 알리지 않는다). room: 친구가 방에 있으면 그 방 코드(같이 하기). at: 친구가 된·신청한 때
  */
-export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string }
+export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string; points?: number }
 
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
 export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean }
@@ -90,7 +94,9 @@ export type ClientMsg =
   /** 받은 친구 신청 수락 */
   | { t: 'friendAccept'; uid: string }
   /** 받은 신청 거절 / 보낸 신청 취소 / 친구 끊기 */
-  | { t: 'friendRemove'; uid: string };
+  | { t: 'friendRemove'; uid: string }
+  /** 이번 시즌 랭킹 보기 */
+  | { t: 'ranking' };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
@@ -111,8 +117,8 @@ export type ServerMsg =
   | { t: 'events'; events: GameEvent[]; state: GameView; timeLeft: number }
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }
-  /** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2 */
-  | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile }
+  /** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2. kind: 랭크전·친선전·연습. delta: 랭크 점수 변화(랭크전만) */
+  | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile; kind?: MatchKind; delta?: number }
   | { t: 'left' }
   /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */
   | { t: 'deleted' }
@@ -127,6 +133,10 @@ export type ServerMsg =
   | { t: 'friends'; code: string; list: Friend[] }
   /** 친구 소식: request 친구 신청을 받음 / accepted 내 신청을 받아 줌 / online 친구가 접속함 */
   | { t: 'friendNote'; kind: 'request' | 'accepted' | 'online'; uid: string; name: string }
+  /** 이번 시즌 랭킹 위쪽 RANKING_MAX 명과 내 순위(랭크전을 안 했으면 null) */
+  | { t: 'ranking'; season: string; top: RankRow[]; me: { rank: number; points: number } | null }
+  /** 지난 시즌이 끝났다: 등급 보상 코인을 받았다(접속할 때 한 번) */
+  | { t: 'season'; ended: SeasonRecord }
   /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
   | { t: 'update' };
 

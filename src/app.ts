@@ -8,7 +8,8 @@ import { LocalMatch } from './net/local-match.ts';
 import { exitApp } from './platform/native.ts';
 import { googleAvailable, googleSignIn as signInWithGoogle, googleSignOut } from './platform/google-sign-in.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
-import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
+import { newProfile, repairProfile, type Profile, type SeasonRecord } from './shared/progression.ts';
+import { seasonName, tierOf } from './shared/ranking.ts';
 import type { ModeId } from './shared/data.ts';
 import type { FriendRel } from './shared/friends.ts';
 import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/protocol.ts';
@@ -17,7 +18,9 @@ import { el } from './ui/dom.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
 import { showUpdateRequired } from './ui/update-ui.ts';
-import { playBgm } from './audio/sound.ts';
+import { playBgm, sfx } from './audio/sound.ts';
+import { icon } from './ui/pics.ts';
+import { tierPill } from './ui/tier.ts';
 
 function loadCachedProfile(): Profile | null {
   try {
@@ -34,6 +37,8 @@ export class App implements LobbyHost, MatchHost {
   private readonly lobby: Lobby;
   private readonly matchRoot: HTMLElement;
   private match: MatchView | null = null;
+  /** 판 도중에 끝난 시즌(판을 닫은 뒤 보상 창을 띄운다) */
+  private seasonEnded: SeasonRecord | null = null;
   private local: LocalMatch | null = null;
   private kicked = false;
   /** 새 버전이 나와 끝내기만 남았다(자동 업데이트) */
@@ -192,6 +197,18 @@ export class App implements LobbyHost, MatchHost {
     playBgm('lobby');
     this.lobby.show();
     this.lobby.render();
+    if (this.seasonEnded) { this.showSeason(this.seasonEnded); this.seasonEnded = null; }
+  }
+
+  /** 지난 시즌이 끝났다: 등급과 받은 보상 코인(코인은 이미 프로필에 들어 있다) */
+  private showSeason(x: SeasonRecord): void {
+    sfx('goal');
+    const body = el('div', { class: 'season-end' },
+      tierPill(tierOf(x.points), 'big'),
+      el('p', {}, `${x.points}점 · ${x.games}판 · 1등·승리 ${x.wins}번`),
+      el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${x.reward}`)),
+      el('p', { class: 'muted' }, '새 시즌이 시작됐어요. 점수는 1000점 쪽으로 절반 돌아갔습니다.'));
+    showModal(`${seasonName(x.season)} 끝!`, body, [{ label: '받기', primary: true, back: true }], { cls: 'result' });
   }
 
   private setProfile(p: Profile): void {
@@ -282,6 +299,13 @@ export class App implements LobbyHost, MatchHost {
         break;
       case 'friendNote':
         this.lobby.onFriendNote(m);
+        break;
+      case 'ranking':
+        this.lobby.onRanking(m);
+        break;
+      case 'season':
+        if (this.match) this.seasonEnded = m.ended;
+        else this.showSeason(m.ended);
         break;
       case 'notice':
         toast(m.message);

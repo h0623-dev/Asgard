@@ -1,5 +1,6 @@
 /**
- * 로비: 대전(빠른 대전·방·연습) / 광장(접속자·채팅) / 친구(신청·목록·같이 하기) / 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
+ * 로비: 대전(랭크전·친선전 방·연습) / 광장(접속자·채팅) / 친구(신청·목록·같이 하기) / 랭킹(시즌 등급·순위·전적) /
+ * 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
@@ -11,12 +12,14 @@ import {
   charStats, isBoardId, isModeId, levelGain, type CharId, type ModeId, type TileType,
 } from '../shared/data.ts';
 import {
-  DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, summonRates, validName, type Profile,
+  DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, RECENT_MAX, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, rollSeason, summonRates, validName,
+  type MatchRecord, type Profile,
 } from '../shared/progression.ts';
+import { KIND_NAMES, RANK_PLACE, RANK_START, RANK_TEAM, TIERS, seasonEnd, seasonName, seasonOf, tierOf } from '../shared/ranking.ts';
 import { hasBadWord } from '../shared/chat.ts';
 import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
-  QUEUE_SECONDS, type BoardPick, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RoomMember, type ServerMsg, type UserState,
+  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RoomMember, type ServerMsg, type UserState,
 } from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
@@ -30,6 +33,7 @@ import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, icon, portrait } from './pics.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
+import { signed, tierPill } from './tier.ts';
 
 export interface LobbyState {
   profile: Profile | null;
@@ -69,8 +73,10 @@ function loadPrefs(): { mode: ModeId; board: BoardPick } {
 const boardName = (b: BoardPick) => (b === 'random' ? '무작위' : BOARDS[b].name);
 const boardDesc = (b: BoardPick) => (b === 'random' ? '여섯 판 가운데 하나를 무작위로 고릅니다' : BOARDS[b].desc);
 
-type Tab = 'play' | 'plaza' | 'friends' | 'chars' | 'summon' | 'info';
-const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['friends', '친구'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
+type Tab = 'play' | 'plaza' | 'friends' | 'rank' | 'chars' | 'summon' | 'info';
+const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['friends', '친구'], ['rank', '랭킹'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
+/** 랭킹 탭을 열 때 이만큼 지났으면 서버에 다시 묻는다(ms) */
+const RANKING_ASK_MS = 10_000;
 const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중' };
 /** 친구 목록 순서: 로비 → 방 → 대전 찾는 중 → 대전 중 → 접속 안 함 */
 const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, off: 4 };
@@ -78,6 +84,11 @@ const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queu
 type Person = { uid: string; name: string } & Partial<OnlineUser>;
 const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
 const pct = (r: number) => `${(r * 100).toFixed(r * 100 < 10 ? 1 : 0)}%`;
+const two = (n: number) => String(n).padStart(2, '0');
+/** 12/16 21:05 */
+const when = (at: number) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+/** 한 판의 결과 글: 개인전 'N등', 팀전 '승리'·'패배', 도중에 나갔으면 '나감' */
+const placeText = (r: MatchRecord) => (r.left ? '나감' : MODES[r.mode].sideSize > 1 ? (r.place === 1 ? '승리' : '패배') : `${r.place}등`);
 
 export class Lobby {
   private readonly root: HTMLElement;
@@ -109,6 +120,9 @@ export class Lobby {
   private friendInput = '';
   /** '같이 하기': 방을 만든 뒤 이 친구를 부른다 */
   private pendingInvite: { uid: string; at: number } | null = null;
+  /** 서버에서 받은 이번 시즌 랭킹과 마지막으로 물은 때 */
+  private ranking: Extract<ServerMsg, { t: 'ranking' }> | null = null;
+  private rankAsked = 0;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -167,10 +181,14 @@ export class Lobby {
       this.pendingInvite = null;
     }
     if (this.tab === 'plaza') this.unread = 0;
+    if (this.tab === 'rank' && this.online && Date.now() - this.rankAsked > RANKING_ASK_MS) {
+      this.rankAsked = Date.now();
+      this.host.send({ t: 'ranking' });
+    }
     this.renderHead();
     this.renderNav();
     const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.plazaTab() : this.tab === 'friends' ? this.friendsTab()
-      : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
+      : this.tab === 'rank' ? this.rankTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.replaceChildren(content);
     this.body.scrollTop = scroll;
     for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
@@ -247,6 +265,12 @@ export class Lobby {
     else toast(`친구 ${m.name}님이 접속했어요`);
   }
 
+  /** 이번 시즌 랭킹을 받았다(서버 ranking) */
+  onRanking(m: Extract<ServerMsg, { t: 'ranking' }>): void {
+    this.ranking = m;
+    if (this.tab === 'rank') this.render();
+  }
+
   /** 받은 친구 신청(차단한 사람 것은 빼고) */
   private friendRequests(): Friend[] {
     return this.host.state.friends.filter((f) => f.rel === 'got' && !isBlocked(f.uid));
@@ -294,8 +318,9 @@ export class Lobby {
     } else if (st.room) {
       box.append(this.roomCard(st.room));
     } else {
-      const quick = el('button', { type: 'button', class: 'btn primary big' }, `빠른 대전 · ${mode.name}`,
-        el('small', {}, `${mode.seats}명이 모이면 시작 · ${QUEUE_SECONDS}초가 지나면 빈자리는 AI · 판은 무작위`));
+      const rank = this.myRank();
+      const quick = el('button', { type: 'button', class: 'btn primary big' }, `랭크전 · ${mode.name}`,
+        el('small', {}, `${mode.seats}명이 모이면 시작 · ${QUEUE_SECONDS}초가 지나면 빈자리는 AI · 지금 ${tierOf(rank.points).name} ${rank.points}점`));
       quick.addEventListener('click', () => this.host.send({ t: 'quick', mode: this.mode }));
       const create = el('button', { type: 'button', class: 'btn' }, '방 만들기');
       create.addEventListener('click', () => this.host.send({ t: 'createRoom', mode: this.mode }));
@@ -309,12 +334,14 @@ export class Lobby {
       const practice = el('button', { type: 'button', class: 'btn big' }, `연습 · ${boardName(this.board)}`, el('small', {}, `${mode.name} · AI ${ais}명과 바로 시작 · 보상 절반`));
       practice.addEventListener('click', () => this.host.practice(this.mode, this.board));
       box.append(this.modeCard(), quick,
-        el('section', { class: 'card' }, el('h3', {}, '친구와 대전'), el('div', { class: 'row' }, create, el('div', { class: 'grow' }), code, join)),
+        el('section', { class: 'card' }, el('h3', {}, '친선전 · 친구와 방에서'), el('div', { class: 'row' }, create, el('div', { class: 'grow' }), code, join),
+          el('p', { class: 'muted' }, '방에서 하는 판은 랭크 점수가 바뀌지 않아요')),
         this.boardCard('연습할 판'), practice);
     }
     box.append(el('section', { class: 'card' }, el('h3', {}, '보상'),
       el('p', { class: 'muted' }, `개인전 순위별 코인 ${PLACE_COINS.join(' / ')} · 팀전 이긴 편 ${TEAM_COINS.win} / 진 편 ${TEAM_COINS.lose}`),
-      el('p', { class: 'muted' }, `전투에서 이길 때마다 +${WIN_COINS} · 상대 팀을 탈락시키면 +${KO_COINS} · 연습은 절반`)));
+      el('p', { class: 'muted' }, `전투에서 이길 때마다 +${WIN_COINS} · 상대 팀을 탈락시키면 +${KO_COINS} · 연습은 절반`),
+      el('p', { class: 'muted' }, '랭크전은 순위에 따라 랭크 점수도 오르내립니다(랭킹 탭)')));
     return box;
   }
 
@@ -463,7 +490,7 @@ export class Lobby {
     for (const u of this.users) {
       const tag = u.uid === me ? '나 · ' : friends.has(u.uid) ? '친구 · ' : '';
       const b = el('button', { type: 'button', class: `user-chip s-${u.state}${u.uid === me ? ' me' : ''}${friends.has(u.uid) ? ' friend' : ''}${isBlocked(u.uid) ? ' blocked' : ''}` },
-        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, `${tag}${STATE_LABEL[u.state]}`));
+        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, `${tag}${STATE_LABEL[u.state]}`), u.points !== undefined ? tierPill(u.points, 'mini') : el('span'));
       b.addEventListener('click', () => this.showPerson(u));
       strip.append(b);
     }
@@ -484,7 +511,7 @@ export class Lobby {
 
   /** 친구 목록의 한 줄 → 사람 보기 */
   private personOfFriend(f: Friend): Person {
-    return { uid: f.uid, name: f.name, lead: f.lead, games: f.games, firsts: f.firsts, ...(f.state !== 'off' ? { state: f.state } : {}) };
+    return { uid: f.uid, name: f.name, lead: f.lead, games: f.games, firsts: f.firsts, ...(f.state !== 'off' ? { state: f.state } : {}), ...(f.points !== undefined ? { points: f.points } : {}) };
   }
 
   /** 사람 보기: 전적, 친구 신청·수락·끊기, 방으로 부르기, 차단 */
@@ -501,6 +528,7 @@ export class Lobby {
         u.lead ? portrait(u.lead, 64) : el('span'),
         el('div', {}, el('b', {}, u.name),
           u.games !== undefined ? el('p', {}, `${u.games}판 · 1등 ${u.firsts ?? 0}번`) : el('span'),
+          u.points !== undefined ? el('p', {}, tierPill(u.points), ` ${u.points}점 · 이번 시즌`) : el('span'),
           el('p', { class: 'muted' }, stateText),
           relText ? el('p', { class: 'friend-rel' }, relText) : el('span'),
           blocked ? el('p', { class: 'notice' }, '차단한 사람입니다') : el('span'))),
@@ -619,7 +647,8 @@ export class Lobby {
 
   /** 친구 한 줄: 얼굴·이름·상태와 버튼. 얼굴이나 이름을 누르면 사람 보기 */
   private friendRow(f: Friend, sub: string, actions: [string, string, () => void][]): HTMLElement {
-    const who = el('button', { type: 'button', class: 'fr-who' }, portrait(f.lead, 40), el('div', { class: 'fr-info' }, el('b', {}, f.name), el('small', {}, sub)));
+    const who = el('button', { type: 'button', class: 'fr-who' }, portrait(f.lead, 40),
+      el('div', { class: 'fr-info' }, el('b', {}, f.name, f.points !== undefined ? tierPill(f.points, 'mini') : ''), el('small', {}, sub)));
     who.addEventListener('click', () => this.showPerson(this.personOfFriend(f)));
     const acts = el('div', { class: 'fr-act' });
     for (const [label, cls, fn] of actions) {
@@ -649,6 +678,111 @@ export class Lobby {
       }];
     }
     return null;
+  }
+
+  // ── 랭킹 ──────────────────────────────────────────
+  /** 이번 시즌 내 랭크(시즌이 바뀐 뒤 아직 접속하지 않았으면 넘긴 값으로 보여 준다) */
+  private myRank(): Profile['rank'] {
+    const p = this.p;
+    return p ? rollSeason(p, Date.now()).profile.rank : { season: seasonOf(Date.now()), points: RANK_START, games: 0, wins: 0, best: RANK_START };
+  }
+
+  private rankTab(): HTMLElement {
+    const box = el('div', { class: 'tab-rank' });
+    const p = this.p;
+    const now = Date.now();
+    const season = seasonOf(now);
+    const r = this.myRank();
+    const tier = tierOf(r.points);
+    const next = TIERS.find((t) => t.min > r.points);
+    const left = seasonEnd(season) - now;
+    const days = Math.floor(left / 86400_000);
+    const leftText = days >= 1 ? `${days}일 남음` : `${Math.max(1, Math.ceil(left / 3600_000))}시간 남음`;
+
+    // 이번 시즌: 내 등급·점수와 등급표
+    const tiers = el('div', { class: 'tier-table' });
+    for (const t of TIERS) {
+      tiers.append(el('div', { class: `tier-cell${t.id === tier.id ? ' on' : ''}` }, tierPill(t), el('small', {}, `${t.min}점~`), el('small', {}, `보상 ${t.reward}`)));
+    }
+    box.append(el('section', { class: 'card season-card' },
+      el('div', { class: 'row' }, el('h3', {}, seasonName(season)), el('div', { class: 'grow' }), el('small', { class: 'muted' }, leftText)),
+      el('div', { class: 'season-me' },
+        tierPill(tier, 'big'),
+        el('div', { class: 'season-info' },
+          el('b', { class: 'season-points' }, `${r.points}점`),
+          el('small', {}, r.games ? `이번 시즌 ${r.games}판 · 1등·승리 ${r.wins}번 · 최고 ${r.best}점` : '이번 시즌 랭크전을 아직 하지 않았어요'),
+          el('small', {}, next ? `${next.name}까지 ${next.min - r.points}점` : '가장 높은 등급이에요!'))),
+      tiers,
+      el('p', { class: 'muted' }, `랭크전(빠른 대전)만 점수가 바뀝니다. 개인전 1~4등 ${RANK_PLACE.map(signed).join(' / ')} · 팀전 이김 ${signed(RANK_TEAM.win)} / 짐 ${signed(RANK_TEAM.lose)}`),
+      el('p', { class: 'muted' }, 'AI 하고만 한 판은 절반만 바뀌고, 도중에 나가면 꼴찌로 기록됩니다. 친선전(방)과 연습은 점수가 그대로예요.'),
+      el('p', { class: 'muted' }, `시즌은 매달 1일 0시(한국 시간)에 바뀝니다. 지난 시즌 등급만큼 코인을 받고, 새 시즌 점수는 ${RANK_START}점 쪽으로 절반 돌아갑니다.`)));
+
+    // 순위표
+    const rank = el('section', { class: 'card rank-card' });
+    const rk = this.ranking?.season === season ? this.ranking : null;
+    if (!this.online) {
+      rank.append(el('h3', {}, '랭킹'), el('p', { class: 'muted' }, '랭킹은 서버에 연결되어 있을 때 볼 수 있습니다.'));
+    } else if (!rk) {
+      rank.append(el('h3', {}, '랭킹'), el('p', { class: 'muted' }, '랭킹을 받는 중…'));
+    } else {
+      const meText = rk.me ? `내 순위 ${rk.me.rank}위` : '랭크전을 하면 순위에 올라요';
+      const list = el('div', { class: 'rank-list' });
+      for (const row of rk.top) list.append(this.rankRow(row));
+      rank.append(el('div', { class: 'row' }, el('h3', {}, `랭킹 상위 ${RANKING_MAX}명`), el('div', { class: 'grow' }), el('b', { class: 'rank-me' }, meText)),
+        rk.top.length ? list : el('p', { class: 'muted' }, '이번 시즌 랭크전을 한 사람이 아직 없어요. 첫 번째가 되어 보세요!'));
+      if (rk.me && !rk.top.some((x) => x.uid === this.host.state.uid)) {
+        rank.append(el('p', { class: 'muted' }, `나는 ${rk.me.rank}위(${rk.me.points}점)예요. 위쪽 ${RANKING_MAX}명만 보여 줍니다.`));
+      }
+    }
+    box.append(rank);
+
+    // 내 전적: 판 방식별
+    const modes = el('div', { class: 'mode-stats' });
+    for (const id of MODE_IDS) {
+      const ms = p?.stats.modes[id];
+      const g = ms?.games ?? 0;
+      modes.append(el('div', {}, el('b', {}, MODES[id].name), el('span', {}, `${g}판`),
+        el('small', {}, `${MODES[id].sideSize > 1 ? '승리' : '1등'} ${ms?.wins ?? 0}번${g ? ` · ${Math.round(((ms?.wins ?? 0) / g) * 100)}%` : ''}`)));
+    }
+    box.append(el('section', { class: 'card' }, el('h3', {}, '내 전적'),
+      el('p', {}, `모두 ${p?.stats.games ?? 0}판 · 1등·승리 ${p?.stats.firsts ?? 0}번`), modes,
+      el('p', { class: 'muted' }, '판 방식별 기록은 전적 기능이 생긴 뒤의 판부터 셉니다.')));
+
+    // 최근 판
+    const recent = p?.recent ?? [];
+    const rl = el('div', { class: 'recent-list' });
+    for (const x of recent) {
+      rl.append(el('div', { class: `recent-row k-${x.kind}${x.left ? ' left' : ''}` },
+        el('span', { class: `kind-pill k-${x.kind}` }, KIND_NAMES[x.kind]),
+        el('div', { class: 'recent-info' }, el('b', {}, `${placeText(x)} · ${MODES[x.mode].name}`), el('small', {}, `${BOARDS[x.board].name} · ${when(x.at)}`)),
+        el('div', { class: 'recent-gain' },
+          x.delta !== undefined ? el('b', { class: x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : '' }, `${signed(x.delta)}점`) : el('span'),
+          el('small', {}, `코인 +${x.coins}`))));
+    }
+    box.append(el('section', { class: 'card' }, el('h3', {}, `최근 판 ${recent.length}/${RECENT_MAX}`),
+      recent.length ? rl : el('p', { class: 'muted' }, '아직 기록이 없어요. 서버에서 한 판을 끝내면 여기에 남습니다.')));
+
+    // 지난 시즌
+    if (p?.seasons.length) {
+      const sl = el('div', { class: 'season-list' });
+      for (const x of p.seasons) {
+        sl.append(el('div', { class: 'season-row' }, tierPill(tierOf(x.points)), el('b', {}, seasonName(x.season)),
+          el('small', {}, `${x.points}점 · ${x.games}판 · 보상 ${x.reward}코인`)));
+      }
+      box.append(el('section', { class: 'card' }, el('h3', {}, '지난 시즌'), sl));
+    }
+    return box;
+  }
+
+  /** 순위표 한 줄. 누르면 사람 보기 */
+  private rankRow(row: RankRow): HTMLElement {
+    const me = row.uid === this.host.state.uid;
+    const b = el('button', { type: 'button', class: `rank-row${me ? ' me' : ''}${row.rank <= 3 ? ` top${row.rank}` : ''}` },
+      el('b', { class: 'rk-no' }, String(row.rank)), portrait(row.lead, 32),
+      el('div', { class: 'rk-name' }, el('b', {}, row.name), el('small', {}, `${row.games}판 · 1등·승리 ${row.wins}번`)),
+      tierPill(row.points, 'mini'), el('b', { class: 'rk-pts' }, `${row.points}`));
+    b.addEventListener('click', () => this.showPerson({ uid: row.uid, name: row.name, lead: row.lead, points: row.points }));
+    return b;
   }
 
   // ── 캐릭터 ────────────────────────────────────────

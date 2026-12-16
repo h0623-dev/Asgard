@@ -44,6 +44,10 @@ export interface ProfileStore {
   makeFriends(a: string, b: string, now: number): void;
   /** 두 계정 사이의 친구 관계·신청을 지운다(거절, 신청 취소, 친구 끊기) */
   unfriend(a: string, b: string): void;
+  /** 그 시즌 랭크전을 한 계정을 점수 높은 순으로 limit 명 */
+  ranking(season: string, limit: number): Profile[];
+  /** 그 시즌에 points 보다 점수가 높은 계정 수 + 1(같은 점수는 같은 순위) */
+  rankOf(season: string, points: number): number;
   close(): void;
 }
 
@@ -143,6 +147,15 @@ export class MemoryStore implements ProfileStore {
     this.links.get(a)?.delete(b);
     this.links.get(b)?.delete(a);
   }
+  private ranked(season: string): Profile[] {
+    return [...this.profiles.values()].filter((p) => p.rank?.season === season && p.rank.games > 0);
+  }
+  ranking(season: string, limit: number): Profile[] {
+    return this.ranked(season).sort((a, b) => b.rank.points - a.rank.points || b.rank.games - a.rank.games).slice(0, limit).map((p) => structuredClone(p));
+  }
+  rankOf(season: string, points: number): number {
+    return this.ranked(season).filter((p) => p.rank.points > points).length + 1;
+  }
   close(): void {}
 }
 
@@ -191,6 +204,11 @@ export class SqlStore implements ProfileStore {
       PRIMARY KEY (owner, other)
     )`);
     db.run('CREATE INDEX IF NOT EXISTS friends_other ON friends(other)');
+    // 랭킹: 이번 시즌 점수를 칸으로도 둔다(save 가 프로필에서 옮겨 적는다)
+    if (!cols.some((c) => c.name === 'season')) db.run('ALTER TABLE profiles ADD COLUMN season TEXT');
+    if (!cols.some((c) => c.name === 'points')) db.run('ALTER TABLE profiles ADD COLUMN points INTEGER');
+    if (!cols.some((c) => c.name === 'rank_games')) db.run('ALTER TABLE profiles ADD COLUMN rank_games INTEGER');
+    db.run('CREATE INDEX IF NOT EXISTS profiles_rank ON profiles(season, points)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -227,7 +245,9 @@ export class SqlStore implements ProfileStore {
     return [token, p];
   }
   save(p: Profile): void {
-    this.db.run('UPDATE profiles SET data = ?, updated_at = ? WHERE id = ?', JSON.stringify(p), Date.now(), p.id);
+    const r = p.rank;
+    this.db.run('UPDATE profiles SET data = ?, updated_at = ?, season = ?, points = ?, rank_games = ? WHERE id = ?',
+      JSON.stringify(p), Date.now(), r?.season || null, r?.points ?? null, r?.games ?? 0, p.id);
   }
   touch(id: string, now: number): void {
     this.db.run('UPDATE profiles SET updated_at = ? WHERE id = ?', now, id);
@@ -266,6 +286,13 @@ export class SqlStore implements ProfileStore {
   }
   unfriend(a: string, b: string): void {
     this.db.run('DELETE FROM friends WHERE (owner = ? AND other = ?) OR (owner = ? AND other = ?)', a, b, b, a);
+  }
+  ranking(season: string, limit: number): Profile[] {
+    return this.db.all<{ data: string }>('SELECT data FROM profiles WHERE season = ? AND rank_games > 0 ORDER BY points DESC, rank_games DESC LIMIT ?', season, limit)
+      .flatMap((r) => this.parse(r) ?? []);
+  }
+  rankOf(season: string, points: number): number {
+    return (this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM profiles WHERE season = ? AND rank_games > 0 AND points > ?', season, points)?.n ?? 0) + 1;
   }
   close(): void { this.db.close(); }
 }

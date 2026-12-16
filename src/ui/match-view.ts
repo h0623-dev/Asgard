@@ -13,6 +13,7 @@ import type { NetStatus } from '../net/connection.ts';
 import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
+import { tierOf } from '../shared/ranking.ts';
 import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import type { FriendRel } from '../shared/friends.ts';
 import { block } from './blocks.ts';
@@ -27,6 +28,7 @@ import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
 import { cardIcon, hasArt, icon, portrait } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
+import { signed, tierPill } from './tier.ts';
 import { SEAT_CSS, wait } from './theme.ts';
 
 export interface MatchHost {
@@ -1012,6 +1014,17 @@ export class MatchView {
         el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${m.coins}`)),
         el('small', {}, `${base} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
     const body = el('div', {}, rows, reward);
+    if (m.delta !== undefined && !this.local) {
+      // 랭크전: 점수 변화와 등급(바뀌었으면 알린다)
+      const now = m.profile.rank.points;
+      const before = tierOf(now - m.delta);
+      const after = tierOf(now);
+      const moved = before.id === after.id ? '' : after.min > before.min ? ` · ${after.name}로 올랐어요!` : ` · ${after.name}로 내려갔어요`;
+      body.append(el('div', { class: `rank-delta${m.delta > 0 ? ' up' : m.delta < 0 ? ' down' : ''}` },
+        tierPill(after), el('b', {}, `랭크 점수 ${signed(m.delta)}`), el('span', {}, `→ ${now}점${moved}`)));
+    } else if (m.kind === 'room') {
+      body.append(el('p', { class: 'muted rank-note' }, '친선전이라 랭크 점수는 그대로예요'));
+    }
     const title = this.team
       ? (m.place === 1 ? `승리! ${SIDE_NAMES[f.players[this.seat].side]}` : '아쉽게 졌습니다')
       : (m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`);

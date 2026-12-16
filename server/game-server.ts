@@ -19,16 +19,18 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
-import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type CharId, type ModeId } from '../src/shared/data.ts';
+import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type BoardId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
-  applyMatch, levelUp, setTeam, summon, teamOf, validName, type Profile, type ProfileResult,
+  applyMatch, levelUp, rollSeason, setTeam, summon, teamOf, validName, type MatchKind, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
+import { seasonOf } from '../src/shared/ranking.ts';
 import {
   BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
+  RANKING_MAX,
+  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
@@ -65,9 +67,13 @@ const FRIEND_GAP_MS = 1000;
 const FRIEND_AGAIN_MS = 10 * 60_000;
 /** 이보다 짧게 끊겼다 다시 붙으면 친구에게 접속 알림을 다시 보내지 않는다(ms) */
 const ONLINE_NOTE_MS = 2 * 60_000;
+/** 랭킹 목록을 다시 읽는 간격(ms, 그동안은 읽어 둔 것을 보낸다) */
+const RANKING_CACHE_MS = 10_000;
+/** 이번 시즌 랭크 점수(랭크전을 했을 때만) */
+const pointsOf = (p: Profile, season: string): number | undefined => (p.rank.season === season && p.rank.games > 0 ? p.rank.points : undefined);
 
 /** 친구 관계 하나(접속할 때와 바뀔 때 저장소에서 읽어 둔다). 이름 등은 읽은 때의 것, 접속한 친구는 지금 것을 쓴다 */
-interface FriendRec { id: string; uid: string; rel: FriendRel; at: number; name: string; lead: CharId; games: number; firsts: number }
+interface FriendRec { id: string; uid: string; rel: FriendRel; at: number; name: string; lead: CharId; games: number; firsts: number; points?: number }
 const countRel = (list: { rel: FriendRel }[], rel: FriendRel) => list.filter((f) => f.rel === rel).length;
 
 /** 다른 사람에게 보이는 공개 번호(계정 번호로 만든 것. 거꾸로 계정 번호를 알 수 없다). 차단에 쓴다 */
@@ -141,6 +147,10 @@ interface Match {
   state: GameState;
   seats: SeatRt[];
   practice: boolean;
+  /** 랭크전(빠른 대전) / 친선전(방) / 연습 */
+  kind: MatchKind;
+  /** 시작할 때 사람 수(랭크 점수: 다른 사람이 있었나) */
+  humans: number;
   timer: ReturnType<typeof setTimeout> | null;
   deadlineAt: number;
   /** 같은 전투 준비 동안은 제한 시간을 다시 세지 않는다 */
@@ -203,6 +213,8 @@ export class GameServer {
   private chatSeq = 0;
   /** 마지막으로 보낸 접속자 목록(바뀌었을 때만 다시 보낸다) */
   private lastUsers = '';
+  /** 읽어 둔 랭킹(RANKING_CACHE_MS 동안 다시 쓴다) */
+  private rankCache: { season: string; at: number; top: RankRow[] } | null = null;
   private readonly plazaMs: number;
   private readonly store: ProfileStore;
   private readonly turnMs: number;
@@ -358,7 +370,7 @@ export class GameServer {
       case 'cancel': this.leaveQueue(s); return;
       case 'practice':
         if (this.busy(s)) return;
-        this.startMatch([{ s }], true, modeOf(msg.mode), boardPick(msg.board) ?? 'random');
+        this.startMatch([{ s }], 'practice', modeOf(msg.mode), boardPick(msg.board) ?? 'random');
         return;
       case 'createRoom': this.createRoom(s, modeOf(msg.mode)); return;
       case 'joinRoom': this.joinRoom(s, typeof msg.code === 'string' ? msg.code.toUpperCase().trim() : ''); return;
@@ -383,6 +395,7 @@ export class GameServer {
       case 'friendAdd': this.friendAdd(s, msg.uid, msg.code); return;
       case 'friendAccept': this.friendAccept(s, msg.uid); return;
       case 'friendRemove': this.friendRemove(s, msg.uid); return;
+      case 'ranking': this.sendRanking(s); return;
       default: return;
     }
   }
@@ -415,6 +428,8 @@ export class GameServer {
       }
     }
     if (s.profile && this.online.get(s.profile.id) === s) this.online.delete(s.profile.id); // Google 로 다른 기록으로 바꿀 때
+    const rolled = rollSeason(profile, Date.now()); // 시즌이 바뀐 뒤 처음 들어오면 지난 시즌 보상을 준다
+    if (rolled.profile !== profile) { profile = rolled.profile; this.store.save(profile); }
     s.profile = profile;
     s.uid = publicId(profile.id);
     this.online.set(profile.id, s);
@@ -422,6 +437,7 @@ export class GameServer {
     s.requested.clear();
     this.loadFriends(s);
     this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid });
+    if (rolled.ended) this.send(s, { t: 'season', ended: rolled.ended });
     this.pushFriends(s, true);
     this.friendOnline(s);
     const m = this.active.get(profile.id);
@@ -589,7 +605,7 @@ export class GameServer {
     if (q.timer) { clearTimeout(q.timer); q.timer = null; }
     const group = q.list.splice(0, MODES[mode].seats);
     for (const g of group) g.queued = null;
-    if (group.length) this.startMatch(group.map((x) => ({ s: x })), false, mode, 'random');
+    if (group.length) this.startMatch(group.map((x) => ({ s: x })), 'rank', mode, 'random');
     if (q.list.length) {
       q.started = Date.now();
       q.timer = setTimeout(() => this.flushQueue(mode), this.queueMs);
@@ -680,7 +696,7 @@ export class GameServer {
     this.rooms.delete(room.code);
     const members = [...room.members];
     for (const m of members) m.s.room = null;
-    this.startMatch(members.map((m) => ({ s: m.s, side: isTeamMode(room) ? m.side : undefined })), false, room.mode, room.board);
+    this.startMatch(members.map((m) => ({ s: m.s, side: isTeamMode(room) ? m.side : undefined })), 'room', room.mode, room.board);
   }
 
   private leave(s: Session): void {
@@ -688,8 +704,9 @@ export class GameServer {
     this.leaveRoom(s);
     const m = s.match;
     if (m && !m.ended) {
-      // 판을 나가면 그 자리는 끝까지 봇이 둔다(보상 없음)
+      // 판을 나가면 그 자리는 끝까지 봇이 둔다(보상 없음). 랭크전은 꼴찌로 기록한다
       const rt = m.seats[s.seat];
+      if (m.kind === 'rank' && rt.profileId && s.profile) this.forfeit(m, s);
       rt.session = null;
       rt.connected = false;
       rt.bot = true;
@@ -701,6 +718,20 @@ export class GameServer {
     s.match = null;
     s.seat = -1;
     this.send(s, { t: 'left' });
+  }
+
+  /** 랭크전을 도중에 나감: 꼴찌(팀전은 진 편)로 랭크 점수와 전적을 남긴다. 코인은 없다 */
+  private forfeit(m: Match, s: Session): void {
+    const team = isTeamMode(m.state);
+    const st = m.state.players[s.seat].stats;
+    const { profile, ended } = applyMatch(s.profile!, {
+      place: team ? 2 : m.state.players.length, wins: st.wins, kos: st.kos, team, left: true,
+      kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId, at: Date.now(), otherHumans: m.humans - 1,
+    });
+    this.store.save(profile);
+    s.profile = profile;
+    this.send(s, { t: 'profile', profile });
+    if (ended) this.send(s, { t: 'season', ended });
   }
 
   // ── 판 ──
@@ -721,7 +752,8 @@ export class GameServer {
     return Array.from({ length: n }, (_, seat) => sides[seat % 2][seat >> 1]);
   }
 
-  private startMatch(humanSeats: { s: Session; side?: number }[], practice: boolean, mode: ModeId, board: BoardPick): void {
+  private startMatch(humanSeats: { s: Session; side?: number }[], kind: MatchKind, mode: ModeId, board: BoardPick): void {
+    const practice = kind === 'practice';
     const rand = (n: number) => randomInt(0, n);
     const humans = humanSeats.map((h) => h.s);
     const level = averageLevel(humans.map((h) => teamOf(h.profile!)));
@@ -735,7 +767,7 @@ export class GameServer {
     });
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
     const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31), boardId, mode);
-    const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, timer: null, deadlineAt: 0, deadlineKey: null, ended: false };
+    const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, kind, humans: humans.length, timer: null, deadlineAt: 0, deadlineKey: null, ended: false };
     this.matches.set(m.id, m);
     seats.forEach((r, seat) => {
       if (!r.session) return;
@@ -872,18 +904,17 @@ export class GameServer {
       if (!base) return;
       const place = resultPlace(m.state, seat);
       const st = m.state.players[seat].stats;
-      let { profile, coins } = applyMatch(base, { place, wins: st.wins, kos: st.kos, team: isTeamMode(m.state) });
-      if (m.practice) {
-        const half = Math.floor(coins / 2);
-        profile = { ...profile, coins: profile.coins - (coins - half) };
-        coins = half;
-      }
+      const { profile, coins, delta, ended } = applyMatch(base, {
+        place, wins: st.wins, kos: st.kos, team: isTeamMode(m.state),
+        kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId, at: Date.now(), otherHumans: m.humans - 1,
+      });
       this.store.save(profile);
       if (r.session) {
         r.session.profile = profile;
         r.session.match = null;
         r.session.seat = -1;
-        this.send(r.session, { t: 'result', ranking, coins, place, profile });
+        this.send(r.session, { t: 'result', ranking, coins, place, profile, kind: m.kind, ...(delta !== undefined ? { delta } : {}) });
+        if (ended) this.send(r.session, { t: 'season', ended });
       }
     });
     this.matches.delete(m.id);
@@ -959,9 +990,11 @@ export class GameServer {
   /** 광장 접속자 목록: 로비에 있는 사람 먼저, 그다음 방·줄·대전 중. 이름순 */
   private users(): { online: number; users: OnlineUser[] } {
     const order: Record<UserState, number> = { lobby: 0, room: 1, queue: 2, match: 3 };
+    const season = seasonOf(Date.now());
     const all = [...this.sessions].filter((x) => x.profile).map((x): OnlineUser => {
       const p = x.profile!;
-      return { uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts };
+      const points = pointsOf(p, season);
+      return { uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts, ...(points !== undefined ? { points } : {}) };
     });
     all.sort((a, b) => order[a.state] - order[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { online: all.length, users: all.slice(0, PLAZA_LIST_MAX) };
@@ -1002,25 +1035,50 @@ export class GameServer {
     this.send(s, { t: 'notice', message: `${target.profile!.name}님을 방으로 불렀습니다` });
   }
 
+  // ── 랭킹 ──
+  /** 이번 시즌 랭킹 위쪽과 내 순위. 같은 점수는 같은 순위(나보다 점수 높은 사람 수 + 1) */
+  private sendRanking(s: Session): void {
+    if (!s.profile) return;
+    const now = Date.now();
+    const season = seasonOf(now);
+    if (!this.rankCache || this.rankCache.season !== season || now - this.rankCache.at > RANKING_CACHE_MS) {
+      let prev = -1;
+      let rank = 0;
+      const top = this.store.ranking(season, RANKING_MAX).map((p, i): RankRow => {
+        if (p.rank.points !== prev) { rank = i + 1; prev = p.rank.points; }
+        return { rank, uid: publicId(p.id), name: p.name, lead: p.team[0], points: p.rank.points, games: p.rank.games, wins: p.rank.wins };
+      });
+      this.rankCache = { season, at: now, top };
+    }
+    const mine = pointsOf(s.profile, season);
+    const me = mine === undefined ? null : { rank: this.store.rankOf(season, mine), points: mine };
+    this.send(s, { t: 'ranking', season, top: this.rankCache.top, me });
+  }
+
   // ── 친구 ──
   private loadFriends(s: Session): void {
     if (!s.profile) { s.friends = []; return; }
+    const season = seasonOf(Date.now());
     s.friends = this.store.friendLinks(s.profile.id).flatMap((l): FriendRec[] => {
       const p = this.online.get(l.other)?.profile ?? this.store.byId(l.other);
       if (!p) return [];
-      return [{ id: l.other, uid: publicId(l.other), rel: l.rel, at: l.at, name: p.name, lead: p.team[0], games: p.stats.games, firsts: p.stats.firsts }];
+      const points = pointsOf(p, season);
+      return [{ id: l.other, uid: publicId(l.other), rel: l.rel, at: l.at, name: p.name, lead: p.team[0], games: p.stats.games, firsts: p.stats.firsts, ...(points !== undefined ? { points } : {}) }];
     });
   }
 
   /** 친구 목록(앱에 보내는 모양). 친구 사이에만 접속 여부·상태·방 코드와 지금 이름을 알린다 */
   private friendView(s: Session): Friend[] {
+    const season = seasonOf(Date.now());
     return s.friends.map((r): Friend => {
       const o = r.rel === 'friend' ? this.online.get(r.id) : undefined;
       const p = o?.profile;
       const state = o && p ? this.stateOf(o) : 'off';
+      const points = p ? pointsOf(p, season) : r.points;
       return {
         uid: r.uid, name: p?.name ?? r.name, lead: p?.team[0] ?? r.lead, rel: r.rel, state,
         games: p?.stats.games ?? r.games, firsts: p?.stats.firsts ?? r.firsts, at: r.at,
+        ...(points !== undefined ? { points } : {}),
         ...(state === 'room' && o?.room ? { room: o.room.code } : {}),
       };
     });

@@ -66,7 +66,7 @@ describe('progression', () => {
   it('pays coins by place plus wins and knockouts', () => {
     expect(matchCoins({ place: 1, wins: 1, kos: 1 })).toBe(PLACE_COINS[0] + 15);
     const r = applyMatch(newProfile('a', 'x1', 0), { place: 1, wins: 0, kos: 0 });
-    expect(r.profile.stats).toEqual({ games: 1, firsts: 1 });
+    expect(r.profile.stats).toEqual({ games: 1, firsts: 1, modes: {} });
     expect(r.profile.coins).toBe(STARTING_COINS + PLACE_COINS[0]);
   });
 

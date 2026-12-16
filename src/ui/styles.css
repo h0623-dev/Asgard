@@ -503,3 +503,64 @@ a.btn { color: inherit; text-decoration: none; }
 .person-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
 .person-actions .btn:only-child { grid-column: span 2; }
 .friend-rel { color: #7ee08a; font-size: 13px; }
+
+/* ── 랭킹·시즌·전적 ── */
+.l-tab { font-size: 12.5px; letter-spacing: -0.5px; }
+.tier { --tc: #9aa7b4; display: inline-block; font-size: 11px; font-weight: 900; line-height: 1.5; padding: 0 7px; border-radius: 999px; color: var(--tc); background: color-mix(in srgb, var(--tc) 16%, transparent); border: 1px solid color-mix(in srgb, var(--tc) 55%, transparent); white-space: nowrap; vertical-align: middle; }
+.tier.mini { font-size: 9.5px; padding: 0 5px; }
+.tier.big { font-size: 17px; padding: 6px 14px; border-width: 2px; }
+.tier.t-bronze { --tc: #d08f5a; }
+.tier.t-silver { --tc: #c3ced9; }
+.tier.t-gold { --tc: #f2c14e; }
+.tier.t-platinum { --tc: #5fd3c6; }
+.tier.t-diamond { --tc: #6cb4ff; }
+.tier.t-master { --tc: #c98bff; }
+.fr-info b .tier { margin-left: 6px; }
+.season-me { display: flex; align-items: center; gap: 14px; margin: 10px 0; }
+.season-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.season-info small { font-size: 12px; color: var(--muted); }
+.season-points { font-size: 24px; color: var(--text); }
+.tier-table { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.tier-cell { display: flex; flex-direction: column; align-items: center; gap: 2px; background: var(--card2); border: 1px solid transparent; border-radius: 10px; padding: 6px 2px; }
+.tier-cell small { font-size: 10.5px; color: var(--muted); }
+.tier-cell.on { border-color: var(--gold); }
+.rank-me { color: var(--gold); font-size: 13px; }
+.rank-list { display: flex; flex-direction: column; margin-top: 6px; }
+.rank-row { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-bottom: 1px solid var(--line); color: inherit; padding: 6px 2px; text-align: left; }
+.rank-row:last-child { border-bottom: 0; }
+.rank-row.me { background: color-mix(in srgb, var(--gold) 12%, transparent); border-radius: 8px; }
+.rk-no { flex: none; width: 30px; text-align: center; font-size: 15px; color: var(--muted); }
+.rank-row.top1 .rk-no { color: #f2c14e; font-size: 18px; }
+.rank-row.top2 .rk-no { color: #c3ced9; font-size: 17px; }
+.rank-row.top3 .rk-no { color: #d08f5a; font-size: 16px; }
+.rk-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rk-name b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rk-name small { font-size: 11px; color: var(--muted); }
+.rk-pts { flex: none; min-width: 42px; text-align: right; font-size: 15px; }
+.mode-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 6px 0; }
+.mode-stats div { display: flex; flex-direction: column; align-items: center; gap: 2px; background: var(--card2); border-radius: 10px; padding: 8px 2px; }
+.mode-stats span { font-size: 16px; font-weight: 900; }
+.mode-stats small { font-size: 11px; color: var(--muted); }
+.recent-list { display: flex; flex-direction: column; }
+.recent-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.recent-row:last-child { border-bottom: 0; }
+.recent-row.left { opacity: .75; }
+.kind-pill { flex: none; width: 46px; text-align: center; font-size: 10.5px; font-weight: 900; border-radius: 6px; padding: 3px 0; background: var(--card2); color: var(--muted); }
+.kind-pill.k-rank { background: color-mix(in srgb, var(--accent) 30%, var(--card)); color: #cfe0ff; }
+.kind-pill.k-room { background: #24452a; color: #a7f3a0; }
+.recent-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.recent-info b { font-size: 13.5px; }
+.recent-info small, .recent-gain small { font-size: 11px; color: var(--muted); }
+.recent-gain { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.recent-gain b { font-size: 14px; }
+.up { color: #7ee08a; }
+.down { color: #ff8a8a; }
+.season-list { display: flex; flex-direction: column; gap: 6px; }
+.season-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.season-row small { color: var(--muted); font-size: 12px; }
+.rank-delta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--card2); font-size: 14px; }
+.rank-delta.up b { color: #7ee08a; }
+.rank-delta.down b { color: #ff8a8a; }
+.rank-note { text-align: center; margin-top: 8px; }
+.season-end { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.season-end p { margin: 0; }

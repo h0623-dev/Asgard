@@ -2,8 +2,20 @@
  * 판 밖 성장: 캐릭터 모으기(뽑기)·레벨업·판 보상. 서버가 이 규칙으로 프로필을 바꾼다(클라이언트는 요청만).
  * 결제는 아직 없다. 넣게 되면 Google Play 결제만 쓴다(Lab Track 규정, 인게임 광고 금지).
  */
-import { CHARACTERS, CHAR_IDS, MAX_LEVEL, type CharId, type Rarity } from './data.ts';
+import { BOARD_IDS, CHARACTERS, CHAR_IDS, MAX_LEVEL, MODE_IDS, type BoardId, type CharId, type ModeId, type Rarity } from './data.ts';
+import { RANK_START, rankDelta, seasonOf, softReset, tierOf, type TierId } from './ranking.ts';
 import type { TeamMember } from './rules.ts';
+
+/** 판의 종류: 랭크전(빠른 대전, 점수 변동) / 친선전(방) / 연습 */
+export type MatchKind = 'rank' | 'room' | 'practice';
+/** 판 방식별 기록. wins: 개인전 1등 · 팀전 이김 */
+export interface ModeStats { games: number; wins: number }
+/** 지난 판 한 줄. delta: 랭크 점수 변화(랭크전만). left: 판 도중에 나감 */
+export interface MatchRecord { at: number; kind: MatchKind; mode: ModeId; board: BoardId; place: number; coins: number; delta?: number; left?: boolean }
+/** 이번 시즌 랭크전. season 이 지금 시즌과 다르면 rollSeason 이 넘긴다 */
+export interface RankState { season: string; points: number; games: number; wins: number; best: number }
+/** 끝난 시즌 한 줄 */
+export interface SeasonRecord { season: string; points: number; tier: TierId; games: number; wins: number; reward: number }
 
 export interface Profile {
   id: string;
@@ -13,9 +25,17 @@ export interface Profile {
   chars: Partial<Record<CharId, number>>;
   /** 출전 팀 3명: [공격, 수비, 작전] 자리 */
   team: CharId[];
-  stats: { games: number; firsts: number };
+  stats: { games: number; firsts: number; modes: Partial<Record<ModeId, ModeStats>> };
   createdAt: number;
+  rank: RankState;
+  /** 끝난 시즌(최근 SEASONS_MAX 개, 새것이 앞) */
+  seasons: SeasonRecord[];
+  /** 지난 판(최근 RECENT_MAX 판, 새것이 앞) */
+  recent: MatchRecord[];
 }
+
+export const RECENT_MAX = 20;
+export const SEASONS_MAX = 12;
 
 export const STARTER_TEAM: CharId[] = ['dizni', 'dao', 'bazzi'];
 export const STARTING_COINS = 300;
@@ -36,9 +56,15 @@ export function newProfile(id: string, name: string, now: number): Profile {
   return {
     id, name, coins: STARTING_COINS,
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
-    team: [...STARTER_TEAM], stats: { games: 0, firsts: 0 }, createdAt: now,
+    team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
+    rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
   };
 }
+
+const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : d);
+const isMode = (v: unknown): v is ModeId => typeof v === 'string' && (MODE_IDS as readonly string[]).includes(v);
+const isBoard = (v: unknown): v is BoardId => typeof v === 'string' && (BOARD_IDS as readonly string[]).includes(v);
+const KINDS: readonly MatchKind[] = ['rank', 'room', 'practice'];
 
 /** 저장된 프로필을 읽을 때 망가진 값 바로잡기 */
 export function repairProfile(p: Profile): Profile {
@@ -51,11 +77,54 @@ export function repairProfile(p: Profile): Profile {
   let team = (p.team ?? []).filter((id, i, a) => chars[id] && a.indexOf(id) === i);
   for (const id of STARTER_TEAM) if (team.length < 3 && !team.includes(id)) team.push(id);
   team = team.slice(0, 3);
+  const modes: Partial<Record<ModeId, ModeStats>> = {};
+  for (const m of MODE_IDS) {
+    const x = p.stats?.modes?.[m];
+    if (x) modes[m] = { games: num(x.games), wins: num(x.wins) };
+  }
+  const r = p.rank;
+  const rank: RankState = r && typeof r.season === 'string'
+    ? { season: r.season, points: Math.max(0, num(r.points, RANK_START)), games: num(r.games), wins: num(r.wins), best: num(r.best, RANK_START) }
+    : { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START };
+  const recent = (Array.isArray(p.recent) ? p.recent : []).filter((x) => x && isMode(x.mode) && isBoard(x.board) && KINDS.includes(x.kind)).slice(0, RECENT_MAX)
+    .map((x): MatchRecord => ({
+      at: num(x.at), kind: x.kind, mode: x.mode, board: x.board, place: num(x.place, 1), coins: num(x.coins),
+      ...(typeof x.delta === 'number' ? { delta: num(x.delta) } : {}), ...(x.left ? { left: true } : {}),
+    }));
+  const seasons = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && typeof x.season === 'string').slice(0, SEASONS_MAX)
+    .map((x): SeasonRecord => ({ season: x.season, points: num(x.points), tier: tierOf(num(x.points)).id, games: num(x.games), wins: num(x.wins), reward: num(x.reward) }));
   return {
     id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), chars, team,
-    stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0 }, createdAt: p.createdAt ?? 0,
+    stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
+    rank, seasons, recent,
   };
 }
+
+/**
+ * 시즌이 바뀌었으면 넘긴다: 지난 시즌에 랭크전을 했으면 기록을 남기고 등급 보상 코인을 주고, 점수를 절반 돌린다.
+ * 바뀐 게 없으면 받은 프로필 그대로. ended: 이번에 끝난 시즌(보상을 알릴 때)
+ */
+export function rollSeason(p: Profile, now: number): { profile: Profile; ended?: SeasonRecord } {
+  const season = seasonOf(now);
+  const r = p.rank;
+  if (r.season === season) return { profile: p };
+  if (!r.season || r.games === 0) {
+    const points = r.season ? softReset(r.points) : r.points;
+    return { profile: { ...p, rank: { season, points, games: 0, wins: 0, best: Math.max(r.best, points) } } };
+  }
+  const tier = tierOf(r.points);
+  const ended: SeasonRecord = { season: r.season, points: r.points, tier: tier.id, games: r.games, wins: r.wins, reward: tier.reward };
+  const points = softReset(r.points);
+  return {
+    ended,
+    profile: {
+      ...p, coins: p.coins + tier.reward,
+      seasons: [ended, ...p.seasons].slice(0, SEASONS_MAX),
+      rank: { season, points, games: 0, wins: 0, best: r.best },
+    },
+  };
+}
+
 
 export function teamOf(p: Profile): TeamMember[] {
   return p.team.map((id) => ({ id, level: p.chars[id] ?? 1 }));
@@ -108,17 +177,40 @@ export function summon(p: Profile, rand: number): ProfileResult {
   return { ok: true, profile: { ...p, coins, chars }, summoned: { id, duplicate } };
 }
 
-/** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2. team: 팀전인지 */
-export interface MatchResult { place: number; wins: number; kos: number; team?: boolean }
+/**
+ * place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2. team: 팀전인지.
+ * 기록(recent·판 방식별·랭크)을 남기려면 kind·mode·board·at 을 준다. otherHumans: 같은 판의 다른 사람 수(랭크 점수).
+ * left: 판 도중에 나감 → 코인 없이 맨 끝 순위로 친다(랭크전이면 점수도 깎임)
+ */
+export interface MatchResult {
+  place: number; wins: number; kos: number; team?: boolean;
+  kind?: MatchKind; mode?: ModeId; board?: BoardId; at?: number; otherHumans?: number; left?: boolean;
+}
 export function matchCoins(r: MatchResult): number {
   const base = r.team ? (r.place === 1 ? TEAM_COINS.win : TEAM_COINS.lose) : (PLACE_COINS[r.place - 1] ?? 0);
   return base + r.wins * WIN_COINS + r.kos * KO_COINS;
 }
 
-export function applyMatch(p: Profile, r: MatchResult): { profile: Profile; coins: number } {
-  const coins = matchCoins(r);
-  return {
-    coins,
-    profile: { ...p, coins: p.coins + coins, stats: { games: p.stats.games + 1, firsts: p.stats.firsts + (r.place === 1 ? 1 : 0) } },
-  };
+/** ended: 판 도중 시즌이 바뀌어 지난 시즌 보상을 함께 받았을 때(랭크전) */
+export function applyMatch(p: Profile, r: MatchResult): { profile: Profile; coins: number; delta?: number; ended?: SeasonRecord } {
+  let coins = r.left ? 0 : matchCoins(r);
+  if (r.kind === 'practice') coins = Math.floor(coins / 2); // 연습은 보상 절반
+  const first = r.place === 1 && !r.left;
+  let out: Profile = { ...p, coins: p.coins + coins, stats: { ...p.stats, games: p.stats.games + 1, firsts: p.stats.firsts + (first ? 1 : 0) } };
+  if (!r.kind || !r.mode || !r.board) return { profile: out, coins };
+  const now = r.at ?? Date.now();
+  const ms = out.stats.modes[r.mode] ?? { games: 0, wins: 0 };
+  out = { ...out, stats: { ...out.stats, modes: { ...out.stats.modes, [r.mode]: { games: ms.games + 1, wins: ms.wins + (first ? 1 : 0) } } } };
+  let delta: number | undefined;
+  let ended: SeasonRecord | undefined;
+  if (r.kind === 'rank') {
+    ({ profile: out, ended } = rollSeason(out, now)); // 판 도중에 시즌이 바뀌었으면 먼저 넘긴다(보상 코인도 여기서 들어간다)
+    delta = rankDelta(r.place, !!r.team, r.otherHumans ?? 0);
+    const points = Math.max(0, out.rank.points + delta);
+    delta = points - out.rank.points;
+    out = { ...out, rank: { ...out.rank, points, games: out.rank.games + 1, wins: out.rank.wins + (first ? 1 : 0), best: Math.max(out.rank.best, points) } };
+  }
+  const rec: MatchRecord = { at: now, kind: r.kind, mode: r.mode, board: r.board, place: r.place, coins, ...(delta !== undefined ? { delta } : {}), ...(r.left ? { left: true } : {}) };
+  out = { ...out, recent: [rec, ...out.recent].slice(0, RECENT_MAX) };
+  return { profile: out, coins, delta, ...(ended ? { ended } : {}) };
 }
