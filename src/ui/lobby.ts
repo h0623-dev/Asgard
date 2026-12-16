@@ -1,6 +1,7 @@
 /**
- * 로비: 대전(랭크전·친선전 방·연습) / 광장(접속자·채팅) / 친구(신청·목록·같이 하기) / 랭킹(시즌 등급·순위·전적) /
- * 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
+ * 로비 아래 탭 5개: 홈(마당·랭크전·친선전 방·연습, 스크롤 없는 한 화면) / 캐릭터(팀·레벨업·덱·꾸미기) / 뽑기(확률 공개) /
+ * 랭킹(시즌 등급·순위·전적) / 친구(위쪽에서 광장(접속자·채팅)·친구(신청·목록·같이 하기)를 오감).
+ * 정보(게임 안내·소리·계정·필수 표기)는 머리줄 오른쪽 사람 버튼.
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
@@ -779,7 +780,7 @@ export class Lobby {
   }
 
   private confirmBlock(u: { uid: string; name: string }): void {
-    showModal(`${u.name}님을 차단할까요?`, '이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 정보 탭에서 풀 수 있습니다.', [
+    showModal(`${u.name}님을 차단할까요?`, '이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 오른쪽 위 정보 버튼에서 풀 수 있습니다.', [
       { label: '취소', back: true },
       { label: '차단', danger: true, onClick: () => { block(u.uid, u.name); this.blocksChanged(); toast(`${u.name}님을 차단했습니다`); } },
     ]);
@@ -1177,7 +1178,7 @@ export class Lobby {
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
   }
 
-  /** 정보 탭의 튜토리얼 단추(끝냈으면 '다시 하기') */
+  /** 정보 화면의 튜토리얼 단추(끝냈으면 '다시 하기') */
   private tutorialButton(): HTMLElement {
     const done = this.p?.tutorial === true;
     const b = el('button', { type: 'button', class: 'btn' }, done ? '튜토리얼 다시' : '튜토리얼', done ? '' : el('small', {}, `보상 ${TUTORIAL_COINS} 코인`));

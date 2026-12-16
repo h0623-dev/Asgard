@@ -3,7 +3,7 @@
    글씨 크기 6단계: 12 / 14 / 16 / 20 / 28 / 40px(12px 보다 작게 쓰지 않는다).
    버튼 3크기: 큰 56px(.btn.big) / 보통 44px(.btn) / 작은 36px(.btn.small).
    노란 버튼(.primary)은 한 화면에 '지금 할 일' 하나만. 고른 것은 흰 테두리(.on)로 보인다.
-   색은 아래 변수만 바꾸면 화면 전체가 바뀐다(html[data-skin]). */
+   색(파란 하늘, 사용자 2026-12-16 고름)은 아래 변수만 바꾸면 화면 전체가 바뀐다. */
 :root {
   --app: linear-gradient(#49b9ff, #1f7ff0 55%, #1667dc);
   --bg: #0b3a8c;       /* 안쪽 칸(입력칸·우물) */
@@ -45,24 +45,6 @@
   background: var(--app);
   -webkit-tap-highlight-color: transparent;
   user-select: none;
-}
-/* 색 묶음 2: 밤하늘(진하고 굵게) */
-html[data-skin="night"] {
-  --app: radial-gradient(120% 70% at 50% 0%, #6a3ad8 0%, #34168e 45%, #170843 100%);
-  --bg: #180a4a; --panel: #34188f; --card: #4625b0; --card2: #391d96; --edge: #0d0426; --hl: rgba(255,255,255,.16);
-  --line: #7b5cf0; --muted: #d9ccff; --sel: #5ff4ff;
-  --btn-a: #c06bff; --btn-b: #8a34e8; --btn-edge: #2a0b66;
-  --cta-a: #ffe45c; --cta-b: #ffb000; --cta-edge: #6b3300; --cta-ink: #5a2600;
-  --ink: #0d0426;
-}
-/* 색 묶음 3: 나무 마을(따뜻하게) */
-html[data-skin="wood"] {
-  --app: linear-gradient(#ffd98a, #f6a94a 60%, #e58a2c);
-  --bg: #4a2a12; --panel: #6b3f1d; --card: #8a5427; --card2: #74441f; --edge: #3a1d08; --hl: rgba(255,230,180,.28);
-  --line: #c8955a; --muted: #ffe2b8; --sel: #a8ff6b;
-  --btn-a: #c47a35; --btn-b: #9c5a22; --btn-edge: #4a2508;
-  --cta-a: #b8f56a; --cta-b: #5cc72a; --cta-edge: #2a6a0c; --cta-ink: #1f5208;
-  --ink: #3a1d08;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }

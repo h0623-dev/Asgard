@@ -306,7 +306,7 @@ export class MatchView {
         if (!rel) actions.push({ label: '친구 신청', primary: true, onClick: () => this.host.send({ t: 'friendAdd', uid: l.uid }) });
         if (rel === 'got') actions.push({ label: '친구 수락', primary: true, onClick: () => this.host.send({ t: 'friendAccept', uid: l.uid }) });
         const note = rel === 'friend' ? '친구입니다. ' : rel === 'sent' ? '친구 신청을 보냈어요. ' : '';
-        showModal(l.name, `${note}차단하면 이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 로비 정보 탭에서 풀 수 있습니다.`, actions, { dismissable: true });
+        showModal(l.name, `${note}차단하면 이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 로비 오른쪽 위 정보 버튼에서 풀 수 있습니다.`, actions, { dismissable: true });
       },
     });
     const emotes = el('div', { class: 'm-chat-emotes' });
@@ -1108,7 +1108,7 @@ export class MatchView {
     if (this.ended) { this.host.endMatch(); return; }
     if (this.watching) { this.host.send({ t: 'unwatch' }); this.host.endMatch(); return; }
     if (this.tutorial) {
-      showModal('튜토리얼을 그만할까요?', `${this.host.tutorialNote?.() ?? ''}정보 탭에서 언제든 다시 할 수 있어요.`, [
+      showModal('튜토리얼을 그만할까요?', `${this.host.tutorialNote?.() ?? ''}오른쪽 위 정보 버튼에서 언제든 다시 할 수 있어요.`, [
         { label: '계속하기', primary: true, back: true },
         { label: '그만하기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
       ]);

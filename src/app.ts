@@ -155,14 +155,14 @@ export class App implements LobbyHost, MatchHost {
     const body = el('div', { class: 'tutorial-done' }, portrait('bazzi', 72),
       el('p', {}, '한 판을 같이 해 보면서 하는 법을 알려 줄게요. 3분이면 충분해요!'),
       el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${TUTORIAL_COINS}`)),
-      el('p', { class: 'muted' }, '끝까지 하면 처음 한 번 코인을 받아요. 정보 탭에서 언제든 할 수 있어요.'));
+      el('p', { class: 'muted' }, '끝까지 하면 처음 한 번 코인을 받아요. 오른쪽 위 정보 버튼에서 언제든 할 수 있어요.'));
     showModal('처음 오셨나요?', body, [
       { label: '나중에', back: true },
       { label: '튜토리얼 하기', primary: true, onClick: () => this.tutorial() },
     ]);
   }
 
-  /** 정보 탭의 'Google 계정으로 로그인' */
+  /** 정보 화면의 'Google 계정으로 로그인' */
   async googleSignIn(): Promise<void> {
     const g = this.state.google;
     if (g.busy) return;

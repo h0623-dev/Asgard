@@ -1,4 +1,4 @@
-/** 효과음·배경음 켜고 끄기 단추(로비 정보 탭, 판 화면 '소리') */
+/** 효과음·배경음 켜고 끄기 단추(로비 정보 화면, 판 화면 '소리') */
 import { setBgmOn, setSfxOn, soundSettings, unlockAudio } from '../audio/sound.ts';
 import { el } from './dom.ts';
 

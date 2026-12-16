@@ -1222,7 +1222,7 @@ export class GameServer {
     } else if (kind === 'rename') {
       const name = guestName();
       note = `${why} 닉네임을 '${name}'(으)로 바꿨어요`;
-      p = addMail({ ...p, name }, { title: '닉네임이 바뀌었어요', body: `${note}. 정보 탭에서 다른 이름으로 바꿀 수 있어요.`, coins: 0 }, now);
+      p = addMail({ ...p, name }, { title: '닉네임이 바뀌었어요', body: `${note}. 오른쪽 위 정보 버튼에서 다른 이름으로 바꿀 수 있어요.`, coins: 0 }, now);
       this.store.markHandled(targetId, 'name');
       const m = this.active.get(targetId);
       if (m && !m.ended) {
