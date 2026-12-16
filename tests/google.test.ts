@@ -235,7 +235,7 @@ describe('store: Google keys and extra tokens', () => {
   });
 
   it('sqlite: opens a database made before Google sign-in and keeps its accounts', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bnb-old-'));
+    const dir = mkdtempSync(join(tmpdir(), 'balloon-marble-old-'));
     const file = join(dir, 'game.db');
     const old = new DatabaseSync(file);
     old.exec('CREATE TABLE profiles (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, data TEXT NOT NULL, updated_at INTEGER NOT NULL)');

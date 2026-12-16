@@ -361,7 +361,7 @@ describe('sqlite store', () => {
   });
 
   it('backs up a live database and keeps only the newest copies', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bnb-db-'));
+    const dir = mkdtempSync(join(tmpdir(), 'balloon-marble-db-'));
     const file = join(dir, 'game.db');
     const st = new SqliteStore(file);
     const [, p] = st.create(1);
@@ -432,7 +432,7 @@ describe('auto update (release)', () => {
   });
 
   it('reads latest.json and follows changes, keeping the last value while it is half written', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bnb-rel-'));
+    const dir = mkdtempSync(join(tmpdir(), 'balloon-marble-rel-'));
     const file = join(dir, 'latest.json');
     expect(readRelease(file)).toBeNull();
     writeFileSync(file, '{"version": "0.2.0-abc');
