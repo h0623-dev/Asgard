@@ -4,14 +4,17 @@
  * 웹 코드와 그림(dist/)을 zip 하나로 묶어 release/app/ 에 둔다.
  *   release/app/bundles/<빌드 번호>.zip   업데이트 묶음(지난 것도 남겨 둔다 → 되돌리기)
  *   release/app/latest.json              지금 내보낼 묶음 안내(앱과 게임 서버가 읽는다)
- * 이 폴더를 서버의 deploy/site/app/ 에 올리면(--upload) 실행 중인 앱에는 "업데이트가 필요합니다"가 뜨고,
+ * 이 폴더를 Cloudflare 업데이트 Worker 로 올리거나(--cloudflare) Node 서버의 deploy/site/app/ 에 올리면(--upload)
+ * 실행 중인 앱에는 "업데이트가 필요합니다"가 뜨고,
  * 다음에 켤 때 새 묶음을 받아 바뀐다. 자세한 것: docs/04_서버_배포.md '업데이트 올리기'
  *
  * 옵션
  *   --min-native <versionCode>  이 번호보다 낮은 앱(APK)은 스토어 업데이트를 요구한다.
  *                               안드로이드 코드나 Capacitor 플러그인을 바꾼 버전을 낼 때만 올린다.
  *                               안 주면 지난번 값(처음이면 android/app/build.gradle 의 versionCode)
- *   --upload                    만든 뒤 서버에 올린다(ssh·scp). DEPLOY_SSH=user@host, DEPLOY_DIR=서버의 deploy/site/app 경로
+ *   --cloudflare                만든 뒤 Cloudflare 업데이트 Worker 로 올린다(wrangler deploy -c cloudflare/app.wrangler.jsonc).
+ *                               CLOUDFLARE_API_TOKEN·CLOUDFLARE_ACCOUNT_ID 가 필요하다(docs/04 'Cloudflare')
+ *   --upload                    만든 뒤 Node 서버에 올린다(ssh·scp). DEPLOY_SSH=user@host, DEPLOY_DIR=서버의 deploy/site/app 경로
  *   --rollback <빌드 번호>       새로 빌드하지 않고 release/app/bundles 에 있는 예전 묶음을 다시 내보낸다
  *   --skip-build                dist/ 를 다시 빌드하지 않고 그대로 묶는다
  *   --allow-no-art              붐힐 에셋 없이 묶는 것을 허락(시험용. 출시에는 쓰지 않는다)
@@ -141,6 +144,7 @@ function main(): void {
     options: {
       'min-native': { type: 'string' },
       upload: { type: 'boolean', default: false },
+      cloudflare: { type: 'boolean', default: false },
       rollback: { type: 'string' },
       'skip-build': { type: 'boolean', default: false },
       'allow-no-art': { type: 'boolean', default: false },
@@ -148,6 +152,7 @@ function main(): void {
     },
   });
   const out = opt.out!;
+  if (opt.cloudflare && out !== 'release/app') fail('--cloudflare 는 release/app 을 올립니다(cloudflare/app.wrangler.jsonc). --out 을 함께 쓰지 마세요');
   const manifestFile = join(out, 'latest.json');
   const previous = readManifest(manifestFile);
   let version: string;
@@ -193,11 +198,16 @@ function main(): void {
   if (previous && previous.version === version && previous.minNative === minNative) console.log('※ 지난번과 같은 빌드입니다(올려도 앱은 업데이트하지 않습니다)');
   if (native > minNative) console.log(`※ 앱 versionCode 는 ${native} 입니다. 안드로이드 코드나 플러그인을 바꿨다면 스토어에 새 APK 를 올린 뒤 --min-native ${native} 로 다시 내보내세요`);
 
-  if (opt.upload) {
+  if (opt.cloudflare) {
+    // 묶음과 안내 파일이 한 번에 바뀐다(Worker 정적 파일은 올릴 때 통째로 바뀜). 게임 방은 다시 시작하지 않고
+    // 30초 안에 새 latest.json 을 읽어 예전 앱에 업데이트를 요구한다(cloudflare/game-hub.ts)
+    run('npx', ['wrangler', 'deploy', '-c', 'cloudflare/app.wrangler.jsonc']);
+    console.log('\nCloudflare 에 올렸습니다. 실행 중인 앱에는 30초 안에 "업데이트가 필요합니다"가 뜹니다.');
+  } else if (opt.upload) {
     upload(out, manifest);
     console.log('\n올렸습니다. 실행 중인 앱에는 곧 "업데이트가 필요합니다"가 뜹니다.');
   } else {
-    console.log(`\n올리기: 이 폴더(${out})의 내용을 서버의 deploy/site/app/ 에 복사하세요(묶음 먼저, latest.json 마지막). 또는 --upload`);
+    console.log(`\n올리기: --cloudflare(Cloudflare) 또는 --upload(Node 서버). 직접 복사한다면 묶음 먼저, latest.json 마지막`);
   }
 }
 

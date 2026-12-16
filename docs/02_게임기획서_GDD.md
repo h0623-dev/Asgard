@@ -215,12 +215,12 @@
 | 자동 업데이트 | **절대 규칙**(`CLAUDE.md`). `npm run release:web` 이 웹 코드·그림을 묶어 서버 `/app/` 에 올림(`latest.json` + `bundles/<빌드 번호>.zip`). 앱은 켤 때(BI 동안) 확인해 시작 화면 막대로 받아 바로 바꾸고(`src/platform/updater.ts`, `@capgo/capacitor-updater`, 플러그인 회사 서버로는 아무것도 안 보냄), 실행 중에는 서버가 `{t:'update'}` 를 보내거나 앱이 다시 확인해서 "업데이트가 필요합니다" → 종료. 앱(APK) 자체가 낡았으면 스토어 안내(`minNative`) |
 
 ### 서버 운영(출시 전에 정해야 함)
-- **서버는 직접 띄워야 합니다.** 작은 VPS나 컨테이너 호스팅 1대로 시작할 수 있습니다(비용은 창작자 부담).
+- **서버는 Cloudflare 에 올립니다**(2026-12-16 결정, `cloudflare/`): 게임 Worker + 게임 방 Durable Object 하나(같은 `GameServer`, 데이터는 그 안의 SQLite) + 업데이트 Worker. 무료 요금제로 시작(비용은 창작자 부담). Node 서버(`server/main.ts`)와 VPS 구성(`deploy/`)도 그대로 돌아갑니다.
 - 출시 빌드는 `VITE_SERVER_URL=wss://도메인/ws npm run build`. 안드로이드는 암호화 안 된 `ws://`를 막습니다. 이 주소가 없으면 자동 업데이트도 되지 않습니다.
-- 새 버전 내보내기: `npm run release:web -- --upload`(`docs/04` 8). 서버는 `RELEASE_MANIFEST`(latest.json)를 보고 다른 빌드의 앱에 업데이트를 요구합니다.
+- 새 버전 내보내기: `npm run release:web -- --cloudflare`(`docs/04` A-3, VPS 는 `--upload`). 서버는 latest.json(Cloudflare 는 업데이트 Worker, Node 는 `RELEASE_MANIFEST`)을 보고 다른 빌드의 앱에 업데이트를 요구합니다.
 - 서버 실행: `PORT=8787 DB_FILE=./data/game.db npm run server`. 상태 확인 `GET /health`.
 - `data/game.db`를 백업하세요(`npm run backup`, 켜진 채로 됨). 지우면 모든 손님 계정이 사라집니다.
-- 배포: `deploy/`(Docker + Caddy HTTPS, 백업·복구 스크립트). 순서는 `docs/04_서버_배포.md`.
+- 배포: Cloudflare(`cloudflare/`, `npm run cf:deploy`) 또는 VPS(`deploy/`, Docker + Caddy HTTPS, 백업·복구 스크립트). 순서는 `docs/04_서버_배포.md`.
 
 ## 8. 화면과 연출
 - 보드: 붐힐마을 지형(찻길, 운하, 집, 나무, 움직이는 분수·풍차·배) 위에 도톰한 발판과 칸 표시(선물 상자, 감옥 창살, 비밀 통로 고리, 붐힐 주사위 두 개 등). 발판·칸 표시와 말은 장식에 가리지 않음. 날씨가 바뀌면 판 전체 색이 바뀜.
@@ -254,7 +254,7 @@ tests/        규칙·밸런스·성장·서버·화면 상태 테스트
 ## 10. 앞으로
 - [x] 게임명 확정(**풍선마블**, 2026-12-16), 넥슨에 장르 변경 알림(2026-12-16, 옛 이름으로) → [ ] 넥슨에 새 게임명 알리기 → [ ] 넥슨 답장 받기(고유번호 유지 여부) → [ ] 상표 검색(KIPRIS, '마블')
 - [ ] 아이콘
-- [ ] 서버 호스팅과 wss 주소, 개인정보처리방침
+- [x] 서버 호스팅 정하기(Cloudflare) → [ ] 처음 올리기와 wss 주소, 개인정보처리방침 국외 이전 칸
 - [ ] 밸런스 다듬기(탈락시키기 승리 비율, 캐릭터별 1등 비율)
 - [x] 효과음·배경음(합성 소리로 먼저 넣음) → [ ] 공식 사운드 에셋이 공개되면 교체
 - [x] 맵 추가(붐힐마을·포레스트·해적선·팩토리·베거이 사막·아이스리온 랜드), 2:2·3:3 팀전 → [ ] 친구 초대 링크

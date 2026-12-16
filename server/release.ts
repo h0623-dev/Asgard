@@ -5,6 +5,7 @@
  * 새로 접속하는 앱도 빌드 번호가 다르면 같은 안내를 받는다(game-server.ts hello).
  */
 import { readFileSync } from 'node:fs';
+import { releaseVersion } from './manifest.ts';
 
 /**
  * latest.json 의 빌드 번호. 파일이 없으면 null(확인 안 함),
@@ -17,12 +18,7 @@ export function readRelease(file: string): string | null | undefined {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
   }
-  try {
-    const v = (JSON.parse(text) as { version?: unknown }).version;
-    return typeof v === 'string' && /^[\w.+-]{1,80}$/.test(v) ? v : undefined;
-  } catch {
-    return undefined;
-  }
+  return releaseVersion(text);
 }
 
 /** 처음 한 번, 그 뒤 everyMs 마다 읽어 바뀌면 apply. 멈추는 함수를 돌려준다 */

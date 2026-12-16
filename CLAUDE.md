@@ -7,7 +7,7 @@
 
 1. **그림은 붐힐마을 에셋만 쓴다.** 다른 게임·스톡·생성 이미지를 넣지 않는다. 새 그림이 필요하면 붐힐 에셋(`scripts/boomhill/build_assets.py`)에서 찾고, 없으면 사용자에게 묻는다.
    - 유일한 예외(사용자 2026-12-16): **Google 로그인 마크**. 로그인 버튼에 Google 이 브랜드 가이드로 정한 공식 마크를 가이드대로만 쓴다. 다른 곳·다른 그림으로 넓히지 않는다.
-2. **자동 업데이트 기능을 유지한다.** 새 버전을 올리면 실행 중인 앱에는 "업데이트가 필요합니다" 팝업이 뜨고 게임이 종료되며, 다음 실행 때 자동으로 업데이트된다. 이 흐름을 끄거나 우회하는 변경을 하지 않는다. 구조와 올리는 법: `docs/04_서버_배포.md` 의 '업데이트 올리기', 코드: `src/platform/updater.ts`, `server/release.ts`.
+2. **자동 업데이트 기능을 유지한다.** 새 버전을 올리면 실행 중인 앱에는 "업데이트가 필요합니다" 팝업이 뜨고 게임이 종료되며, 다음 실행 때 자동으로 업데이트된다. 이 흐름을 끄거나 우회하는 변경을 하지 않는다. 구조와 올리는 법: `docs/04_서버_배포.md` 의 'A-3'·'업데이트 올리기', 코드: `src/platform/updater.ts`, `cloudflare/game-hub.ts`(서버는 Cloudflare), `server/release.ts`(Node 서버).
 3. **안드로이드 앱으로 출시한다(웹앱이 아님).** Google Play 에 Capacitor 네이티브 앱으로 올린다.
 
 ## 늘 지킬 것
@@ -22,6 +22,8 @@
 npm test                 # 규칙·서버 테스트
 npm run build            # 타입 검사 + 웹 빌드
 npm run assets           # 붐힐 에셋 받기(+ 앱 아이콘·스플래시)
-npm run release:web      # 업데이트 묶음 만들기(release/app/) — 올리는 법은 docs/04
+npm run release:web      # 업데이트 묶음 만들기(release/app/). -- --cloudflare 로 올림 — docs/04 A-3
+npm run cf:dev           # 게임 서버를 Cloudflare 런타임으로 로컬 실행(cloudflare/)
+npm run cf:deploy        # 게임 서버를 Cloudflare 에 올리기(진행 중인 판이 끝남) — docs/04 A
 npm run android:sync     # 웹 빌드를 android/ 로 복사(Capacitor CLI 는 Node 24 이상)
 ```

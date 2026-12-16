@@ -30,3 +30,6 @@ deploy/.env
 release/
 deploy/site/app/*
 !deploy/site/app/.gitkeep
+# Cloudflare 로컬 실행 상태(wrangler dev)
+.wrangler/
+cloudflare/.dev.vars

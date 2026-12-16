@@ -9,7 +9,7 @@
  * 서버 컴퓨터가 통째로 고장 나도 남도록, 만든 파일은 다른 곳(내 컴퓨터, 클라우드 저장소)에도 복사해 둔다.
  */
 import { dirname, join } from 'node:path';
-import { backupDatabase } from './store.ts';
+import { backupDatabase } from './sqlite.ts';
 
 const file = process.env.DB_FILE ?? './data/game.db';
 const dir = process.env.BACKUP_DIR ?? join(dirname(file), 'backups');

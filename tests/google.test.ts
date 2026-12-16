@@ -9,7 +9,8 @@ import { createSign, generateKeyPairSync } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
 import { GOOGLE_CERTS_URL, googleClientId, googleVerifier, type GoogleVerifier } from '../server/google.ts';
-import { MAX_TOKENS, MemoryStore, SqliteStore, googleKey, hashToken, type ProfileStore } from '../server/store.ts';
+import { SqliteStore } from '../server/sqlite.ts';
+import { MAX_TOKENS, MemoryStore, googleKey, hashToken, type ProfileStore } from '../server/store.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
 
 /** 가짜 Google 확인: 토큰 code-<이름> → 계정 player-<이름>, bad → 확인 실패, boom → 오류 */

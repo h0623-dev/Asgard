@@ -16,11 +16,11 @@ import { WebSocketServer } from 'ws';
 import { GameServer } from './game-server.ts';
 import { googleClientId, googleVerifier } from './google.ts';
 import { watchRelease } from './release.ts';
-import { SqliteStore } from './store.ts';
+import { SqliteStore } from './sqlite.ts';
 
 const port = Number(process.env.PORT ?? 8787);
 const store = new SqliteStore(process.env.DB_FILE ?? './data/game.db');
-const googleId = googleClientId();
+const googleId = googleClientId(process.env);
 const game = new GameServer({
   store,
   google: googleId ? googleVerifier(googleId) : null,

@@ -1,0 +1,103 @@
+/**
+ * Cloudflare 에서 도는 게임 서버: Durable Object 하나에 server/game-server.ts 의 GameServer 를 그대로 올린다.
+ *
+ * - 모든 접속(WebSocket /ws)이 이 한 곳으로 모인다 → 빠른 대전 줄·방·판이 Node 서버와 똑같이 한 메모리에 있다.
+ * - 계정은 이 Durable Object 안의 SQLite 에 저장한다(server/store.ts 의 SqlStore, Node 서버와 같은 표).
+ * - 자동 업데이트(절대 규칙, CLAUDE.md): 업데이트 Worker 의 latest.json 을 30초마다 읽어, 빌드 번호가 바뀌면
+ *   GameServer.setRelease → 접속 중인 예전 앱에 "업데이트가 필요합니다"를 보낸다(Node 서버의 release.ts 와 같은 일).
+ * - 오래 쓰지 않은 계정 정리는 하루에 한 번 알람으로 한다.
+ * - 접속이 하나라도 있는 동안 깨어 있다(판 진행 타이머가 돌아야 하므로 WebSocket Hibernation 을 쓰지 않는다).
+ *   코드를 새로 올리거나 Cloudflare 가 옮기면 다시 시작되며, 그때 진행 중이던 판은 사라지고 앱은 다시 접속한다.
+ */
+import { DurableObject } from 'cloudflare:workers';
+import { GameServer } from '../server/game-server.ts';
+import { googleClientId, googleVerifier } from '../server/google.ts';
+import { releaseVersion } from '../server/manifest.ts';
+import { SqlStore, type SqlDb, type SqlValue } from '../server/store.ts';
+import type { Env } from './env.ts';
+
+const DAY = 24 * 60 * 60 * 1000;
+const RELEASE_EVERY_MS = 30_000;
+
+function doSql(sql: SqlStorage): SqlDb {
+  return {
+    run: (q: string, ...p: SqlValue[]) => { sql.exec(q, ...p).toArray(); },
+    get: <T>(q: string, ...p: SqlValue[]) => sql.exec(q, ...p).toArray()[0] as T | undefined,
+    all: <T>(q: string, ...p: SqlValue[]) => sql.exec(q, ...p).toArray() as T[],
+    close: () => {},
+  };
+}
+
+export class GameHub extends DurableObject<Env> {
+  private readonly game: GameServer;
+  private readonly store: SqlStore;
+  /** 이 게임 방이 돌고 있는 Cloudflare 데이터센터(공항 코드, 예: NRT 도쿄). 개인정보처리방침의 국외 이전 칸에 적는다 */
+  private colo = '';
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.store = new SqlStore(doSql(ctx.storage.sql));
+    const clientId = googleClientId(env as unknown as Record<string, unknown>);
+    this.game = new GameServer({
+      store: this.store,
+      google: clientId ? googleVerifier(clientId) : null,
+      log: (m) => console.log(m),
+    });
+    this.game.start();
+    console.log(`Google 로그인: ${clientId ? '켜짐' : '꺼짐(GOOGLE_WEB_CLIENT_ID 없음)'}`);
+    // 첫 접속을 받기 전에 지금 내보낸 빌드 번호를 안다(예전 앱이 그 사이에 들어오지 않게)
+    void ctx.blockConcurrencyWhile(async () => {
+      await this.checkRelease();
+      void this.findColo();
+      if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 60_000);
+    });
+    setInterval(() => void this.checkRelease(), RELEASE_EVERY_MS);
+  }
+
+  /** 업데이트 Worker 의 latest.json → 빌드 번호. 아직 내보낸 것이 없으면(404) 확인하지 않는다 */
+  private async checkRelease(): Promise<void> {
+    try {
+      const res = await this.env.APP.fetch('https://app.internal/latest.json', { cache: 'no-store' });
+      if (res.status === 404) { this.game.setRelease(null); return; }
+      if (!res.ok) return;
+      const v = releaseVersion(await res.text());
+      if (v !== undefined) this.game.setRelease(v);
+    } catch { /* 잠깐 못 읽으면 지난 값을 그대로 둔다 */ }
+  }
+
+  private async findColo(): Promise<void> {
+    try {
+      const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(5000) });
+      this.colo = /^colo=(\w+)$/m.exec(await res.text())?.[1] ?? '';
+    } catch { /* 몰라도 된다 */ }
+  }
+
+  /** 하루에 한 번: 오래 쓰지 않은 계정 정리(개인정보처리방침) */
+  async alarm(): Promise<void> {
+    const days = Number(this.env.INACTIVE_DAYS ?? 365);
+    if (days > 0) {
+      const n = this.store.purge(Date.now() - days * DAY);
+      if (n) console.log(`purged ${n} accounts unused for ${days} days`);
+    }
+    await this.ctx.storage.setAlarm(Date.now() + DAY);
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === '/health') return Response.json({ ok: true, ...this.game.stats(), colo: this.colo });
+    if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket 으로 접속하세요', { status: 426 });
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const ws = pair[1];
+    ws.accept();
+    const on = this.game.connect({
+      isOpen: () => ws.readyState === WebSocket.OPEN,
+      send: (t) => ws.send(t),
+      close: () => { try { ws.close(1000, 'bye'); } catch { /* 이미 닫힘 */ } },
+    });
+    ws.addEventListener('message', (e) => on.message(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)));
+    ws.addEventListener('close', () => on.close());
+    ws.addEventListener('error', () => on.close());
+    return new Response(null, { status: 101, webSocket: client });
+  }
+}

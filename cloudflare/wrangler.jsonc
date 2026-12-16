@@ -1,0 +1,28 @@
+// 게임 Worker. 순서와 올리는 법: docs/04_서버_배포.md 'Cloudflare'
+//   npx wrangler deploy -c cloudflare/wrangler.jsonc
+// 업데이트 묶음 Worker(app.wrangler.jsonc)를 먼저 한 번 올려 두어야 한다(APP 서비스 바인딩).
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "balloon-marble",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // 정적 페이지: /privacy → privacy.html. deploy/site/.assetsignore 로 app/(Node 서버용 업데이트 묶음 자리)는 뺀다
+  "assets": {
+    "directory": "../deploy/site",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GAME", "class_name": "GameHub" }]
+  },
+  // 무료 요금제에서도 쓰는 SQLite 저장소 Durable Object
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameHub"] }],
+  "services": [{ "binding": "APP", "service": "balloon-marble-app" }],
+  "vars": { "INACTIVE_DAYS": "365" },
+  // GOOGLE_WEB_CLIENT_ID 는 저장소에 적지 않고 `npx wrangler secret put GOOGLE_WEB_CLIENT_ID -c cloudflare/wrangler.jsonc` 로 넣는다
+  // 접속 기록을 남기지 않는다(개인정보처리방침). 확인이 필요하면 `npx wrangler tail` 로 그때만 본다
+  "observability": { "enabled": false },
+  "workers_dev": true,
+  "preview_urls": false
+}

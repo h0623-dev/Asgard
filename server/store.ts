@@ -2,12 +2,10 @@
  * 프로필 저장소. 손님 계정: 기기가 처음 접속하면 서버가 토큰을 발급하고, 토큰의 해시로 프로필을 찾는다.
  * Google 계정에 연결한 계정은 Google 계정 번호(sub)의 해시(googleKey)로도 찾는다 → 다른 기기·다시 설치한 앱에서
  * Google 로 로그인하면 그 기기용 토큰을 하나 더 발급한다(addToken). 토큰도 Google 계정 번호도 원래 값은 저장하지 않는다.
- * 실서비스는 SQLite 파일(node:sqlite) 하나로 시작한다. 이용자가 많아지면 이 인터페이스만 바꿔 DB를 옮긴다.
+ * 실서비스는 SQLite 하나에 저장한다(SqlStore): Node 서버는 SQLite 파일(server/sqlite.ts),
+ * Cloudflare 는 Durable Object 안의 SQLite(cloudflare/game-hub.ts). 이 파일은 둘 다에서 돌아야 하니 Node 전용 모듈을 쓰지 않는다.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
 
 export interface ProfileStore {
@@ -94,30 +92,37 @@ export class MemoryStore implements ProfileStore {
   close(): void {}
 }
 
-export class SqliteStore implements ProfileStore {
-  private db: DatabaseSync;
-  constructor(file: string) {
-    if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS profiles (
-        id TEXT PRIMARY KEY,
-        token_hash TEXT NOT NULL UNIQUE,
-        data TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS tokens (
-        token_hash TEXT PRIMARY KEY,
-        profile_id TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS tokens_profile ON tokens(profile_id);
-    `);
-    // 예전 DB: Google 연결 칸을 더한다
-    const cols = this.db.prepare('PRAGMA table_info(profiles)').all() as { name: string }[];
-    if (!cols.some((c) => c.name === 'google_key')) this.db.exec('ALTER TABLE profiles ADD COLUMN google_key TEXT');
-    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS profiles_google ON profiles(google_key)');
+export type SqlValue = string | number | null;
+
+/** SqlStore 가 쓰는 SQL 실행기: node:sqlite(server/sqlite.ts)와 Durable Object 의 ctx.storage.sql(cloudflare/) 이 같은 모양으로 맞춘다 */
+export interface SqlDb {
+  run(sql: string, ...params: SqlValue[]): void;
+  get<T>(sql: string, ...params: SqlValue[]): T | undefined;
+  all<T>(sql: string, ...params: SqlValue[]): T[];
+  close(): void;
+}
+
+export class SqlStore implements ProfileStore {
+  private readonly db: SqlDb;
+  constructor(db: SqlDb) {
+    this.db = db;
+    db.run(`CREATE TABLE IF NOT EXISTS profiles (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      data TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      google_key TEXT
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS tokens (
+      token_hash TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS tokens_profile ON tokens(profile_id)');
+    // 예전 DB(Google 연결 전에 만든 것): Google 연결 칸을 더한다
+    const cols = db.all<{ name: string }>('PRAGMA table_info(profiles)');
+    if (!cols.some((c) => c.name === 'google_key')) db.run('ALTER TABLE profiles ADD COLUMN google_key TEXT');
+    db.run('CREATE UNIQUE INDEX IF NOT EXISTS profiles_google ON profiles(google_key)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -125,71 +130,48 @@ export class SqliteStore implements ProfileStore {
   }
   byToken(token: string): Profile | null {
     const h = hashToken(token);
-    return this.parse(this.db.prepare('SELECT data FROM profiles WHERE token_hash = ?').get(h) as { data: string } | undefined)
-      ?? this.parse(this.db.prepare('SELECT p.data FROM tokens t JOIN profiles p ON p.id = t.profile_id WHERE t.token_hash = ?').get(h) as { data: string } | undefined);
+    return this.parse(this.db.get('SELECT data FROM profiles WHERE token_hash = ?', h))
+      ?? this.parse(this.db.get('SELECT p.data FROM tokens t JOIN profiles p ON p.id = t.profile_id WHERE t.token_hash = ?', h));
   }
   addToken(id: string, now: number): string {
     const token = newToken();
-    this.db.prepare('INSERT INTO tokens (token_hash, profile_id, created_at) VALUES (?, ?, ?)').run(hashToken(token), id, now);
-    this.db.prepare(`DELETE FROM tokens WHERE profile_id = ? AND token_hash NOT IN
-      (SELECT token_hash FROM tokens WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`).run(id, id, MAX_TOKENS);
+    this.db.run('INSERT INTO tokens (token_hash, profile_id, created_at) VALUES (?, ?, ?)', hashToken(token), id, now);
+    this.db.run(`DELETE FROM tokens WHERE profile_id = ? AND token_hash NOT IN
+      (SELECT token_hash FROM tokens WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`, id, id, MAX_TOKENS);
     return token;
   }
   byGoogle(key: string): Profile | null {
-    return this.parse(this.db.prepare('SELECT data FROM profiles WHERE google_key = ?').get(key) as { data: string } | undefined);
+    return this.parse(this.db.get('SELECT data FROM profiles WHERE google_key = ?', key));
   }
   googleLinked(id: string): boolean {
-    const row = this.db.prepare('SELECT google_key FROM profiles WHERE id = ?').get(id) as { google_key: string | null } | undefined;
-    return !!row?.google_key;
+    return !!this.db.get<{ google_key: string | null }>('SELECT google_key FROM profiles WHERE id = ?', id)?.google_key;
   }
   linkGoogle(id: string, key: string): void {
-    this.db.prepare('UPDATE profiles SET google_key = ? WHERE id = ?').run(key, id);
+    this.db.run('UPDATE profiles SET google_key = ? WHERE id = ?', key, id);
   }
   byId(id: string): Profile | null {
-    return this.parse(this.db.prepare('SELECT data FROM profiles WHERE id = ?').get(id) as { data: string } | undefined);
+    return this.parse(this.db.get('SELECT data FROM profiles WHERE id = ?', id));
   }
   create(now: number): [string, Profile] {
     const token = newToken();
     const p = newProfile(newId(), guestName(), now);
-    this.db.prepare('INSERT INTO profiles (id, token_hash, data, updated_at) VALUES (?, ?, ?, ?)').run(p.id, hashToken(token), JSON.stringify(p), now);
+    this.db.run('INSERT INTO profiles (id, token_hash, data, updated_at) VALUES (?, ?, ?, ?)', p.id, hashToken(token), JSON.stringify(p), now);
     return [token, p];
   }
   save(p: Profile): void {
-    this.db.prepare('UPDATE profiles SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(p), Date.now(), p.id);
+    this.db.run('UPDATE profiles SET data = ?, updated_at = ? WHERE id = ?', JSON.stringify(p), Date.now(), p.id);
   }
   touch(id: string, now: number): void {
-    this.db.prepare('UPDATE profiles SET updated_at = ? WHERE id = ?').run(now, id);
+    this.db.run('UPDATE profiles SET updated_at = ? WHERE id = ?', now, id);
   }
   delete(id: string): void {
-    this.db.prepare('DELETE FROM tokens WHERE profile_id = ?').run(id);
-    this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
+    this.db.run('DELETE FROM tokens WHERE profile_id = ?', id);
+    this.db.run('DELETE FROM profiles WHERE id = ?', id);
   }
   purge(before: number): number {
-    const n = Number(this.db.prepare('DELETE FROM profiles WHERE updated_at < ?').run(before).changes);
-    this.db.prepare('DELETE FROM tokens WHERE profile_id NOT IN (SELECT id FROM profiles)').run();
+    const n = this.db.all('DELETE FROM profiles WHERE updated_at < ? RETURNING id', before).length;
+    this.db.run('DELETE FROM tokens WHERE profile_id NOT IN (SELECT id FROM profiles)');
     return n;
   }
   close(): void { this.db.close(); }
-}
-
-/** 백업 파일 이름: game-20261216-040000.db (UTC) */
-const BACKUP_NAME = /^game-\d{8}-\d{6}\.db$/;
-
-/**
- * DB 파일의 사본을 dir 에 만들고, 오래된 사본은 keep 개만 남긴다. 만든 파일 경로를 돌려준다.
- * 게임 서버가 켜져 있어도 된다(VACUUM INTO 는 한 시점의 온전한 사본을 만든다).
- */
-export function backupDatabase(file: string, dir: string, keep = 14, now = new Date()): string {
-  mkdirSync(dir, { recursive: true });
-  const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-  const out = join(dir, `game-${stamp}.db`);
-  const db = new DatabaseSync(file);
-  try {
-    db.prepare('VACUUM INTO ?').run(out);
-  } finally {
-    db.close();
-  }
-  const all = readdirSync(dir).filter((f) => BACKUP_NAME.test(f)).sort();
-  for (const f of all.slice(0, Math.max(0, all.length - Math.max(1, keep)))) rmSync(join(dir, f));
-  return out;
 }

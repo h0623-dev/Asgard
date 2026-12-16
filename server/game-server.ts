@@ -12,7 +12,7 @@
  * - Google 로그인(google.ts): 손님 계정을 Google 계정에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
  */
 import { randomBytes, randomInt } from 'node:crypto';
-import type { WebSocket, WebSocketServer } from 'ws';
+import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
@@ -44,6 +44,30 @@ export interface ServerOptions {
   google?: GoogleVerifier | null;
 }
 
+/**
+ * 접속 하나. Node 서버의 ws(attach)와 Cloudflare Durable Object 의 WebSocket(cloudflare/game-hub.ts)을 같은 모양으로 맞춘다
+ */
+export interface Conn {
+  /** 지금 보낼 수 있나 */
+  isOpen(): boolean;
+  send(text: string): void;
+  close(): void;
+  /** 응답하지 않는 연결을 바로 끊는다(없으면 close) */
+  terminate?(): void;
+  /** 살아 있는지 묻는다(ws 의 ping → pong 으로 답이 옴). 없으면 묻지 않고, 끊김은 close 로만 안다 */
+  ping?(): void;
+}
+
+/** connect() 가 돌려주는, 연결에서 일어난 일을 알리는 함수들 */
+export interface ConnEvents {
+  message(data: string): void;
+  pong(): void;
+  close(): void;
+}
+
+/** 메시지 하나의 최대 길이(Google ID 토큰 1~2KB 가 들어가는 메시지까지) */
+export const MAX_MESSAGE = 8192;
+
 class Session {
   profile: Profile | null = null;
   match: Match | null = null;
@@ -62,8 +86,8 @@ class Session {
   googleBusy = false;
   /** Google 계정이 다른 기록에 연결되어 있어 바꿀지 묻는 중: 그 Google key */
   pendingGoogle: string | null = null;
-  readonly ws: WebSocket;
-  constructor(ws: WebSocket) { this.ws = ws; }
+  readonly conn: Conn;
+  constructor(conn: Conn) { this.conn = conn; }
 }
 
 interface SeatRt { session: Session | null; profileId: string | null; name: string; bot: boolean; connected: boolean; team: TeamMember[] }
@@ -147,14 +171,34 @@ export class GameServer {
     this.verifyGoogle = opts.google ?? null;
   }
 
+  /** Node 서버(server/main.ts, 테스트): ws 의 WebSocketServer 에 붙인다 */
   attach(wss: WebSocketServer): void {
-    wss.on('connection', (ws) => this.connect(ws));
+    wss.on('connection', (ws) => {
+      const on = this.connect({
+        isOpen: () => ws.readyState === 1,
+        send: (t) => ws.send(t),
+        close: () => ws.close(),
+        terminate: () => ws.terminate(),
+        ping: () => ws.ping(),
+      });
+      ws.on('pong', on.pong);
+      ws.on('message', (data) => on.message(String(data)));
+      ws.on('close', on.close);
+      ws.on('error', () => {});
+    });
+    this.start();
+  }
+
+  /** 응답 없는 연결 정리(20초마다). attach 가 부르고, Cloudflare 는 직접 부른다 */
+  start(): void {
+    if (this.heartbeat) return;
     this.heartbeat = setInterval(() => {
       for (const s of this.sessions) {
-        if (!s.alive) { s.ws.terminate(); continue; }
-        s.alive = false;
         s.budget = 20;
-        try { s.ws.ping(); } catch { /* 닫히는 중 */ }
+        if (!s.conn.ping) continue;
+        if (!s.alive) { (s.conn.terminate ?? s.conn.close)(); continue; }
+        s.alive = false;
+        try { s.conn.ping(); } catch { /* 닫히는 중 */ }
       }
     }, 20000);
   }
@@ -163,7 +207,7 @@ export class GameServer {
     if (this.heartbeat) clearInterval(this.heartbeat);
     for (const q of this.queues.values()) if (q.timer) clearTimeout(q.timer);
     for (const m of this.matches.values()) if (m.timer) clearTimeout(m.timer);
-    for (const s of this.sessions) s.ws.close();
+    for (const s of this.sessions) s.conn.close();
   }
 
   stats() {
@@ -192,33 +236,41 @@ export class GameServer {
   private requireUpdate(s: Session): void {
     this.send(s, { t: 'update' });
     this.disconnect(s);
-    s.ws.close();
+    s.conn.close();
   }
 
   // ── 연결 ──
-  private connect(ws: WebSocket): void {
-    const s = new Session(ws);
+  /** 새 접속. 그 연결에서 메시지가 오거나 끊기면 돌려준 함수를 부른다 */
+  connect(conn: Conn): ConnEvents {
+    const s = new Session(conn);
     this.sessions.add(s);
-    ws.on('pong', () => { s.alive = true; });
-    ws.on('message', (data) => {
-      if (--s.budget < 0) return; // 너무 많은 메시지는 버린다
-      let msg: ClientMsg;
-      try { msg = JSON.parse(String(data)); } catch { this.send(s, { t: 'error', message: '잘못된 메시지' }); return; }
-      try { this.onMessage(s, msg); } catch (err) {
-        this.log(`message error: ${(err as Error).stack ?? err}`);
-        this.send(s, { t: 'error', message: '서버 오류' });
-      }
-    });
-    ws.on('close', () => this.disconnect(s));
-    ws.on('error', () => {});
     // 1초마다 메시지 예산 회복
     const refill = setInterval(() => { s.budget = Math.min(20, s.budget + 10); }, 1000);
-    ws.on('close', () => clearInterval(refill));
+    let closed = false;
+    return {
+      pong: () => { s.alive = true; },
+      message: (data) => {
+        if (closed || --s.budget < 0) return; // 너무 많은 메시지는 버린다
+        if (data.length > MAX_MESSAGE) { this.send(s, { t: 'error', message: '잘못된 메시지' }); return; }
+        let msg: ClientMsg;
+        try { msg = JSON.parse(data); } catch { this.send(s, { t: 'error', message: '잘못된 메시지' }); return; }
+        try { this.onMessage(s, msg); } catch (err) {
+          this.log(`message error: ${(err as Error).stack ?? err}`);
+          this.send(s, { t: 'error', message: '서버 오류' });
+        }
+      },
+      close: () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(refill);
+        this.disconnect(s);
+      },
+    };
   }
 
   private send(s: Session | null, msg: ServerMsg): void {
-    if (!s || s.ws.readyState !== 1) return;
-    s.ws.send(JSON.stringify(msg));
+    if (!s || !s.conn.isOpen()) return;
+    s.conn.send(JSON.stringify(msg));
   }
 
   private onMessage(s: Session, msg: ClientMsg): void {
@@ -294,7 +346,7 @@ export class GameServer {
       if (o !== s && o.profile?.id === profile.id) {
         this.send(o, { t: 'error', message: '다른 기기에서 접속했습니다' });
         this.disconnect(o);
-        o.ws.close();
+        o.conn.close();
       }
     }
     s.profile = profile;
