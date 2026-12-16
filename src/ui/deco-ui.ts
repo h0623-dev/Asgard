@@ -119,11 +119,6 @@ export class DecoEditor {
         el('small', {}, p.coins >= def.price ? `사면 ${isPart(def.kind) ? `${CHARACTERS[char].name}에게 바로 입혀요` : '바로 써요'}` : `코인이 ${def.price - p.coins} 모자라요`)), stop, buy);
     }
 
-    box.append(el('section', { class: 'card deco-top' },
-      el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins)))),
-      el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선과 이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
-      chars, stage, parts, trybar));
-
     // 고르기
     const seg = el('div', { class: 'seg deco-seg' });
     for (const k of DECO_KINDS) {
@@ -154,8 +149,7 @@ export class DecoEditor {
       b.addEventListener('click', () => {
         if (own) {
           this.trying = null;
-          if (on) { if (kind !== 'bomb' && kind !== 'plate') this.wear(kind, null, char); else this.host.render(); }
-          else this.wear(kind, id, char);
+          this.wear(kind, on ? null : id, char);
           return;
         }
         this.trying = trying ? null : id;
@@ -163,13 +157,19 @@ export class DecoEditor {
       });
       grid.append(b);
     }
-    const pick = el('section', { class: 'card' }, seg,
+    // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기
+    const card = el('section', { class: 'card deco-top' },
+      el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins)))),
+      el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선과 이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
+      chars,
+      el('div', { class: 'deco-pin' }, stage, trybar),
+      parts, seg,
       el('p', { class: 'muted deco-hint' }, isPart(kind)
-        ? `${CHARACTERS[char].name}의 ${KIND_NAMES[kind]} 장식이에요. 가진 것은 누르면 입고, 안 가진 것은 누르면 먼저 입어 볼 수 있어요.`
-        : kind === 'bomb' ? '판에 놓는 물풍선과 전투에서 던지는 물풍선이 바뀌어요.' : '광장·방·판에서 이름 뒤에 깔려요.'),
+        ? `${CHARACTERS[char].name}의 ${KIND_NAMES[kind]} 장식이에요. 가진 것은 누르면 입고(입은 것을 다시 누르면 벗어요), 안 가진 것은 누르면 먼저 입어 볼 수 있어요.`
+        : kind === 'bomb' ? '판에 놓는 물풍선과 전투에서 던지는 물풍선이 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.' : '광장·방·판에서 이름 뒤에 깔려요. 안 가진 것은 누르면 먼저 볼 수 있어요.'),
       grid);
-    if (!online) pick.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
-    box.append(pick);
+    if (!online) card.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
+    box.append(card);
     return box;
   }
 

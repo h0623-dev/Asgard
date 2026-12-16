@@ -686,19 +686,20 @@ a.btn { color: inherit; text-decoration: none; }
 .deco-char small { font-size: 10px; }
 .deco-char.sel { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
 .deco-dot { position: absolute; top: 4px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #ff7ad9; }
-.deco-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 10px;
-  background: linear-gradient(#bfe7ff, #e6f7ff 62%, #8fd06b 62%, #6fb84e); border-radius: 14px; margin: 6px 0 8px; }
-.deco-canvas { width: 280px; height: 236px; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
+.deco-pin { position: sticky; top: 0; z-index: 3; background: var(--card); padding: 6px 0 8px; margin: 0 -2px; }
+.deco-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 8px;
+  background: linear-gradient(#bfe7ff, #e6f7ff 66%, #8fd06b 66%, #6fb84e); border-radius: 14px; }
+.deco-canvas { width: 210px; height: 177px; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
 .deco-turn { position: absolute; top: 8px; right: 8px; }
 .deco-plate { min-height: 24px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #1b2238; }
 .deco-plate .plate-name.on { width: 150px; height: 28px; font-size: 13px; padding-left: 26px; }
 .deco-worn { display: flex; flex-wrap: wrap; gap: 4px 6px; font-size: 11px; color: var(--muted); }
 .deco-worn-item b { margin-right: 3px; color: var(--text); }
 .deco-worn-item.on { color: #ffd6f2; }
-.deco-try { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 8px; border-radius: 12px; background: var(--bg); border: 1px dashed var(--gold); }
+.deco-try { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 8px; border-radius: 12px; background: var(--bg); border: 1px dashed var(--gold); }
 .deco-try .grow { display: flex; flex-direction: column; min-width: 0; }
-.deco-try small { color: var(--muted); font-size: 11px; }
-.deco-seg { margin-bottom: 6px; }
+.deco-try .grow small { color: var(--muted); font-size: 11px; }
+.deco-seg { margin: 10px 0 6px; }
 .deco-hint { font-size: 12px; }
 .deco-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
 .deco-item { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 3px; border: 1px solid var(--line); background: var(--card2); border-radius: 12px; min-width: 0; }
