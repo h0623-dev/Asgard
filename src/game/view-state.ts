@@ -2,8 +2,8 @@
  * 화면용 상태 갱신. 서버가 보낸 이벤트를 하나씩 보여 주는 동안 HUD(체력·카드 수·위치·게이지)를
  * 애니메이션에 맞춰 바꾸는 데 쓴다. 이벤트 묶음이 끝나면 서버가 보낸 상태로 덮어쓴다.
  */
-import type { ItemId } from '../shared/data.ts';
-import { GAUGE_MAX, GAUGE_PER_STEP, PEACE_TURNS, type GameEvent, type GameView } from '../shared/rules.ts';
+import { DECK_SIZE, type ItemId } from '../shared/data.ts';
+import { GAUGE_MAX, GAUGE_PER_STEP, MAX_ROUNDS, PEACE_TURNS, type GameEvent, type GameView } from '../shared/rules.ts';
 
 function removeCard(v: GameView, seat: number, item: ItemId | null | undefined): void {
   const hand = v.players[seat].hand;
@@ -95,7 +95,11 @@ export function applyEvent(v: GameView, e: GameEvent): void {
       v.players[e.seat].jail = e.left;
       break;
     case 'draw':
-      if (!e.full) v.players[e.seat].hand.push(e.item ?? null);
+      if (!e.full) {
+        const p = v.players[e.seat];
+        p.hand.push(e.item ?? null);
+        p.pile = p.pile > 0 ? p.pile - 1 : DECK_SIZE - 1; // 더미가 비었으면 덱을 다시 섞어 한 장
+      }
       break;
     case 'item': {
       removeCard(v, e.seat, e.item);
@@ -163,6 +167,8 @@ export function applyEvent(v: GameView, e: GameEvent): void {
       v.players[e.seat].finished = true;
       break;
     case 'end':
+      // 라운드가 다 차서 끝나면 서버는 다음 라운드 첫 자리로 넘긴 뒤 끝낸다
+      if (e.reason === 'rounds') { v.turn = 0; v.round = MAX_ROUNDS + 1; }
       v.phase = 'ended';
       v.ranking = [...e.ranking];
       v.winner = e.winner;

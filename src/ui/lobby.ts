@@ -27,6 +27,7 @@ import { sfx } from '../audio/sound.ts';
 import { block, blockedList, isBlocked, unblock } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { DailyUi } from './daily-ui.ts';
+import { DeckEditor, deckMix } from './deck-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { showModal, toast } from './modal.ts';
@@ -128,6 +129,9 @@ export class Lobby {
   private rankAsked = 0;
   /** 머리줄의 미션·우편 버튼과 그 창 */
   private readonly daily: DailyUi;
+  /** 캐릭터 탭: 캐릭터 / 카드 덱 */
+  private charView: 'chars' | 'deck' = 'chars';
+  private readonly decks: DeckEditor;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -136,6 +140,12 @@ export class Lobby {
       get profile() { return host.state.profile; },
       get online() { return host.state.net === 'online'; },
       send: (msg) => host.send(msg),
+    });
+    this.decks = new DeckEditor({
+      get profile() { return host.state.profile; },
+      get online() { return host.state.net === 'online'; },
+      send: (msg) => host.send(msg),
+      render: () => this.render(),
     });
     ({ mode: this.mode, board: this.board } = loadPrefs());
     this.head = el('header', { class: 'l-head' });
@@ -483,10 +493,14 @@ export class Lobby {
         el('span', {}, CHARACTERS[id].name), el('small', {}, `Lv.${p?.chars[id] ?? 1} · ${role}`)));
     });
     const edit = el('button', { type: 'button', class: 'btn small' }, '팀 바꾸기');
-    edit.addEventListener('click', () => { this.tab = 'chars'; this.render(); });
+    edit.addEventListener('click', () => { this.tab = 'chars'; this.charView = 'chars'; this.render(); });
     const hp = team.reduce((sum, id) => sum + charStats(id, p?.chars[id] ?? 1).hp, 0);
+    const deck = p?.decks[p.deckSlot];
+    const deckBtn = el('button', { type: 'button', class: 'btn small' }, '덱 고치기');
+    deckBtn.addEventListener('click', () => { this.tab = 'chars'; this.charView = 'deck'; this.decks.openActive(); this.body.scrollTop = 0; this.render(); });
     return el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 팀'), el('div', { class: 'grow' }), edit),
-      slots, el('p', { class: 'muted' }, `팀 체력 ${hp} · 공격 자리는 덤빌 때, 수비 자리는 막을 때 주사위를 굴리고, 작전 자리는 전투 값에 보너스를 더합니다.`));
+      slots, el('p', { class: 'muted' }, `팀 체력 ${hp} · 공격 자리는 덤빌 때, 수비 자리는 막을 때 주사위를 굴리고, 작전 자리는 전투 값에 보너스를 더합니다.`),
+      deck ? el('div', { class: 'deck-line' }, el('div', { class: 'grow' }, el('b', {}, `카드 덱 · ${deck.name}`), el('small', {}, deckMix(deck.cards))), deckBtn) : '');
   }
 
   // ── 광장 ──────────────────────────────────────────
@@ -838,6 +852,14 @@ export class Lobby {
   private charsTab(): HTMLElement {
     const p = this.p;
     const box = el('div', { class: 'tab-chars' });
+    const seg = el('div', { class: 'seg char-seg' });
+    for (const [v, label] of [['chars', '캐릭터'], ['deck', '카드 덱']] as const) {
+      const b = el('button', { type: 'button', class: `btn${this.charView === v ? ' on' : ''}` }, label);
+      b.addEventListener('click', () => { if (v === 'deck') this.decks.openActive(); this.charView = v; this.body.scrollTop = 0; this.render(); });
+      seg.append(b);
+    }
+    box.append(seg);
+    if (this.charView === 'deck') { box.append(this.decks.view()); return box; }
     box.append(this.teamCard());
     const grid = el('div', { class: 'char-grid' });
     for (const id of CHAR_IDS) {

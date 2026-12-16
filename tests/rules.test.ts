@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BOARDS, CHAR_IDS, CHARACTERS, HAND_MAX, HAND_START, ITEMS, charStats, type ItemId, type TileType } from '../src/shared/data.ts';
+import {
+  BOARDS, BOT_DECKS, CHAR_IDS, CHARACTERS, DECK_SIZE, DEFAULT_DECK, HAND_MAX, HAND_START, ITEMS, charStats, deckCount, deckError, deckList, type ItemId, type TileType,
+} from '../src/shared/data.ts';
 import {
   GAUGE_PER_STEP, HEAD_START, JAIL_TURNS, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS,
   act, battleBase, createGame, eventFor, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, standings,
@@ -560,7 +562,77 @@ describe('views', () => {
     place(s, 1, T(33).id);
     expect(standings(s).slice(0, 2)).toEqual([2, 1]);
   });
-  it('every item has a use and a positive weight', () => {
-    for (const it of Object.values(ITEMS)) expect(it.weight).toBeGreaterThan(0);
+  it('every item has a use and a deck limit', () => {
+    for (const it of Object.values(ITEMS)) expect(it.max).toBeGreaterThan(0);
+  });
+  it('shows my deck and how many cards are left in the pile, but not the order or other decks', () => {
+    const s = two();
+    const v = viewFor(s, 0);
+    expect(v.players[0].deck).toEqual(s.players[0].deck);
+    expect(v.players[0].pile).toBe(s.players[0].pile.length);
+    expect(v.players[1].deck).toEqual([]);
+    expect(v.players[1].pile).toBe(s.players[1].pile.length);
+    expect(viewFor(s, -1).players.every((p) => p.deck.length === 0)).toBe(true);
+  });
+});
+
+describe('card decks', () => {
+  const lists = (cards: Partial<Record<ItemId, number>>) => deckList(cards);
+  it('draws the starting hand from the shuffled deck', () => {
+    const deck = lists({ shoe: 3, potion: 3, shield: 3, ginseng: 3, banana: 3 });
+    const s = createGame([...setups([team(['dizni', 'dao', 'bazzi']), team(['kephi', 'marid', 'uni'])])].map((x, i) => (i === 0 ? { ...x, deck } : x)), 7);
+    const p = s.players[0];
+    expect(p.deck).toEqual(deck);
+    expect(p.hand).toHaveLength(HAND_START);
+    expect(p.pile).toHaveLength(DECK_SIZE - HAND_START);
+    // 손패와 더미를 합치면 덱 그대로
+    expect([...p.hand, ...p.pile].sort()).toEqual([...deck].sort());
+    // 다른 자리는 덱이 없으니 기본 덱
+    expect(s.players[1].deck).toEqual(deckList(DEFAULT_DECK));
+  });
+
+  it('a whole deck comes out once before it is shuffled again', () => {
+    const deck = deckList(BOT_DECKS[1]);
+    const s = createGame([...setups([team(['dizni', 'dao', 'bazzi']), team(['kephi', 'marid', 'uni'])])].map((x) => ({ ...x, deck })), 11);
+    const p = s.players[0];
+    const seen = [...p.hand];
+    // 선물 상자 칸을 밟을 때마다 1장(손패는 비워 둔다)
+    for (let i = 0; seen.length < DECK_SIZE * 2; i++) {
+      p.hand = [];
+      p.skip = 0; p.jail = 0;
+      place(s, 0, before(T(2).id));
+      place(s, 1, board.start);
+      Object.assign(s, { turn: 0, phase: 'act', usedItem: false, usedSkill: false, move: null, pending: null, challenge: null, battle: null });
+      rigMove(s, 1);
+      for (const e of ok(act(s, 0, { t: 'roll' }))) if (e.e === 'draw' && e.seat === 0 && e.item) seen.push(e.item);
+      if (i > 100) throw new Error('too many');
+    }
+    expect([...seen.slice(0, DECK_SIZE)].sort()).toEqual([...deck].sort());
+    expect([...seen.slice(DECK_SIZE, DECK_SIZE * 2)].sort()).toEqual([...deck].sort());
+  });
+
+  it('a deck that breaks the rules is replaced by the default deck', () => {
+    const bad: ItemId[][] = [
+      Array(DECK_SIZE).fill('star'),
+      deckList(DEFAULT_DECK).slice(1),
+      [...deckList(DEFAULT_DECK).slice(1), 'nope' as ItemId],
+    ];
+    for (const deck of bad) {
+      const s = createGame(setups([team(['dizni', 'dao', 'bazzi']), team(['kephi', 'marid', 'uni'])]).map((x) => ({ ...x, deck })), 3);
+      expect(s.players[0].deck).toEqual(deckList(DEFAULT_DECK));
+    }
+  });
+
+  it('checks deck rules', () => {
+    expect(deckError(DEFAULT_DECK)).toBeNull();
+    for (const d of BOT_DECKS) expect(deckError(d)).toBeNull();
+    expect(deckCount(DEFAULT_DECK)).toBe(DECK_SIZE);
+    expect(deckError({ ...DEFAULT_DECK, star: 3, shoe: 0 })).toMatch(/2장까지/);
+    expect(deckError({ ...DEFAULT_DECK, shoe: 3 })).toMatch(/15장이어야/);
+    expect(deckError({ ...DEFAULT_DECK, shoe: -1 })).toMatch(/장수/);
+    expect(deckError({ ...DEFAULT_DECK, shoe: 1.5 })).toMatch(/장수/);
+    expect(deckError({ x: 1 })).toMatch(/없는 카드/);
+    expect(deckError(null)).not.toBeNull();
+    expect(deckError([])).not.toBeNull();
   });
 });

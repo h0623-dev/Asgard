@@ -13,10 +13,10 @@
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
  */
 import {
-  BOARDS, CHARACTERS, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, MODES, charStats, sideOf,
-  type Board, type CharId, type Element, type ItemId, type ModeId, type Tile, type TileType,
+  BOARDS, CHARACTERS, DEFAULT_DECK, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, MODES, charStats, deckError, deckList, sideOf,
+  type Board, type CharId, type DeckCards, type Element, type ItemId, type ModeId, type Tile, type TileType,
 } from './data.ts';
-import { nextRandom, randomInt } from './rng.ts';
+import { randomInt } from './rng.ts';
 
 export const MAX_ROUNDS = 30;
 /** 자리별 출발 칸(늦게 굴리는 자리 보정): 자리 번호만큼 앞에서 출발 */
@@ -36,7 +36,8 @@ export const HEAL_GINSENG = 10;
 export const BANANA_STEPS = 3;
 
 export interface TeamMember { id: CharId; level: number }
-export interface PlayerSetup { name: string; bot: boolean; team: TeamMember[] }
+/** deck: 카드 덱(DECK_SIZE 장). 없거나 규칙에 맞지 않으면 기본 덱 */
+export interface PlayerSetup { name: string; bot: boolean; team: TeamMember[]; deck?: ItemId[] }
 
 export type Luck = 'hi' | 'lo' | null;
 
@@ -54,6 +55,9 @@ export interface PlayerState {
   /** 출발부터 지나온 칸(뒤로 밀릴 때 씀) */
   trail: number[];
   hand: ItemId[];
+  /** 카드 덱(판 내내 그대로)과 뽑을 더미(끝이 맨 위). 더미가 비면 덱을 다시 섞어 채운다 */
+  deck: ItemId[];
+  pile: ItemId[];
   /** 기술 게이지 0~100 */
   gauge: number;
   /** 물풍선 함정에 갇혀 쉬는 턴 */
@@ -188,7 +192,8 @@ export type GameEvent =
   | { e: 'end'; ranking: number[]; reason: 'goal' | 'ko' | 'rounds'; winner: number; side: number };
 
 // ── 보기(숨긴 정보 가리기) ──
-export interface PlayerView extends Omit<PlayerState, 'hand'> { hand: (ItemId | null)[] }
+/** 다른 팀의 카드는 장수만. 더미는 남은 장수만, 덱은 내 것만(다른 자리·관전은 빈 목록) */
+export interface PlayerView extends Omit<PlayerState, 'hand' | 'deck' | 'pile'> { hand: (ItemId | null)[]; deck: ItemId[]; pile: number }
 export type BattleView = Omit<BattleState, 'picks'>;
 export interface GameView extends Omit<GameState, 'rng' | 'players' | 'battle'> { players: PlayerView[]; battle: BattleView | null }
 
@@ -220,7 +225,7 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
     const maxHp = teamMaxHp(su.team);
     return {
       seat, side: sideOf(mode, seat), name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
-      hp: maxHp, maxHp, tile: b.start, trail: [b.start], hand: [], gauge: 0, skip: 0, jail: 0,
+      hp: maxHp, maxHp, tile: b.start, trail: [b.start], hand: [], deck: setupDeck(su.deck), pile: [], gauge: 0, skip: 0, jail: 0,
       luck: null, peace: 0, out: false, finished: false, stats: { wins: 0, kos: 0, battles: 0 },
     };
   });
@@ -232,7 +237,7 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
   for (const p of players) {
     // 늦게 굴리는 자리 보정: 자리 번호만큼 앞에서 출발
     for (let i = 0; i < HEAD_START[p.seat]; i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
-    for (let i = 0; i < HAND_START; i++) p.hand.push(randomItem(s));
+    for (let i = 0; i < HAND_START; i++) p.hand.push(nextCard(s, p));
   }
   return s;
 }
@@ -618,16 +623,33 @@ function heal(p: PlayerState, amount: number): number {
   return p.hp - before;
 }
 
-function randomItem(s: GameState): ItemId {
-  const total = ITEM_IDS.reduce((sum, id) => sum + ITEMS[id].weight, 0);
-  let r = nextRandom(s) * total;
-  for (const id of ITEM_IDS) { r -= ITEMS[id].weight; if (r < 0) return id; }
-  return ITEM_IDS[0];
+/** 판에 가져온 덱: 규칙에 맞으면 그대로, 아니면 기본 덱 */
+function setupDeck(deck: ItemId[] | undefined): ItemId[] {
+  if (!Array.isArray(deck)) return deckList(DEFAULT_DECK);
+  const cards: DeckCards = {};
+  for (const id of deck) {
+    if (!(ITEM_IDS as readonly string[]).includes(id)) return deckList(DEFAULT_DECK);
+    cards[id] = (cards[id] ?? 0) + 1;
+  }
+  return deckError(cards) ? deckList(DEFAULT_DECK) : [...deck];
+}
+
+/** 더미 맨 위 카드. 더미가 비었으면 덱을 섞어 새 더미를 만든다 */
+function nextCard(s: GameState, p: PlayerState): ItemId {
+  if (!p.pile.length) {
+    const pile = [...p.deck];
+    for (let i = pile.length - 1; i > 0; i--) {
+      const j = randomInt(s, i + 1);
+      [pile[i], pile[j]] = [pile[j], pile[i]];
+    }
+    p.pile = pile;
+  }
+  return p.pile.pop()!;
 }
 
 function drawCard(s: GameState, p: PlayerState, ev: GameEvent[]): void {
   if (p.hand.length >= HAND_MAX) { ev.push({ e: 'draw', seat: p.seat, full: true }); return; }
-  const pick = randomItem(s);
+  const pick = nextCard(s, p);
   p.hand.push(pick);
   ev.push({ e: 'draw', seat: p.seat, item: pick });
 }
@@ -983,7 +1005,12 @@ export function viewFor(s: GameState, seat: number): GameView {
   return {
     ...structuredClone(rest),
     battle: bv,
-    players: players.map((p) => ({ ...structuredClone(p), hand: p.seat === seat ? [...p.hand] : p.hand.map(() => null) })),
+    players: players.map((p) => ({
+      ...structuredClone(p),
+      hand: p.seat === seat ? [...p.hand] : p.hand.map(() => null),
+      deck: p.seat === seat ? [...p.deck] : [],
+      pile: p.pile.length,
+    })),
   };
 }
 

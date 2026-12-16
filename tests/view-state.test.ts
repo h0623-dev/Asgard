@@ -29,7 +29,7 @@ describe('client view replay', () => {
         expect(before.traps).toEqual(after.traps);
         before.players.forEach((p, i) => {
           const q = after.players[i];
-          const pick = (x: typeof p) => [x.tile, x.hp, x.skip, x.jail, x.gauge, x.out, x.finished, x.hand.length, x.luck, s.phase === 'ended' ? 0 : x.peace];
+          const pick = (x: typeof p) => [x.tile, x.hp, x.skip, x.jail, x.gauge, x.out, x.finished, x.hand.length, x.pile, x.luck, s.phase === 'ended' ? 0 : x.peace];
           expect(pick(p)).toEqual(pick(q));
           if (i === viewer) expect([...p.hand].sort()).toEqual([...q.hand].sort());
         });

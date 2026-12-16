@@ -2,7 +2,7 @@
  * 클라이언트 ↔ 서버 메시지(WebSocket, JSON 한 줄씩).
  * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
  */
-import type { BoardId, CharId, ModeId } from './data.ts';
+import type { BoardId, CharId, DeckCards, ModeId } from './data.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
@@ -14,7 +14,7 @@ export type { Profile };
  *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
- *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend 를 더했다.
+ *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile 을 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -112,7 +112,11 @@ export type ClientMsg =
   /** 다 한 미션 보상 받기(idx: 오늘 미션 자리) / 모든 미션 보너스('bonus') */
   | { t: 'missionClaim'; idx: number | 'bonus' }
   /** 우편 받기: id 가 있으면 그 우편, 없으면 모두 */
-  | { t: 'mailClaim'; id?: number };
+  | { t: 'mailClaim'; id?: number }
+  /** 카드 덱 저장(slot: 덱 칸, cards: 카드별 장수, name: 덱 이름) */
+  | { t: 'setDeck'; slot: number; cards: DeckCards; name?: string }
+  /** 판에 가져갈 덱 고르기 */
+  | { t: 'useDeck'; slot: number };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }

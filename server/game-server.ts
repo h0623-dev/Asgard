@@ -23,7 +23,8 @@ import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type BoardId, type Cha
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
-import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
+import { setDeck, useDeck, deckOf } from '../src/shared/deck.ts';
+import { averageLevel, botDeck, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, rollSeason, setTeam, summon, teamOf, validName, type MatchKind, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
@@ -375,6 +376,8 @@ export class GameServer {
       case 'summon':
         this.applyProfile(s, summon(s.profile, randomInt(0, 1_000_000) / 1_000_000));
         return;
+      case 'setDeck': this.applyProfile(s, setDeck(s.profile, msg.slot, msg.cards, msg.name)); return;
+      case 'useDeck': this.applyProfile(s, useDeck(s.profile, msg.slot)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
       case 'practice':
@@ -812,7 +815,9 @@ export class GameServer {
       return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team };
     });
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
-    const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31), boardId, mode);
+    // 카드 덱: 사람은 고른 덱, AI 는 정해 둔 덱 가운데 하나
+    const decks = order.map((h) => (h ? deckOf(h.profile!) : botDeck(rand)));
+    const state = createGame(seats.map((r, i) => ({ name: r.name, bot: r.bot, team: r.team, deck: decks[i] })), randomInt(0, 2 ** 31), boardId, mode);
     const m: Match = {
       id: randomBytes(6).toString('base64url'), state, seats, practice, kind, humans: humans.length, watchers: new Set(),
       timer: null, deadlineAt: 0, deadlineKey: null, ended: false,

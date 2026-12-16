@@ -136,24 +136,61 @@ export interface ItemDef {
   desc: string;
   /** turn: 내 차례에 굴리기 전 · battle: 전투 준비 때 · auto: 필요할 때 저절로 */
   use: 'turn' | 'battle' | 'auto';
-  /** 카드를 얻을 때 나올 가중치 */
-  weight: number;
+  /** 카드 덱에 넣을 수 있는 장수(강한 카드는 2장) */
+  max: number;
 }
 export const ITEMS: Record<ItemId, ItemDef> = {
-  shoe: { id: 'shoe', name: '신발', desc: '이번 이동 주사위 1개 더', use: 'turn', weight: 3 },
-  turtle: { id: 'turtle', name: '거북', desc: '가장 앞선 상대의 다음 이동 주사위가 1~3만 나온다', use: 'turn', weight: 2 },
-  balloon: { id: 'balloon', name: '물풍선', desc: '지금 칸에 함정을 놓는다. 밟거나 지나가는 상대는 멈추고 1턴 갇힌다', use: 'turn', weight: 2 },
-  banana: { id: 'banana', name: '바나나', desc: '가장 앞선 상대를 3칸 뒤로 미끄러뜨린다', use: 'turn', weight: 2 },
-  ginseng: { id: 'ginseng', name: '산삼', desc: '팀 체력 10 회복', use: 'turn', weight: 2 },
-  owl: { id: 'owl', name: '부엉이', desc: '3턴 동안 상대와 전투하지 않는다', use: 'turn', weight: 1 },
-  potion: { id: 'potion', name: '물줄기', desc: '전투 때 쓴다. 이번 전투 주사위 1개 더', use: 'battle', weight: 3 },
-  shield: { id: 'shield', name: '방패', desc: '전투 때 쓴다. 지더라도 피해를 받지 않는다(밀려나기는 그대로)', use: 'battle', weight: 2 },
-  devil: { id: 'devil', name: '악마', desc: '전투 때 쓴다. 양쪽 최종 값을 맞바꾼다', use: 'battle', weight: 1 },
-  star: { id: 'star', name: '슈퍼스타', desc: '전투 때 쓴다. 내 주사위 중 낮은 2개를 6으로', use: 'battle', weight: 1 },
-  needle: { id: 'needle', name: '바늘', desc: '물풍선 함정·감옥에 갇히면 저절로 터뜨리고 빠져나온다', use: 'auto', weight: 2 },
+  shoe: { id: 'shoe', name: '신발', desc: '이번 이동 주사위 1개 더', use: 'turn', max: 3 },
+  turtle: { id: 'turtle', name: '거북', desc: '가장 앞선 상대의 다음 이동 주사위가 1~3만 나온다', use: 'turn', max: 3 },
+  balloon: { id: 'balloon', name: '물풍선', desc: '지금 칸에 함정을 놓는다. 밟거나 지나가는 상대는 멈추고 1턴 갇힌다', use: 'turn', max: 3 },
+  banana: { id: 'banana', name: '바나나', desc: '가장 앞선 상대를 3칸 뒤로 미끄러뜨린다', use: 'turn', max: 3 },
+  ginseng: { id: 'ginseng', name: '산삼', desc: '팀 체력 10 회복', use: 'turn', max: 3 },
+  owl: { id: 'owl', name: '부엉이', desc: '3턴 동안 상대와 전투하지 않는다', use: 'turn', max: 2 },
+  potion: { id: 'potion', name: '물줄기', desc: '전투 때 쓴다. 이번 전투 주사위 1개 더', use: 'battle', max: 3 },
+  shield: { id: 'shield', name: '방패', desc: '전투 때 쓴다. 지더라도 피해를 받지 않는다(밀려나기는 그대로)', use: 'battle', max: 3 },
+  devil: { id: 'devil', name: '악마', desc: '전투 때 쓴다. 양쪽 최종 값을 맞바꾼다', use: 'battle', max: 2 },
+  star: { id: 'star', name: '슈퍼스타', desc: '전투 때 쓴다. 내 주사위 중 낮은 2개를 6으로', use: 'battle', max: 2 },
+  needle: { id: 'needle', name: '바늘', desc: '물풍선 함정·감옥에 갇히면 저절로 터뜨리고 빠져나온다', use: 'auto', max: 3 },
 };
 export const HAND_START = 3;
 export const HAND_MAX = 5;
+
+// ── 카드 덱 ──
+/** 판에서는 내 덱(DECK_SIZE 장)을 섞어 위에서부터 뽑고, 다 뽑으면 다시 섞는다 */
+export const DECK_SIZE = 15;
+/** 카드 종류별 장수 */
+export type DeckCards = Partial<Record<ItemId, number>>;
+/** 처음 덱(고르게) */
+export const DEFAULT_DECK: DeckCards = { shoe: 2, turtle: 1, balloon: 1, banana: 2, ginseng: 1, owl: 1, potion: 2, shield: 2, devil: 1, star: 1, needle: 1 };
+/** AI 덱: 고르게 / 전투에 강하게 / 달리며 방해하게 */
+export const BOT_DECKS: readonly DeckCards[] = [
+  DEFAULT_DECK,
+  { shoe: 1, banana: 1, ginseng: 2, potion: 3, shield: 3, devil: 2, star: 2, needle: 1 },
+  { shoe: 3, turtle: 2, balloon: 2, banana: 3, ginseng: 1, owl: 1, potion: 1, shield: 1, needle: 1 },
+];
+
+/** 덱의 장수 */
+export function deckCount(cards: DeckCards): number {
+  return ITEM_IDS.reduce((n, id) => n + (cards[id] ?? 0), 0);
+}
+
+/** 덱이 규칙에 맞지 않으면 그 까닭, 맞으면 null */
+export function deckError(cards: unknown): string | null {
+  if (!cards || typeof cards !== 'object' || Array.isArray(cards)) return '덱을 읽지 못했습니다';
+  for (const [id, n] of Object.entries(cards as Record<string, unknown>)) {
+    if (!(ITEM_IDS as readonly string[]).includes(id)) return '없는 카드가 있습니다';
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return '장수가 잘못되었습니다';
+    if (n > ITEMS[id as ItemId].max) return `${ITEMS[id as ItemId].name}은(는) ${ITEMS[id as ItemId].max}장까지 넣을 수 있습니다`;
+  }
+  const n = deckCount(cards as DeckCards);
+  if (n !== DECK_SIZE) return `덱은 ${DECK_SIZE}장이어야 합니다(지금 ${n}장)`;
+  return null;
+}
+
+/** 덱을 카드 목록으로(카드 순서대로) */
+export function deckList(cards: DeckCards): ItemId[] {
+  return ITEM_IDS.flatMap((id) => Array<ItemId>(cards[id] ?? 0).fill(id));
+}
 
 // ── 발판 ──
 export type TileType =

@@ -2,7 +2,7 @@
  * 판 만들기 도우미: 빈자리 봇 팀·이름, 자리 섞기.
  * 서버(온라인 판)와 클라이언트(오프라인 연습)가 같이 쓴다. 난수 함수는 부르는 쪽이 넘긴다.
  */
-import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
+import { BOT_DECKS, CHARACTERS, CHAR_IDS, deckList, type CharId, type ItemId } from './data.ts';
 import type { TeamMember } from './rules.ts';
 
 /** 0 이상 n 미만 정수 */
@@ -36,6 +36,11 @@ export function botTeam(level: number, randInt: RandInt, leads?: Set<CharId>): T
   while (team.length < 3) team.push({ id: pool.splice(randInt(pool.length), 1)[0], level });
   leads?.add(lead);
   return team;
+}
+
+/** AI 카드 덱: 고르게·전투형·달리기형 가운데 하나 */
+export function botDeck(randInt: RandInt): ItemId[] {
+  return deckList(BOT_DECKS[randInt(BOT_DECKS.length)]);
 }
 
 /** 'AI 다오' 같은 이름. 겹치면 숫자를 붙인다 */

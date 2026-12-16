@@ -3,7 +3,8 @@
  * 서버(server/game-server.ts)와 같은 메시지를 내보내서 판 화면은 온라인과 똑같이 쓴다.
  */
 import { botAction, fallbackAction } from '../shared/ai.ts';
-import { averageLevel, botName, botTeam, shuffle } from '../shared/match.ts';
+import { deckOf } from '../shared/deck.ts';
+import { averageLevel, botDeck, botName, botTeam, shuffle } from '../shared/match.ts';
 import { BOARD_IDS, MODES, type ModeId } from '../shared/data.ts';
 import { BATTLE_SECONDS, TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
@@ -39,7 +40,8 @@ export class LocalMatch {
     });
     this.seat = order.indexOf(true);
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
-    this.state = createGame(this.seats.map((s) => ({ name: s.name, bot: s.bot, team: s.team })), rand(2 ** 31), boardId, mode);
+    // 카드 덱: 나는 고른 덱, AI 는 정해 둔 덱 가운데 하나
+    this.state = createGame(this.seats.map((s, i) => ({ name: s.name, bot: s.bot, team: s.team, deck: i === this.seat ? deckOf(profile) : botDeck(rand) })), rand(2 ** 31), boardId, mode);
     this.schedule(0);
     setTimeout(() => this.emit({
       t: 'start', matchId: this.id, seat: this.seat, seats: this.seats, state: viewFor(this.state, this.seat),

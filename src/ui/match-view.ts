@@ -998,7 +998,7 @@ export class MatchView {
           el('span', { class: 'ti-role' }, role),
           el('small', {}, `기술 ${def.skill.name}(${def.skill.cost}%): ${def.skill.desc}`))));
     }
-    list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
+    list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 덱 남은 ${p.pile}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
     const title = this.team ? `${s.name} · ${SIDE_NAMES[p.side]}${p.side === this.tint[this.seat] ? '(우리 편)' : ''}` : s.name;
     showModal(title, list, [{ label: '닫기' }], { dismissable: true });
   }
