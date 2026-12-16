@@ -10,6 +10,7 @@ import { googleAvailable, googleSignIn as signInWithGoogle, googleSignOut } from
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
 import type { ModeId } from './shared/data.ts';
+import type { FriendRel } from './shared/friends.ts';
 import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { el } from './ui/dom.ts';
@@ -45,7 +46,7 @@ export class App implements LobbyHost, MatchHost {
 
   constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
     this.matchRoot = matchRoot;
-    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '' };
+    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '', friends: [], friendCode: '' };
     this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
     this.conn.onMessage = (m) => this.onServer(m, false);
     this.conn.onStatus = (s) => {
@@ -180,6 +181,7 @@ export class App implements LobbyHost, MatchHost {
 
   /** 내 공개 번호(판 채팅에서 내 글 표시) */
   myUid(): string { return this.state.uid; }
+  friendRel(uid: string): FriendRel | null { return this.state.friends.find((f) => f.uid === uid)?.rel ?? null; }
 
   /** 판 화면을 닫고 로비로 */
   endMatch(): void {
@@ -273,6 +275,14 @@ export class App implements LobbyHost, MatchHost {
       case 'invite':
         if (!this.match) this.lobby.onInvite(m);
         break;
+      case 'friends':
+        this.state.friends = m.list;
+        this.state.friendCode = m.code;
+        this.lobby.onFriends();
+        break;
+      case 'friendNote':
+        this.lobby.onFriendNote(m);
+        break;
       case 'notice':
         toast(m.message);
         break;
@@ -286,6 +296,8 @@ export class App implements LobbyHost, MatchHost {
         storage.remove(STORAGE_KEYS.profile);
         this.state.profile = null;
         this.state.google.linked = false;
+        this.state.friends = [];
+        this.state.friendCode = '';
         void googleSignOut(); // 다음에 켤 때 저절로 Google 로그인해서 새 계정에 다시 연결하지 않게
         this.kicked = true;
         this.conn.stop();

@@ -3,6 +3,7 @@
  * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
  */
 import type { BoardId, CharId, ModeId } from './data.ts';
+import type { FriendRel } from './friends.ts';
 import type { Profile } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
@@ -10,7 +11,8 @@ export type { Profile };
 /**
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
- *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice 를 더했다.
+ *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
+ *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -37,6 +39,12 @@ export interface OnlineUser { uid: string; name: string; lead: CharId; state: Us
 export const PLAZA_LIST_MAX = 100;
 /** 광장에서 새로 들어온 사람에게 보여 주는 지난 글 수(서버 메모리에만 있다) */
 export const PLAZA_HISTORY = 40;
+
+/**
+ * 친구 목록 한 줄(src/shared/friends.ts). state: 친구가 접속해 있으면 지금 상태, 아니면 'off'
+ * (신청만 한 사이에는 접속 여부를 알리지 않는다). room: 친구가 방에 있으면 그 방 코드(같이 하기). at: 친구가 된·신청한 때
+ */
+export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string }
 
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
 export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean }
@@ -76,7 +84,13 @@ export type ClientMsg =
   /** 광장 화면을 열었다/닫았다: 연 동안 접속자 목록을 받는다(열 때 지난 글도) */
   | { t: 'plaza'; open: boolean }
   /** 내가 있는 방으로 그 사람을 부른다 */
-  | { t: 'invite'; uid: string };
+  | { t: 'invite'; uid: string }
+  /** 친구 신청: 접속한 사람(uid, 광장·방·판에서 이름을 눌러) 또는 친구 코드(code). 그 사람이 나에게 신청했으면 바로 친구 */
+  | { t: 'friendAdd'; uid?: string; code?: string }
+  /** 받은 친구 신청 수락 */
+  | { t: 'friendAccept'; uid: string }
+  /** 받은 신청 거절 / 보낸 신청 취소 / 친구 끊기 */
+  | { t: 'friendRemove'; uid: string };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
@@ -109,6 +123,10 @@ export type ServerMsg =
   | { t: 'invite'; from: string; uid: string; code: string; mode: ModeId }
   /** 알림 한 줄(초대를 보냈음 등). 앱은 잠깐 띄운다 */
   | { t: 'notice'; message: string }
+  /** 내 친구 코드와 친구 목록(접속하면 한 번, 그 뒤로는 바뀌었을 때) */
+  | { t: 'friends'; code: string; list: Friend[] }
+  /** 친구 소식: request 친구 신청을 받음 / accepted 내 신청을 받아 줌 / online 친구가 접속함 */
+  | { t: 'friendNote'; kind: 'request' | 'accepted' | 'online'; uid: string; name: string }
   /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
   | { t: 'update' };
 

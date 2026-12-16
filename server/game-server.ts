@@ -13,19 +13,22 @@
  * - 채팅: 광장(판 밖의 모두) · 방 · 판(모두 / 우리 편). 글은 src/shared/chat.ts 로 다듬고(욕설·주소 가림) 같은 곳의 사람에게만
  *   보낸다. 저장하지 않는다 — 광장의 최근 글 PLAZA_HISTORY 개만 메모리에 두어 새로 들어온 사람에게 보여 준다
  * - 광장 접속자 목록(이름·대표 캐릭터·상태)과 방으로 부르기(초대)
+ * - 친구(src/shared/friends.ts): 이름(접속한 사람)이나 친구 코드로 신청 → 받은 사람이 수락하면 친구. 친구 목록은 저장소에 두고,
+ *   친구의 지금 상태(로비·방·대전 중·접속 안 함)와 방 코드를 plazaMs 마다 바뀌었을 때 보낸다. 친구가 접속하면 알린다
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
+import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, setTeam, summon, teamOf, validName, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import {
   BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type OnlineUser, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
+  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
@@ -56,6 +59,16 @@ const CHAT_GAP_MS = 1000;
 const CHAT_REPEAT_MS = 5000;
 /** 초대 사이 최소 간격(ms) */
 const INVITE_GAP_MS = 3000;
+/** 친구 신청 사이 최소 간격(ms) */
+const FRIEND_GAP_MS = 1000;
+/** 같은 사람에게 다시 친구 신청할 수 있는 간격(ms, 거절당한 뒤 잇달아 보내지 못하게) */
+const FRIEND_AGAIN_MS = 10 * 60_000;
+/** 이보다 짧게 끊겼다 다시 붙으면 친구에게 접속 알림을 다시 보내지 않는다(ms) */
+const ONLINE_NOTE_MS = 2 * 60_000;
+
+/** 친구 관계 하나(접속할 때와 바뀔 때 저장소에서 읽어 둔다). 이름 등은 읽은 때의 것, 접속한 친구는 지금 것을 쓴다 */
+interface FriendRec { id: string; uid: string; rel: FriendRel; at: number; name: string; lead: CharId; games: number; firsts: number }
+const countRel = (list: { rel: FriendRel }[], rel: FriendRel) => list.filter((f) => f.rel === rel).length;
 
 /** 다른 사람에게 보이는 공개 번호(계정 번호로 만든 것. 거꾸로 계정 번호를 알 수 없다). 차단에 쓴다 */
 export const publicId = (profileId: string): string => createHash('sha256').update(`uid:${profileId}`).digest('base64url').slice(0, 12);
@@ -109,6 +122,14 @@ class Session {
   lastChat = 0;
   lastChatText = '';
   lastInvite = 0;
+  /** 내 친구 코드 */
+  friendCode = '';
+  friends: FriendRec[] = [];
+  /** 마지막으로 보낸 친구 목록(바뀌었을 때만 다시 보낸다) */
+  lastFriends = '';
+  lastFriendAdd = 0;
+  /** 이 연결에서 친구 신청을 보낸 계정 → 그때 */
+  requested = new Map<string, number>();
   readonly conn: Conn;
   constructor(conn: Conn) { this.conn = conn; }
 }
@@ -171,6 +192,10 @@ export class GameServer {
   private matches = new Map<string, Match>();
   /** 프로필 id → 진행 중인 판(재접속용) */
   private active = new Map<string, Match>();
+  /** 프로필 id → 접속한 연결(친구 상태) */
+  private online = new Map<string, Session>();
+  /** 프로필 id → 마지막으로 끊긴 때(잠깐 끊겼다 다시 붙으면 접속 알림을 다시 보내지 않는다) */
+  private lastSeen = new Map<string, number>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private plazaTimer: ReturnType<typeof setInterval> | null = null;
   /** 광장의 최근 글(메모리에만, 서버가 다시 켜지면 사라진다) */
@@ -223,7 +248,7 @@ export class GameServer {
   /** 응답 없는 연결 정리(20초마다)와 광장 접속자 목록 보내기. attach 가 부르고, Cloudflare 는 직접 부른다 */
   start(): void {
     if (this.heartbeat) return;
-    this.plazaTimer = setInterval(() => this.pushPlaza(), this.plazaMs);
+    this.plazaTimer = setInterval(() => { this.pushPlaza(); this.pushAllFriends(); }, this.plazaMs);
     this.heartbeat = setInterval(() => {
       for (const s of this.sessions) {
         s.budget = 20;
@@ -355,6 +380,9 @@ export class GameServer {
       case 'chat': this.chat(s, msg.ch, msg.text); return;
       case 'plaza': this.plaza(s, msg.open === true); return;
       case 'invite': this.invite(s, msg.uid); return;
+      case 'friendAdd': this.friendAdd(s, msg.uid, msg.code); return;
+      case 'friendAccept': this.friendAccept(s, msg.uid); return;
+      case 'friendRemove': this.friendRemove(s, msg.uid); return;
       default: return;
     }
   }
@@ -386,9 +414,16 @@ export class GameServer {
         o.conn.close();
       }
     }
+    if (s.profile && this.online.get(s.profile.id) === s) this.online.delete(s.profile.id); // Google 로 다른 기록으로 바꿀 때
     s.profile = profile;
     s.uid = publicId(profile.id);
+    this.online.set(profile.id, s);
+    s.friendCode = this.store.friendCode(profile.id);
+    s.requested.clear();
+    this.loadFriends(s);
     this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid });
+    this.pushFriends(s, true);
+    this.friendOnline(s);
     const m = this.active.get(profile.id);
     if (m && !m.ended) this.resume(s, m);
   }
@@ -440,7 +475,11 @@ export class GameServer {
     const owner = this.store.byGoogle(key);
     s.pendingGoogle = null;
     if (!owner) { this.send(s, { t: 'error', message: 'Google 계정에 연결된 기록을 찾지 못했습니다' }); return; }
-    if (!this.store.googleLinked(me.id)) this.store.delete(me.id);
+    if (!this.store.googleLinked(me.id)) {
+      const friends = s.friends.map((f) => f.id);
+      this.store.delete(me.id);
+      this.refreshFriendsOf(friends);
+    }
     s.fresh = false;
     this.log('google sign-in: switched to the linked record');
     this.store.touch(owner.id, Date.now());
@@ -460,9 +499,15 @@ export class GameServer {
     if ((m && !m.ended) || (s.match && !s.match.ended)) { this.send(s, { t: 'error', message: '판이 끝난 뒤에 지울 수 있습니다' }); return; }
     this.leaveQueue(s);
     this.leaveRoom(s);
+    const friends = s.friends.map((f) => f.id);
     this.store.delete(id);
+    if (this.online.get(id) === s) this.online.delete(id);
+    this.refreshFriendsOf(friends);
     s.profile = null;
     s.uid = '';
+    s.friends = [];
+    s.friendCode = '';
+    s.lastFriends = '';
     s.pendingGoogle = null;
     s.fresh = false;
     this.log('account deleted');
@@ -484,6 +529,10 @@ export class GameServer {
   private disconnect(s: Session): void {
     if (!this.sessions.has(s)) return;
     this.sessions.delete(s);
+    if (s.profile && this.online.get(s.profile.id) === s) {
+      this.online.delete(s.profile.id);
+      this.lastSeen.set(s.profile.id, Date.now());
+    }
     this.leaveQueue(s);
     this.leaveRoom(s);
     const m = s.match;
@@ -951,5 +1000,149 @@ export class GameServer {
     s.lastInvite = now;
     this.send(target, { t: 'invite', from: s.profile!.name, uid: s.uid, code: room.code, mode: room.mode });
     this.send(s, { t: 'notice', message: `${target.profile!.name}님을 방으로 불렀습니다` });
+  }
+
+  // ── 친구 ──
+  private loadFriends(s: Session): void {
+    if (!s.profile) { s.friends = []; return; }
+    s.friends = this.store.friendLinks(s.profile.id).flatMap((l): FriendRec[] => {
+      const p = this.online.get(l.other)?.profile ?? this.store.byId(l.other);
+      if (!p) return [];
+      return [{ id: l.other, uid: publicId(l.other), rel: l.rel, at: l.at, name: p.name, lead: p.team[0], games: p.stats.games, firsts: p.stats.firsts }];
+    });
+  }
+
+  /** 친구 목록(앱에 보내는 모양). 친구 사이에만 접속 여부·상태·방 코드와 지금 이름을 알린다 */
+  private friendView(s: Session): Friend[] {
+    return s.friends.map((r): Friend => {
+      const o = r.rel === 'friend' ? this.online.get(r.id) : undefined;
+      const p = o?.profile;
+      const state = o && p ? this.stateOf(o) : 'off';
+      return {
+        uid: r.uid, name: p?.name ?? r.name, lead: p?.team[0] ?? r.lead, rel: r.rel, state,
+        games: p?.stats.games ?? r.games, firsts: p?.stats.firsts ?? r.firsts, at: r.at,
+        ...(state === 'room' && o?.room ? { room: o.room.code } : {}),
+      };
+    });
+  }
+
+  private pushFriends(s: Session, force = false): void {
+    if (!s.profile) return;
+    const list = this.friendView(s);
+    const json = JSON.stringify(list);
+    if (!force && json === s.lastFriends) return;
+    s.lastFriends = json;
+    this.send(s, { t: 'friends', code: s.friendCode, list });
+  }
+
+  /** plazaMs 마다: 친구 상태가 바뀐 사람에게 목록을 다시 보낸다(판 도중인 사람은 끝난 뒤에) */
+  private pushAllFriends(): void {
+    for (const s of this.sessions) if (s.profile && s.friends.length && !this.inMatch(s)) this.pushFriends(s);
+    const old = Date.now() - ONLINE_NOTE_MS;
+    for (const [id, at] of this.lastSeen) if (at < old) this.lastSeen.delete(id);
+  }
+
+  /** 이 계정들이 접속해 있으면 친구 목록을 다시 읽어 보낸다(관계가 바뀌었을 때) */
+  private refreshFriendsOf(ids: string[]): void {
+    for (const id of ids) {
+      const o = this.online.get(id);
+      if (o) { this.loadFriends(o); this.pushFriends(o, true); }
+    }
+  }
+
+  /** 접속했다: 판 밖에 있는 친구에게 알린다(잠깐 끊겼다 다시 붙은 것이면 알리지 않는다) */
+  private friendOnline(s: Session): void {
+    const id = s.profile!.id;
+    const seen = this.lastSeen.get(id);
+    this.lastSeen.delete(id);
+    if (seen !== undefined && Date.now() - seen < ONLINE_NOTE_MS) return;
+    for (const f of s.friends) {
+      if (f.rel !== 'friend') continue;
+      const o = this.online.get(f.id);
+      if (o && !this.inMatch(o)) this.send(o, { t: 'friendNote', kind: 'online', uid: s.uid, name: s.profile!.name });
+    }
+  }
+
+  /** 친구 신청: 접속한 사람의 공개 번호(uid) 또는 친구 코드(code). 그 사람이 먼저 신청했으면 바로 친구가 된다 */
+  private friendAdd(s: Session, uid: unknown, code: unknown): void {
+    const me = s.profile!;
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    const now = Date.now();
+    if (now - s.lastFriendAdd < FRIEND_GAP_MS) { err('잠시 뒤에 다시 해 주세요'); return; }
+    s.lastFriendAdd = now;
+    let target: Profile | null = null;
+    if (typeof uid === 'string' && uid) {
+      target = [...this.sessions].find((x) => x.profile && x.uid === uid)?.profile ?? null;
+      const known = s.friends.find((f) => f.uid === uid);
+      if (!target && known) target = this.store.byId(known.id);
+      if (!target) { err('그 사람을 찾을 수 없습니다'); return; }
+    } else if (typeof code === 'string') {
+      const c = normalizeFriendCode(code.slice(0, 20));
+      if (!c) { err('친구 코드 8글자를 넣어 주세요'); return; }
+      target = this.store.byFriendCode(c);
+      if (!target) { err('그 친구 코드를 찾을 수 없습니다'); return; }
+    } else return;
+    if (target.id === me.id) { err('나에게는 친구 신청을 할 수 없어요'); return; }
+    const mine = s.friends.find((f) => f.id === target.id);
+    if (mine?.rel === 'friend') { err(`${target.name}님은 이미 친구입니다`); return; }
+    if (mine?.rel === 'sent') { err('이미 친구 신청을 보냈어요'); return; }
+    if (mine?.rel === 'got') { this.acceptFriend(s, mine); return; }
+    if (now - (s.requested.get(target.id) ?? -Infinity) < FRIEND_AGAIN_MS) { err('같은 사람에게는 조금 뒤에 다시 신청할 수 있어요'); return; }
+    if (countRel(s.friends, 'friend') >= FRIEND_MAX) { err(`친구는 ${FRIEND_MAX}명까지 사귈 수 있어요`); return; }
+    if (countRel(s.friends, 'sent') >= FRIEND_SENT_MAX) { err('답을 기다리는 친구 신청이 너무 많아요. 보낸 신청을 정리해 주세요'); return; }
+    const theirs = this.store.friendLinks(target.id);
+    if (countRel(theirs, 'friend') >= FRIEND_MAX) { err('상대의 친구 목록이 가득 찼어요'); return; }
+    if (countRel(theirs, 'got') >= FRIEND_GOT_MAX) { err('상대가 받은 친구 신청이 너무 많아요'); return; }
+    this.store.requestFriend(me.id, target.id, now);
+    s.requested.set(target.id, now);
+    this.loadFriends(s);
+    this.pushFriends(s, true);
+    this.send(s, { t: 'notice', message: `${target.name}님에게 친구 신청을 보냈어요` });
+    const o = this.online.get(target.id);
+    if (o) {
+      this.loadFriends(o);
+      this.pushFriends(o, true);
+      this.send(o, { t: 'friendNote', kind: 'request', uid: s.uid, name: me.name });
+    }
+  }
+
+  private friendAccept(s: Session, uid: unknown): void {
+    const rec = s.friends.find((f) => f.uid === uid && f.rel === 'got');
+    if (!rec) { this.send(s, { t: 'error', message: '받은 친구 신청이 없어요' }); return; }
+    this.acceptFriend(s, rec);
+  }
+
+  private acceptFriend(s: Session, rec: FriendRec): void {
+    const me = s.profile!;
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    const theirs = this.store.friendLinks(rec.id);
+    if (!theirs.some((l) => l.other === me.id && l.rel === 'sent')) {
+      this.loadFriends(s);
+      this.pushFriends(s, true);
+      err('그 친구 신청은 이미 사라졌어요');
+      return;
+    }
+    if (countRel(s.friends, 'friend') >= FRIEND_MAX) { err(`친구는 ${FRIEND_MAX}명까지 사귈 수 있어요`); return; }
+    if (countRel(theirs, 'friend') >= FRIEND_MAX) { err('상대의 친구 목록이 가득 찼어요'); return; }
+    this.store.makeFriends(me.id, rec.id, Date.now());
+    this.loadFriends(s);
+    this.pushFriends(s, true);
+    this.send(s, { t: 'notice', message: `${rec.name}님과 친구가 되었어요` });
+    const o = this.online.get(rec.id);
+    if (o) {
+      this.loadFriends(o);
+      this.pushFriends(o, true);
+      this.send(o, { t: 'friendNote', kind: 'accepted', uid: s.uid, name: me.name });
+    }
+  }
+
+  /** 받은 신청 거절 / 보낸 신청 취소 / 친구 끊기. 상대에게 따로 알리지 않는다(목록에서만 빠진다) */
+  private friendRemove(s: Session, uid: unknown): void {
+    const rec = s.friends.find((f) => f.uid === uid);
+    if (!rec) { this.pushFriends(s, true); return; }
+    this.store.unfriend(s.profile!.id, rec.id);
+    this.loadFriends(s);
+    this.pushFriends(s, true);
+    this.refreshFriendsOf([rec.id]);
   }
 }

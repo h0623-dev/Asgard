@@ -6,7 +6,11 @@
  * Cloudflare 는 Durable Object 안의 SQLite(cloudflare/game-hub.ts). 이 파일은 둘 다에서 돌아야 하니 Node 전용 모듈을 쓰지 않는다.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { FRIEND_CODE_CHARS, FRIEND_CODE_LEN, type FriendRel } from '../src/shared/friends.ts';
 import { newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
+
+/** 친구 관계 한 줄(owner 쪽에서 본 것). 친구가 되면 두 사람 모두에게 한 줄씩 있다 */
+export interface FriendLink { other: string; rel: FriendRel; at: number }
 
 export interface ProfileStore {
   byToken(token: string): Profile | null;
@@ -28,6 +32,18 @@ export interface ProfileStore {
   delete(id: string): void;
   /** before 이전부터 쓰지 않은 계정을 지우고 지운 수를 돌려준다 */
   purge(before: number): number;
+  /** 이 계정의 친구 코드(친구 추가에 쓴다) */
+  friendCode(id: string): string;
+  /** 친구 코드로 계정 찾기(normalizeFriendCode 한 값) */
+  byFriendCode(code: string): Profile | null;
+  /** 이 계정의 친구·보낸 신청·받은 신청 */
+  friendLinks(id: string): FriendLink[];
+  /** from 이 to 에게 친구 신청(from 쪽 sent, to 쪽 got) */
+  requestFriend(from: string, to: string, now: number): void;
+  /** 두 계정을 친구로 */
+  makeFriends(a: string, b: string, now: number): void;
+  /** 두 계정 사이의 친구 관계·신청을 지운다(거절, 신청 취소, 친구 끊기) */
+  unfriend(a: string, b: string): void;
   close(): void;
 }
 
@@ -39,12 +55,21 @@ export const googleKey = (sub: string) => createHash('sha256').update(`google:${
 /** 한 계정에 Google 로그인으로 더 만든 토큰을 몇 개까지 둘지(오래된 것부터 지움) */
 export const MAX_TOKENS = 5;
 export const guestName = () => `손님${1000 + (randomBytes(2).readUInt16BE(0) % 9000)}`;
+/** 계정 번호 → 친구 코드(8글자). 계정 번호를 거꾸로 알 수 없다 */
+export function makeFriendCode(id: string): string {
+  const h = createHash('sha256').update(`friend:${id}`).digest();
+  let code = '';
+  for (let i = 0; i < FRIEND_CODE_LEN; i++) code += FRIEND_CODE_CHARS[h[i] & 31];
+  return code;
+}
 
 export class MemoryStore implements ProfileStore {
   private byHash = new Map<string, string>();
   private profiles = new Map<string, Profile>();
   private used = new Map<string, number>();
   private google = new Map<string, string>();
+  /** owner → (other → 관계) */
+  private links = new Map<string, Map<string, { rel: FriendRel; at: number }>>();
   byToken(token: string): Profile | null {
     const id = this.byHash.get(hashToken(token));
     const p = id ? this.profiles.get(id) : undefined;
@@ -83,11 +108,40 @@ export class MemoryStore implements ProfileStore {
     this.used.delete(id);
     for (const [h, pid] of this.byHash) if (pid === id) this.byHash.delete(h);
     for (const [k, pid] of this.google) if (pid === id) this.google.delete(k);
+    for (const other of this.links.get(id)?.keys() ?? []) this.links.get(other)?.delete(id);
+    this.links.delete(id);
   }
   purge(before: number): number {
     const old = [...this.used].filter(([, t]) => t < before).map(([id]) => id);
     for (const id of old) this.delete(id);
     return old.length;
+  }
+  friendCode(id: string): string { return makeFriendCode(id); }
+  byFriendCode(code: string): Profile | null {
+    for (const id of this.profiles.keys()) if (makeFriendCode(id) === code) return this.byId(id);
+    return null;
+  }
+  friendLinks(id: string): FriendLink[] {
+    return [...(this.links.get(id) ?? [])].map(([other, l]) => ({ other, rel: l.rel, at: l.at }));
+  }
+  private setLink(owner: string, other: string, rel: FriendRel, at: number): void {
+    let m = this.links.get(owner);
+    if (!m) this.links.set(owner, (m = new Map()));
+    m.set(other, { rel, at });
+  }
+  requestFriend(from: string, to: string, now: number): void {
+    if (!this.profiles.has(from) || !this.profiles.has(to)) return;
+    this.setLink(from, to, 'sent', now);
+    this.setLink(to, from, 'got', now);
+  }
+  makeFriends(a: string, b: string, now: number): void {
+    if (!this.profiles.has(a) || !this.profiles.has(b)) return;
+    this.setLink(a, b, 'friend', now);
+    this.setLink(b, a, 'friend', now);
+  }
+  unfriend(a: string, b: string): void {
+    this.links.get(a)?.delete(b);
+    this.links.get(b)?.delete(a);
   }
   close(): void {}
 }
@@ -123,6 +177,20 @@ export class SqlStore implements ProfileStore {
     const cols = db.all<{ name: string }>('PRAGMA table_info(profiles)');
     if (!cols.some((c) => c.name === 'google_key')) db.run('ALTER TABLE profiles ADD COLUMN google_key TEXT');
     db.run('CREATE UNIQUE INDEX IF NOT EXISTS profiles_google ON profiles(google_key)');
+    // 친구: 친구 코드 칸(예전 계정은 여기서 채운다)과 친구 관계(owner 쪽에서 본 한 줄씩)
+    if (!cols.some((c) => c.name === 'friend_code')) db.run('ALTER TABLE profiles ADD COLUMN friend_code TEXT');
+    for (const r of db.all<{ id: string }>('SELECT id FROM profiles WHERE friend_code IS NULL')) {
+      db.run('UPDATE profiles SET friend_code = ? WHERE id = ?', makeFriendCode(r.id), r.id);
+    }
+    db.run('CREATE INDEX IF NOT EXISTS profiles_friend_code ON profiles(friend_code)');
+    db.run(`CREATE TABLE IF NOT EXISTS friends (
+      owner TEXT NOT NULL,
+      other TEXT NOT NULL,
+      rel TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (owner, other)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS friends_other ON friends(other)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -155,7 +223,7 @@ export class SqlStore implements ProfileStore {
   create(now: number): [string, Profile] {
     const token = newToken();
     const p = newProfile(newId(), guestName(), now);
-    this.db.run('INSERT INTO profiles (id, token_hash, data, updated_at) VALUES (?, ?, ?, ?)', p.id, hashToken(token), JSON.stringify(p), now);
+    this.db.run('INSERT INTO profiles (id, token_hash, data, updated_at, friend_code) VALUES (?, ?, ?, ?, ?)', p.id, hashToken(token), JSON.stringify(p), now, makeFriendCode(p.id));
     return [token, p];
   }
   save(p: Profile): void {
@@ -166,12 +234,38 @@ export class SqlStore implements ProfileStore {
   }
   delete(id: string): void {
     this.db.run('DELETE FROM tokens WHERE profile_id = ?', id);
+    this.db.run('DELETE FROM friends WHERE owner = ? OR other = ?', id, id);
     this.db.run('DELETE FROM profiles WHERE id = ?', id);
   }
   purge(before: number): number {
     const n = this.db.all('DELETE FROM profiles WHERE updated_at < ? RETURNING id', before).length;
     this.db.run('DELETE FROM tokens WHERE profile_id NOT IN (SELECT id FROM profiles)');
+    this.db.run('DELETE FROM friends WHERE owner NOT IN (SELECT id FROM profiles) OR other NOT IN (SELECT id FROM profiles)');
     return n;
+  }
+  friendCode(id: string): string {
+    return this.db.get<{ friend_code: string | null }>('SELECT friend_code FROM profiles WHERE id = ?', id)?.friend_code ?? makeFriendCode(id);
+  }
+  byFriendCode(code: string): Profile | null {
+    return this.parse(this.db.get('SELECT data FROM profiles WHERE friend_code = ? LIMIT 1', code));
+  }
+  friendLinks(id: string): FriendLink[] {
+    return this.db.all<FriendLink>('SELECT other, rel, at FROM friends WHERE owner = ? ORDER BY at', id);
+  }
+  private setLink(owner: string, other: string, rel: FriendRel, at: number): void {
+    this.db.run(`INSERT INTO friends (owner, other, rel, at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(owner, other) DO UPDATE SET rel = excluded.rel, at = excluded.at`, owner, other, rel, at);
+  }
+  requestFriend(from: string, to: string, now: number): void {
+    this.setLink(from, to, 'sent', now);
+    this.setLink(to, from, 'got', now);
+  }
+  makeFriends(a: string, b: string, now: number): void {
+    this.setLink(a, b, 'friend', now);
+    this.setLink(b, a, 'friend', now);
+  }
+  unfriend(a: string, b: string): void {
+    this.db.run('DELETE FROM friends WHERE (owner = ? AND other = ?) OR (owner = ? AND other = ?)', a, b, b, a);
   }
   close(): void { this.db.close(); }
 }

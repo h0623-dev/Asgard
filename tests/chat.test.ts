@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import WebSocket, { WebSocketServer } from 'ws';
+import { WebSocketServer } from 'ws';
 import { GameServer, publicId } from '../server/game-server.ts';
 import { MemoryStore } from '../server/store.ts';
 import { CHAT_MAX, cleanChat, hasBadWord } from '../src/shared/chat.ts';
-import { PLAZA_HISTORY, PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
+import { PLAZA_HISTORY } from '../src/shared/protocol.ts';
+import { Client as WsClient } from './helpers/ws-client.ts';
 
 describe('chat filter', () => {
   it('masks bad words even with spaces, symbols or digits in between', () => {
@@ -49,42 +50,7 @@ describe('chat filter', () => {
 let http: Server;
 let game: GameServer;
 let url = '';
-
-class Client {
-  msgs: ServerMsg[] = [];
-  private waiters: { pred: (m: ServerMsg) => boolean; resolve: (m: ServerMsg) => void }[] = [];
-  ws: WebSocket;
-  private opened: Promise<void>;
-  constructor() {
-    this.ws = new WebSocket(url);
-    this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
-    this.ws.on('message', (d) => {
-      const m = JSON.parse(String(d)) as ServerMsg;
-      this.msgs.push(m);
-      this.waiters = this.waiters.filter((w) => { if (w.pred(m)) { w.resolve(m); return false; } return true; });
-    });
-  }
-  send(m: ClientMsg | Record<string, unknown>) { this.ws.send(JSON.stringify(m)); }
-  wait<T extends ServerMsg['t']>(t: T, pred: (m: Extract<ServerMsg, { t: T }>) => boolean = () => true, ms = 6000): Promise<Extract<ServerMsg, { t: T }>> {
-    const p = (m: ServerMsg) => m.t === t && pred(m as Extract<ServerMsg, { t: T }>);
-    const hit = this.msgs.find(p);
-    if (hit) { this.msgs.splice(this.msgs.indexOf(hit), 1); return Promise.resolve(hit as Extract<ServerMsg, { t: T }>); }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timeout waiting for ${t}`)), ms);
-      this.waiters.push({ pred: p, resolve: (m) => { clearTimeout(timer); this.msgs.splice(this.msgs.indexOf(m), 1); resolve(m as Extract<ServerMsg, { t: T }>); } });
-    });
-  }
-  /** 채팅 줄 기다리기 */
-  line(pred: (l: Extract<ServerMsg, { t: 'chat' }>['line']) => boolean) {
-    return this.wait('chat', (m) => pred(m.line)).then((m) => m.line);
-  }
-  async hello() {
-    await this.opened;
-    this.send({ t: 'hello', v: PROTOCOL_VERSION, build: 'test' });
-    return this.wait('welcome');
-  }
-  close() { this.ws.close(); }
-}
+class Client extends WsClient { constructor() { super(url); } }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -14,6 +14,7 @@ import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
 import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import type { FriendRel } from '../shared/friends.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import {
@@ -21,7 +22,7 @@ import {
   type GameEvent, type GameView, type Pick, type PlayerView,
 } from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
-import { showModal, toast } from './modal.ts';
+import { showModal, toast, type ModalAction } from './modal.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
 import { cardIcon, hasArt, icon, portrait } from './pics.ts';
@@ -33,6 +34,8 @@ export interface MatchHost {
   endMatch(): void;
   /** 내 공개 번호(판 채팅에서 내 글 표시) */
   myUid(): string;
+  /** 그 사람과 나의 친구 사이(없으면 null) */
+  friendRel(uid: string): FriendRel | null;
 }
 
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
@@ -237,10 +240,15 @@ export class MatchView {
       colorOf: (l) => (l.seat !== undefined ? SEAT_CSS[this.tint[l.seat] ?? l.seat] : undefined),
       onName: (l) => {
         if (l.uid === this.host.myUid() || !l.uid) return;
-        showModal(l.name, '이 사람의 채팅 글과 부르기를 보지 않을까요? 차단 목록은 이 기기에만 저장되고, 로비 정보 탭에서 풀 수 있습니다.', [
-          { label: '취소', back: true },
+        const rel = this.host.friendRel(l.uid);
+        const actions: ModalAction[] = [
+          { label: '닫기', back: true },
           { label: '차단', danger: true, onClick: () => { block(l.uid, l.name); this.chat?.refresh(); toast(`${l.name}님을 차단했습니다`); } },
-        ]);
+        ];
+        if (!rel) actions.push({ label: '친구 신청', primary: true, onClick: () => this.host.send({ t: 'friendAdd', uid: l.uid }) });
+        if (rel === 'got') actions.push({ label: '친구 수락', primary: true, onClick: () => this.host.send({ t: 'friendAccept', uid: l.uid }) });
+        const note = rel === 'friend' ? '친구입니다. ' : rel === 'sent' ? '친구 신청을 보냈어요. ' : '';
+        showModal(l.name, `${note}차단하면 이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 로비 정보 탭에서 풀 수 있습니다.`, actions, { dismissable: true });
       },
     });
     const emotes = el('div', { class: 'm-chat-emotes' });

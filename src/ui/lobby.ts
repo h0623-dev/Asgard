@@ -1,5 +1,5 @@
 /**
- * 로비: 대전(빠른 대전·방·연습) / 광장(접속자·채팅) / 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
+ * 로비: 대전(빠른 대전·방·연습) / 광장(접속자·채팅) / 친구(신청·목록·같이 하기) / 캐릭터(팀·레벨업) / 뽑기(확률 공개) / 정보(게임 방법·필수 표기).
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
@@ -14,8 +14,9 @@ import {
   DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, summonRates, validName, type Profile,
 } from '../shared/progression.ts';
 import { hasBadWord } from '../shared/chat.ts';
+import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
-  QUEUE_SECONDS, type BoardPick, type ChatLine, type ClientMsg, type OnlineUser, type RoomMember, type ServerMsg, type UserState,
+  QUEUE_SECONDS, type BoardPick, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RoomMember, type ServerMsg, type UserState,
 } from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
@@ -39,6 +40,9 @@ export interface LobbyState {
   google: { available: boolean; linked: boolean; busy: boolean };
   /** 내 공개 번호(서버 welcome). 채팅에서 내 글을 알아보는 데 쓴다 */
   uid: string;
+  /** 친구 목록과 내 친구 코드(서버 friends) */
+  friends: Friend[];
+  friendCode: string;
 }
 
 export interface LobbyHost {
@@ -65,9 +69,11 @@ function loadPrefs(): { mode: ModeId; board: BoardPick } {
 const boardName = (b: BoardPick) => (b === 'random' ? '무작위' : BOARDS[b].name);
 const boardDesc = (b: BoardPick) => (b === 'random' ? '여섯 판 가운데 하나를 무작위로 고릅니다' : BOARDS[b].desc);
 
-type Tab = 'play' | 'plaza' | 'chars' | 'summon' | 'info';
-const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
+type Tab = 'play' | 'plaza' | 'friends' | 'chars' | 'summon' | 'info';
+const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['friends', '친구'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
 const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중' };
+/** 친구 목록 순서: 로비 → 방 → 대전 찾는 중 → 대전 중 → 접속 안 함 */
+const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, off: 4 };
 /** 사람 보기에 쓰는 것(접속자 목록 또는 채팅 줄에서) */
 type Person = { uid: string; name: string } & Partial<OnlineUser>;
 const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
@@ -99,6 +105,10 @@ export class Lobby {
   /** 서버에 광장을 열었다고 알렸다(접속자 목록을 받는 중) */
   private plazaSent = false;
   private tabBtns = new Map<Tab, HTMLButtonElement>();
+  /** 친구 탭에 넣고 있는 친구 코드 */
+  private friendInput = '';
+  /** '같이 하기': 방을 만든 뒤 이 친구를 부른다 */
+  private pendingInvite: { uid: string; at: number } | null = null;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -152,10 +162,15 @@ export class Lobby {
       ? { node: active, start: active.selectionStart, end: active.selectionEnd } : null;
     const room = this.host.state.room?.code ?? '';
     if (room !== this.chatRoom) { this.roomBox.clear(); this.chatRoom = room; }
+    if (this.pendingInvite && (room || Date.now() - this.pendingInvite.at > 8000)) {
+      if (room && this.host.state.room?.host) this.host.send({ t: 'invite', uid: this.pendingInvite.uid });
+      this.pendingInvite = null;
+    }
     if (this.tab === 'plaza') this.unread = 0;
     this.renderHead();
     this.renderNav();
-    const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.plazaTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
+    const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.plazaTab() : this.tab === 'friends' ? this.friendsTab()
+      : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.replaceChildren(content);
     this.body.scrollTop = scroll;
     for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
@@ -171,7 +186,7 @@ export class Lobby {
     for (const [id, b] of this.tabBtns) {
       b.classList.toggle('active', id === this.tab);
       const badge = b.querySelector('.tab-badge') as HTMLElement;
-      const n = id === 'plaza' ? this.unread : 0;
+      const n = id === 'plaza' ? this.unread : id === 'friends' ? this.friendRequests().length : 0;
       badge.textContent = n > 99 ? '99+' : String(n);
       badge.hidden = n === 0;
     }
@@ -216,6 +231,25 @@ export class Lobby {
       { label: '다음에', back: true },
       { label: '들어가기', primary: true, onClick: () => { this.tab = 'play'; this.host.send({ t: 'joinRoom', code: m.code }); } },
     ]);
+  }
+
+  /** 친구 목록이 바뀌었다(서버 friends) */
+  onFriends(): void {
+    if (this.tab === 'friends' || this.tab === 'plaza') this.render();
+    else this.renderNav();
+  }
+
+  /** 친구 소식: 로비를 보고 있을 때만 잠깐 띄운다(못 보면 친구 탭 숫자로 남는다) */
+  onFriendNote(m: Extract<ServerMsg, { t: 'friendNote' }>): void {
+    if (isBlocked(m.uid) || this.root.hidden) return;
+    if (m.kind === 'request') { sfx('turn'); toast(`${m.name}님이 친구 신청을 보냈어요`); }
+    else if (m.kind === 'accepted') toast(`${m.name}님이 친구 신청을 받았어요`);
+    else toast(`친구 ${m.name}님이 접속했어요`);
+  }
+
+  /** 받은 친구 신청(차단한 사람 것은 빼고) */
+  private friendRequests(): Friend[] {
+    return this.host.state.friends.filter((f) => f.rel === 'got' && !isBlocked(f.uid));
   }
 
   private get p(): Profile | null { return this.host.state.profile; }
@@ -373,13 +407,17 @@ export class Lobby {
       start.addEventListener('click', () => this.host.send({ t: 'startRoom' }));
       actions.append(start);
     }
+    const goTab = (tab: Tab) => { this.tab = tab; this.body.scrollTop = 0; this.render(); };
     const invite = el('button', { type: 'button', class: 'btn small' }, '광장에서 부르기');
-    invite.addEventListener('click', () => { this.tab = 'plaza'; this.body.scrollTop = 0; this.render(); });
+    invite.addEventListener('click', () => goTab('plaza'));
+    const callFriend = el('button', { type: 'button', class: 'btn small' }, '친구 부르기');
+    callFriend.addEventListener('click', () => goTab('friends'));
     const card = el('section', { class: 'card room' },
-      el('p', { class: 'muted' }, '친구에게 방 코드를 알려 주거나 광장에서 불러 보세요'),
+      el('p', { class: 'muted' }, '방 코드를 알려 주거나 친구·광장의 사람을 불러 보세요'),
       el('div', { class: 'room-code' }, room.code),
       el('p', { class: 'room-rule' }, `${mode.name} · ${boardName(room.board)}`), list, actions,
-      el('div', { class: 'row' }, room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'), el('div', { class: 'grow' }), invite));
+      room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'),
+      el('div', { class: 'row' }, el('div', { class: 'grow' }), callFriend, invite));
     this.roomBox.setEnabled(true);
     const chat = el('section', { class: 'card room-chat' }, el('h3', {}, '방 채팅'), this.roomBox.el);
     if (!room.host) return el('div', { class: 'room-box' }, card, chat);
@@ -421,9 +459,11 @@ export class Lobby {
     const me = this.host.state.uid;
     const inRoom = !!this.host.state.room;
     const strip = el('div', { class: 'user-strip' });
+    const friends = new Set(this.host.state.friends.filter((f) => f.rel === 'friend').map((f) => f.uid));
     for (const u of this.users) {
-      const b = el('button', { type: 'button', class: `user-chip s-${u.state}${u.uid === me ? ' me' : ''}${isBlocked(u.uid) ? ' blocked' : ''}` },
-        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, u.uid === me ? `나 · ${STATE_LABEL[u.state]}` : STATE_LABEL[u.state]));
+      const tag = u.uid === me ? '나 · ' : friends.has(u.uid) ? '친구 · ' : '';
+      const b = el('button', { type: 'button', class: `user-chip s-${u.state}${u.uid === me ? ' me' : ''}${friends.has(u.uid) ? ' friend' : ''}${isBlocked(u.uid) ? ' blocked' : ''}` },
+        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, `${tag}${STATE_LABEL[u.state]}`));
       b.addEventListener('click', () => this.showPerson(u));
       strip.append(b);
     }
@@ -431,7 +471,7 @@ export class Lobby {
     return el('div', { class: 'tab-plaza' },
       el('section', { class: 'card plaza-users' },
         el('div', { class: 'row' }, el('h3', {}, `접속 중 ${this.onlineCount}명`), el('div', { class: 'grow' }),
-          el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 전적·차단')),
+          el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 친구 신청·차단')),
         this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
       el('section', { class: 'card plaza-chat' }, el('h3', {}, '광장 채팅'), this.plazaBox.el,
         el('p', { class: 'muted' }, '판 밖에 있는 모든 사람에게 보입니다. 욕설·주소·전화번호는 가려지고, 저장되지 않습니다.')));
@@ -442,26 +482,52 @@ export class Lobby {
     return this.users.find((u) => u.uid === l.uid) ?? { uid: l.uid, name: l.name };
   }
 
-  /** 사람 보기: 전적, 방으로 부르기, 차단 */
+  /** 친구 목록의 한 줄 → 사람 보기 */
+  private personOfFriend(f: Friend): Person {
+    return { uid: f.uid, name: f.name, lead: f.lead, games: f.games, firsts: f.firsts, ...(f.state !== 'off' ? { state: f.state } : {}) };
+  }
+
+  /** 사람 보기: 전적, 친구 신청·수락·끊기, 방으로 부르기, 차단 */
   private showPerson(u: Person): void {
     const me = u.uid === this.host.state.uid;
     const blocked = isBlocked(u.uid);
-    const body = el('div', { class: 'person' },
-      u.lead ? portrait(u.lead, 64) : el('span'),
-      el('div', {}, el('b', {}, u.name),
-        u.games !== undefined ? el('p', {}, `${u.games}판 · 1등 ${u.firsts ?? 0}번`) : el('span'),
-        el('p', { class: 'muted' }, u.state ? `지금: ${STATE_LABEL[u.state]}` : '지금은 광장 목록에 없어요'),
-        blocked ? el('p', { class: 'notice' }, '차단한 사람입니다') : el('span')));
-    const actions: Parameters<typeof showModal>[2] = [{ label: '닫기', back: true }];
-    if (!me) {
-      actions.unshift(blocked
-        ? { label: '차단 풀기', onClick: () => { unblock(u.uid); this.blocksChanged(); toast(`${u.name}님 차단을 풀었습니다`); } }
-        : { label: '차단', danger: true, onClick: () => this.confirmBlock(u) });
-      if (this.host.state.room && u.state === 'lobby' && !blocked) {
-        actions.push({ label: '방으로 부르기', primary: true, onClick: () => this.host.send({ t: 'invite', uid: u.uid }) });
-      }
+    const fr = this.host.state.friends.find((f) => f.uid === u.uid);
+    const state = u.state ?? (fr?.rel === 'friend' && fr.state !== 'off' ? fr.state : undefined);
+    const relText = fr?.rel === 'friend' ? '친구' : fr?.rel === 'sent' ? '친구 신청을 보냈어요' : fr?.rel === 'got' ? '나에게 친구 신청을 보냈어요' : '';
+    const stateText = state ? `지금: ${STATE_LABEL[state]}` : fr?.rel === 'friend' ? '지금은 접속하지 않았어요' : '지금은 광장 목록에 없어요';
+    const btns = el('div', { class: 'person-actions' });
+    const body = el('div', {},
+      el('div', { class: 'person' },
+        u.lead ? portrait(u.lead, 64) : el('span'),
+        el('div', {}, el('b', {}, u.name),
+          u.games !== undefined ? el('p', {}, `${u.games}판 · 1등 ${u.firsts ?? 0}번`) : el('span'),
+          el('p', { class: 'muted' }, stateText),
+          relText ? el('p', { class: 'friend-rel' }, relText) : el('span'),
+          blocked ? el('p', { class: 'notice' }, '차단한 사람입니다') : el('span'))),
+      btns);
+    const close = showModal(me ? '나' : u.name, body, [{ label: '닫기', back: true }], { dismissable: true });
+    if (me) { btns.remove(); return; }
+    const add = (label: string, cls: string, fn: () => void) => {
+      const b = el('button', { type: 'button', class: `btn ${cls}` }, label);
+      b.addEventListener('click', () => { close(); fn(); });
+      btns.append(b);
+    };
+    if (this.host.state.room && state === 'lobby' && !blocked) add('방으로 부르기', 'primary', () => this.host.send({ t: 'invite', uid: u.uid }));
+    if (!blocked && this.online) {
+      if (!fr) add('친구 신청', 'primary', () => this.host.send({ t: 'friendAdd', uid: u.uid }));
+      else if (fr.rel === 'got') add('친구 수락', 'primary', () => this.host.send({ t: 'friendAccept', uid: u.uid }));
+      else if (fr.rel === 'sent') add('신청 취소', '', () => this.host.send({ t: 'friendRemove', uid: u.uid }));
+      else add('친구 끊기', '', () => this.confirmUnfriend(fr));
     }
-    showModal(me ? '나' : u.name, body, actions, { dismissable: true });
+    if (blocked) add('차단 풀기', '', () => { unblock(u.uid); this.blocksChanged(); toast(`${u.name}님 차단을 풀었습니다`); });
+    else add('차단', 'danger', () => this.confirmBlock(u));
+  }
+
+  private confirmUnfriend(f: { uid: string; name: string }): void {
+    showModal(`${f.name}님과 친구를 끊을까요?`, '서로의 친구 목록에서 빠집니다. 상대에게 따로 알리지 않습니다.', [
+      { label: '취소', back: true },
+      { label: '친구 끊기', danger: true, onClick: () => this.host.send({ t: 'friendRemove', uid: f.uid }) },
+    ]);
   }
 
   private confirmBlock(u: { uid: string; name: string }): void {
@@ -475,6 +541,114 @@ export class Lobby {
     this.plazaBox.refresh();
     this.roomBox.refresh();
     this.render();
+  }
+
+  // ── 친구 ──────────────────────────────────────────
+  private friendsTab(): HTMLElement {
+    const box = el('div', { class: 'tab-friends' });
+    const st = this.host.state;
+    if (!this.online) {
+      const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
+      retry.addEventListener('click', () => this.host.reconnect());
+      box.append(el('section', { class: 'card' }, el('p', { class: 'notice' }, '친구는 서버에 연결되어 있을 때 볼 수 있습니다.'), el('div', { class: 'row' }, retry)));
+      return box;
+    }
+    const all = st.friends;
+    const got = this.friendRequests();
+    const sent = all.filter((f) => f.rel === 'sent');
+    const friends = all.filter((f) => f.rel === 'friend')
+      .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+    // 친구 추가: 내 코드 알려 주기 / 친구 코드 넣기
+    const code = formatFriendCode(st.friendCode);
+    const copy = el('button', { type: 'button', class: 'btn small' }, '복사');
+    copy.addEventListener('click', () => {
+      const done = () => toast('친구 코드를 복사했어요');
+      const fail = () => toast('복사하지 못했어요. 코드를 직접 알려 주세요');
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(code).then(done, fail);
+      else fail();
+    });
+    const input = el('input', { class: 'code-input friend-input', maxlength: '9', placeholder: '친구 코드', autocapitalize: 'characters', autocomplete: 'off', value: this.friendInput });
+    input.addEventListener('input', () => { this.friendInput = input.value.toUpperCase().replace(/[^0-9A-Z-]/g, '').slice(0, 9); input.value = this.friendInput; });
+    const send = el('button', { type: 'button', class: 'btn' }, '신청');
+    const submit = () => {
+      const c = normalizeFriendCode(this.friendInput);
+      if (!c) { toast('친구 코드 8글자를 넣어 주세요'); return; }
+      if (c === st.friendCode) { toast('내 친구 코드예요. 친구의 코드를 넣어 주세요'); return; }
+      this.host.send({ t: 'friendAdd', code: c });
+      this.friendInput = '';
+      input.value = '';
+    };
+    send.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) submit(); });
+    box.append(el('section', { class: 'card friend-add' },
+      el('h3', {}, '친구 추가'),
+      el('div', { class: 'row' }, el('span', { class: 'muted' }, '내 친구 코드'), el('b', { class: 'friend-code' }, code || '받는 중…'), el('div', { class: 'grow' }), copy),
+      el('div', { class: 'row' }, input, send),
+      el('p', { class: 'muted' }, '친구에게 내 코드를 알려 주거나 친구의 코드를 넣으세요. 광장·방·판에서 이름을 눌러도 친구 신청을 할 수 있어요.')));
+
+    if (got.length) {
+      const list = el('div', { class: 'friend-list' });
+      for (const f of got) {
+        list.append(this.friendRow(f, `${f.games}판 · 1등 ${f.firsts}번`, [
+          ['거절', '', () => this.host.send({ t: 'friendRemove', uid: f.uid })],
+          ['수락', 'primary', () => this.host.send({ t: 'friendAccept', uid: f.uid })],
+        ]));
+      }
+      box.append(el('section', { class: 'card' }, el('h3', {}, `받은 친구 신청 ${got.length}`), list));
+    }
+
+    const on = friends.filter((f) => f.state !== 'off').length;
+    const list = el('div', { class: 'friend-list' });
+    for (const f of friends) {
+      const where = f.state === 'off' ? '접속 안 함' : f.state === 'room' && f.room ? `방 ${f.room}` : STATE_LABEL[f.state];
+      const act = this.friendAction(f);
+      list.append(this.friendRow(f, where, act ? [act] : []));
+    }
+    box.append(el('section', { class: 'card' },
+      el('div', { class: 'row' }, el('h3', {}, `친구 ${friends.length}/${FRIEND_MAX}`), el('div', { class: 'grow' }), friends.length ? el('small', { class: 'muted' }, `접속 중 ${on}명`) : el('span')),
+      friends.length ? list : el('p', { class: 'muted' }, '아직 친구가 없어요. 광장에서 이름을 눌러 친구 신청을 해 보세요.')));
+
+    if (sent.length) {
+      const sl = el('div', { class: 'friend-list' });
+      for (const f of sent) sl.append(this.friendRow(f, '답을 기다리는 중', [['취소', '', () => this.host.send({ t: 'friendRemove', uid: f.uid })]]));
+      box.append(el('section', { class: 'card' }, el('h3', {}, `보낸 신청 ${sent.length}`), sl));
+    }
+    return box;
+  }
+
+  /** 친구 한 줄: 얼굴·이름·상태와 버튼. 얼굴이나 이름을 누르면 사람 보기 */
+  private friendRow(f: Friend, sub: string, actions: [string, string, () => void][]): HTMLElement {
+    const who = el('button', { type: 'button', class: 'fr-who' }, portrait(f.lead, 40), el('div', { class: 'fr-info' }, el('b', {}, f.name), el('small', {}, sub)));
+    who.addEventListener('click', () => this.showPerson(this.personOfFriend(f)));
+    const acts = el('div', { class: 'fr-act' });
+    for (const [label, cls, fn] of actions) {
+      const b = el('button', { type: 'button', class: `btn small ${cls}` }, label);
+      b.addEventListener('click', fn);
+      acts.append(b);
+    }
+    return el('div', { class: `friend-row s-${f.rel === 'friend' ? f.state : 'off'}` }, who, acts);
+  }
+
+  /** 친구와 같이 하기: 내가 방에 있으면 부르기, 친구가 방에 있으면 들어가기, 둘 다 로비면 방을 만들고 부르기 */
+  private friendAction(f: Friend): [string, string, () => void] | null {
+    const st = this.host.state;
+    if (st.queue) return null;
+    if (st.room) {
+      return f.state === 'lobby' ? ['부르기', 'primary', () => this.host.send({ t: 'invite', uid: f.uid })] : null;
+    }
+    if (f.state === 'room' && f.room) {
+      const code = f.room;
+      return ['방 들어가기', 'primary', () => { this.tab = 'play'; this.host.send({ t: 'joinRoom', code }); }];
+    }
+    if (f.state === 'lobby') {
+      return ['같이 하기', 'primary', () => {
+        this.pendingInvite = { uid: f.uid, at: Date.now() };
+        this.tab = 'play';
+        this.host.send({ t: 'createRoom', mode: this.mode });
+      }];
+    }
+    return null;
   }
 
   // ── 캐릭터 ────────────────────────────────────────
