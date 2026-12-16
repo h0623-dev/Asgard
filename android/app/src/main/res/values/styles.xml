@@ -16,7 +16,9 @@
     </style>
 
 
+    <!-- 앱 시작 화면. 안드로이드 12 이상은 이 바탕색에 앱 아이콘, 11 이하는 splash.png -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="android:background">@drawable/splash</item>
     </style>
 </resources>

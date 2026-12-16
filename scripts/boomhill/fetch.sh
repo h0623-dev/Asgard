@@ -29,6 +29,8 @@ python3 -I "$ROOT/scripts/boomhill/build_assets.py" list-paths > "$CACHE/bnb-pat
 git -C "$CACHE/bnb" sparse-checkout set --no-cone --stdin < "$CACHE/bnb-paths.txt"
 
 python3 -I "$ROOT/scripts/boomhill/build_assets.py" build "$CACHE/hub" "$CACHE/bnb" "$ROOT/public/boomhill"
+# 앱 아이콘·스플래시(android/app/src/art/res)와 Play 스토어 아이콘(assets/store)
+python3 -I "$ROOT/scripts/boomhill/build_assets.py" app-art "$ROOT/public/boomhill" "$ROOT/android/app/src/art/res" "$ROOT/assets/store"
 
 RAW="$ROOT/assets/ip/raw/boomhill"
 rm -rf "$RAW" && mkdir -p "$RAW"
@@ -36,7 +38,7 @@ cp -R "$CACHE/hub/lore/md" "$RAW/lore"
 cp -R "$CACHE/hub/sample-kit" "$RAW/sample-kit"
 cp -R "$CACHE/hub/docs" "$RAW/docs"
 cp "$CACHE/hub/LICENSE" "$CACHE/hub/NOTICE" "$CACHE/hub/README.md" "$RAW/"
-echo "완료: public/boomhill/, assets/ip/raw/boomhill/"
+echo "완료: public/boomhill/, assets/ip/raw/boomhill/, android/app/src/art/res/, assets/store/"
 
 # NEXON REPLAY BI(게임 시작 화면 필수 표기). 실패해도 나머지 에셋은 그대로 쓴다.
 bash "$ROOT/scripts/boomhill/fetch_bi.sh" || true

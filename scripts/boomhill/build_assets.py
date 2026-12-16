@@ -5,6 +5,8 @@
 usage:
   python3 -I build_assets.py list-paths                    # BnB 저장소 sparse-checkout 경로 출력
   python3 -I build_assets.py build <hub_dir> <bnb_dir> <out_dir>
+  python3 -I build_assets.py app-art <art_dir> <android_res_dir> <store_dir>
+      # build 결과(art_dir = public/boomhill)로 앱 아이콘·스플래시와 스토어 아이콘을 만든다
 """
 import json
 import os
@@ -526,11 +528,169 @@ def build(hub_dir, bnb_dir, out_dir):
           f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]})')
 
 
+# ── 앱 아이콘·스플래시 ──────────────────────────────────────────────
+# 잔디 위에서 만세하는 다오와 양옆 주사위 두 개(타이틀 로고와 같은 빨강 5·남색 6).
+# 주사위는 이 게임에서 새로 그린 것이고, 붐힐 그림은 캐릭터와 잔디 타일만 쓴다.
+# 안드로이드 적응형 아이콘은 108dp 판에 가운데 72dp 가 보이고, 런처에 따라 지름 66dp 원으로 잘린다.
+ICON_DP = 16                  # 작업용 원본: 1dp = 16px (108dp = 1728px)
+ICON_DENSITY = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
+SPLASH_SIZES = {               # Capacitor 기본 splash.png 와 같은 크기(이 크기들이 모두 덮여야 기본 그림이 안 보임)
+    'drawable': (480, 320),
+    'drawable-land-mdpi': (480, 320), 'drawable-land-hdpi': (800, 480), 'drawable-land-xhdpi': (1280, 720),
+    'drawable-land-xxhdpi': (1600, 960), 'drawable-land-xxxhdpi': (1920, 1280),
+    'drawable-port-mdpi': (320, 480), 'drawable-port-hdpi': (480, 800), 'drawable-port-xhdpi': (720, 1280),
+    'drawable-port-xxhdpi': (960, 1600), 'drawable-port-xxxhdpi': (1280, 1920),
+}
+SPLASH_BG = (0, 0, 0, 255)     # 웹 시작 화면(BI)과 같은 검정. android res values/splash.xml 과 맞춘다
+DIE_RED, DIE_NAVY = (232, 67, 58, 255), (29, 43, 100, 255)
+ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+"""
+
+
+def icon_layers(art_dir, Image, ImageDraw, ImageFilter):
+    """(배경, 앞 그림) 두 장. 둘 다 108dp 판(1728px)"""
+    dp = ICON_DP
+    size, c = 108 * dp, 54 * dp
+    with open(os.path.join(art_dir, 'kit.json'), encoding='utf-8') as f:
+        kit = json.load(f)
+    with open(os.path.join(art_dir, 'map.json'), encoding='utf-8') as f:
+        atlas = json.load(f)
+    map_img = Image.open(os.path.join(art_dir, 'map.png')).convert('RGBA')
+
+    def up(im, k):
+        return im.resize((im.width * k, im.height * k), Image.NEAREST)
+
+    def tile(name):
+        fr = atlas['frames'][f'{name}:0']['frame']
+        return map_img.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
+
+    def character(cid, i):
+        m = kit['characters'][cid]
+        fw, fh, cols = m['frame_w'], m['frame_h'], m['columns']
+        box = ((i % cols) * fw, (i // cols) * fh, (i % cols) * fw + fw, (i // cols) * fh + fh)
+        frame = Image.open(os.path.join(art_dir, 'kit', m['file'])).convert('RGBA').crop(box)
+        tint = kit['char_color'].get(cid)
+        if tint:
+            mask = Image.open(os.path.join(art_dir, 'kit', m['team'])).convert('L').crop(box)
+            px, mk = frame.load(), mask.load()
+            for y in range(frame.height):
+                for x in range(frame.width):
+                    px[x, y] = team_color(px[x, y], mk[x, y], tint)
+        return frame.crop(frame.getbbox())
+
+    def die(side, pips, color, tilt):
+        ss = 4  # 4배로 그려 줄여서 가장자리를 부드럽게
+        s, o = side * ss, 20 * ss
+        im = Image.new('RGBA', (s + 2 * o, s + 2 * o), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        r, line = s * 0.2, s * 0.075
+        d.rounded_rectangle((o, o + s * 0.09, o + s, o + s * 1.09), r, fill=DIE_NAVY)  # 아래 두께
+        d.rounded_rectangle((o, o, o + s, o + s), r, fill=DIE_NAVY)
+        d.rounded_rectangle((o + line, o + line, o + s - line, o + s - line), r - line, fill=(222, 230, 245, 255))
+        d.rounded_rectangle((o + line, o + line, o + s - line, o + s * 0.8), r - line, fill=(255, 255, 255, 255))
+        spots = {5: [(.27, .27), (.73, .27), (.5, .5), (.27, .73), (.73, .73)],
+                 6: [(.28, .24), (.72, .24), (.28, .5), (.72, .5), (.28, .76), (.72, .76)]}[pips]
+        pr = s * 0.095
+        for x, y in spots:
+            d.ellipse((o + s * x - pr, o + s * y - pr, o + s * x + pr, o + s * y + pr), fill=color)
+        im = im.rotate(tilt, Image.BICUBIC, expand=True)
+        return im.resize((im.width // ss, im.height // ss), Image.LANCZOS)
+
+    def centered(dst, im, cx, cy):
+        dst.alpha_composite(im, (int(cx - im.width / 2), int(cy - im.height / 2)))
+
+    # 배경: 잔디 체크, 가운데 밝은 빛, 가장자리 살짝 어둡게
+    bg = Image.new('RGBA', (size, size), (0, 0, 0, 255))
+    k = 8
+    t = 40 * k
+    grass = [up(tile('grass0'), k), up(tile('grass1'), k)]
+    o = (size - t * 6) // 2 + t // 2
+    for j in range(-1, 7):
+        for i in range(-1, 7):
+            bg.alpha_composite(grass[(i + j) % 2], (o + i * t, o + j * t))
+    glow = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse((c - 40 * dp, c - 44 * dp, c + 40 * dp, c + 36 * dp), fill=(255, 250, 200, 120))
+    bg.alpha_composite(glow.filter(ImageFilter.GaussianBlur(12 * dp)))
+    edge = Image.new('RGBA', (size, size), (0, 30, 0, 90))
+    ImageDraw.Draw(edge).ellipse((c - 52 * dp, c - 52 * dp, c + 52 * dp, c + 52 * dp), fill=(0, 0, 0, 0))
+    bg.alpha_composite(edge.filter(ImageFilter.GaussianBlur(10 * dp)))
+
+    # 앞 그림: 주사위 두 개, 그 앞에서 만세하는 다오(제 색 파랑)와 발밑 그림자
+    fg = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    centered(fg, die(21 * dp, 5, DIE_RED, 16), c - 18 * dp, c - 6 * dp)
+    centered(fg, die(21 * dp, 6, DIE_NAVY, -13), c + 18 * dp, c - 8 * dp)
+    sw, sh = 26 * dp, 7 * dp
+    shadow = Image.new('RGBA', (sw * 2, sh * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).ellipse((sw // 2, sh // 2, sw * 3 // 2, sh * 3 // 2), fill=(10, 40, 10, 90))
+    centered(fg, shadow.filter(ImageFilter.GaussianBlur(sh // 5)), c, c + 25 * dp)
+    hero = up(character('dao', 40), 11)  # 40: 만세(hurrah) 마지막 프레임, 두 팔을 번쩍
+    fg.alpha_composite(hero, (c - hero.width // 2, c + 26 * dp - hero.height))
+    return bg, fg
+
+
+def build_app_art(art_dir, res_dir, store_dir):
+    from PIL import Image, ImageDraw, ImageFilter
+    bg, fg = icon_layers(art_dir, Image, ImageDraw, ImageFilter)
+    dp = ICON_DP
+    full = bg.copy()
+    full.alpha_composite(fg)
+    inner = full.crop((18 * dp, 18 * dp, 90 * dp, 90 * dp))  # 실제로 보이는 가운데 72dp
+
+    def masked(im, side, round_):
+        out = im.resize((side, side), Image.LANCZOS)
+        ss = 4
+        m = Image.new('L', (side * ss, side * ss), 0)
+        if round_:
+            ImageDraw.Draw(m).ellipse((0, 0, side * ss - 1, side * ss - 1), fill=255)
+        else:
+            ImageDraw.Draw(m).rounded_rectangle((0, 0, side * ss - 1, side * ss - 1), side * ss * 0.18, fill=255)
+        res = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+        res.paste(out, (0, 0), m.resize((side, side), Image.LANCZOS))
+        return res
+
+    # 예전에 만든 파일이 섞이지 않게 비우고 시작(생성물 폴더)
+    shutil.rmtree(res_dir, ignore_errors=True)
+    for name, scale in ICON_DENSITY.items():
+        d = os.path.join(res_dir, f'mipmap-{name}')
+        os.makedirs(d, exist_ok=True)
+        layer = round(108 * scale)
+        bg.convert('RGB').resize((layer, layer), Image.LANCZOS).save(os.path.join(d, 'ic_launcher_background.png'), optimize=True)
+        fg.resize((layer, layer), Image.LANCZOS).save(os.path.join(d, 'ic_launcher_foreground.png'), optimize=True)
+        legacy = round(48 * scale)  # 안드로이드 7 이하용(이 앱은 minSdk 26 이라 거의 안 쓰지만 기본 그림이 남지 않게)
+        masked(inner, legacy, False).save(os.path.join(d, 'ic_launcher.png'), optimize=True)
+        masked(inner, legacy, True).save(os.path.join(d, 'ic_launcher_round.png'), optimize=True)
+    d = os.path.join(res_dir, 'mipmap-anydpi-v26')
+    os.makedirs(d, exist_ok=True)
+    for name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
+        with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+            f.write(ADAPTIVE_XML)
+
+    # 안드로이드 11 이하 시작 화면(splash.png): 검정 바탕 가운데 둥근 아이콘.
+    # 안드로이드 12 이상은 시스템이 같은 검정 바탕에 앱 아이콘을 띄운다(values/splash.xml)
+    for folder, (w, h) in SPLASH_SIZES.items():
+        os.makedirs(os.path.join(res_dir, folder), exist_ok=True)
+        im = Image.new('RGBA', (w, h), SPLASH_BG)
+        side = round(min(w, h) * 0.3)
+        im.alpha_composite(masked(inner, side, False), ((w - side) // 2, (h - side) // 2))
+        im.convert('RGB').save(os.path.join(res_dir, folder, 'splash.png'), optimize=True)
+
+    # Play 스토어 아이콘(512×512, 모서리는 Play 가 둥글게 자른다)
+    os.makedirs(store_dir, exist_ok=True)
+    inner.convert('RGB').resize((512, 512), Image.LANCZOS).save(os.path.join(store_dir, 'icon-512.png'), optimize=True)
+    print(f'ok: app icons {len(ICON_DENSITY)} densities, splash {len(SPLASH_SIZES)}, store icon -> {res_dir}, {store_dir}')
+
+
 if __name__ == '__main__':
     if len(sys.argv) >= 2 and sys.argv[1] == 'list-paths':
         list_paths()
     elif len(sys.argv) == 5 and sys.argv[1] == 'build':
         build(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif len(sys.argv) == 5 and sys.argv[1] == 'app-art':
+        build_app_art(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         print(__doc__)
         sys.exit(2)

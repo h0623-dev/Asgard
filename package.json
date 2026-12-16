@@ -13,6 +13,7 @@
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
     "assets": "bash scripts/boomhill/fetch.sh",
+    "assets:app": "python3 -I scripts/boomhill/build_assets.py app-art public/boomhill android/app/src/art/res assets/store",
     "server": "node server/main.ts",
     "dev:all": "node server/main.ts & vite"
   },

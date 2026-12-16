@@ -23,7 +23,7 @@ Node **24 이상**이 필요합니다(Capacitor 9, 서버의 `node:sqlite`). 에
 
 ```bash
 npm install
-npm run assets     # 붐힐 그림을 받아 public/boomhill/ 생성 (git 제외)
+npm run assets     # 붐힐 그림을 받아 public/boomhill/, 앱 아이콘·스플래시, 스토어 아이콘 생성 (모두 git 제외)
 npm run server     # 게임 서버 ws://localhost:8787/ws (DB: ./data/game.db, git 제외)
 npm run dev        # 다른 터미널에서. http://localhost:5173 (개발자도구 모바일 뷰 권장)
 npm test           # 규칙·밸런스·성장·서버 테스트

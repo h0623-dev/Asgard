@@ -22,6 +22,12 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // 붐힐 그림으로 만든 앱 아이콘·스플래시(npm run assets 가 src/art/res 에 만듦).
+    // 에셋 재배포 금지라 git 에 올리지 않는다. 있으면 main 의 기본 그림 대신 쓰이고, 없으면 기본 그림으로 빌드된다.
+    sourceSets {
+        debug.res.srcDir 'src/art/res'
+        release.res.srcDir 'src/art/res'
+    }
     buildTypes {
         release {
             minifyEnabled true

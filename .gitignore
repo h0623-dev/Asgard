@@ -21,3 +21,6 @@ public/bi/
 .cache/
 __pycache__/
 data/
+# 붐힐 그림으로 만든 앱 아이콘·스플래시와 스토어 그림(npm run assets 가 만듦, 재배포 금지라 올리지 않음)
+android/app/src/art/
+assets/store/
