@@ -1,4 +1,4 @@
-package com.example.boomhillballoon;
+package com.steey.dice;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

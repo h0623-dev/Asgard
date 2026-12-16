@@ -1,4 +1,4 @@
-package com.example.boomhillballoon;
+package com.steey.dice;
 
 import android.app.Activity;
 import android.content.Context;

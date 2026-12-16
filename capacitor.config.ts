@@ -1,9 +1,9 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-// TODO(출시 전 필수): appId는 플레이스토어 등록 후 절대 바꿀 수 없다.
-// 본인 소유 도메인 기반의 고유 패키지명으로 교체할 것 (com.example.* 은 업로드 거부됨).
+// appId(패키지명)는 플레이스토어에 올린 뒤에는 절대 바꿀 수 없다. 회사의 다른 게임과 같은 규칙(com.회사.게임)으로 정함(2026-12-16).
+// Google Play 게임즈 로그인 설정(Play Console 의 Android 사용자 인증 정보)도 이 이름에 묶인다.
 const config: CapacitorConfig = {
-  appId: 'com.example.boomhillballoon',
+  appId: 'com.steey.dice',
   appName: 'BNB 주사위를 굴려라',
   webDir: 'dist',
   android: { backgroundColor: '#0f1420' },
