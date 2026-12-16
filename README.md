@@ -34,6 +34,7 @@ npm run build      # 타입 검사 + 프로덕션 빌드(dist/)
 - 주소창 옵션(개발용): `?skipboot` 시작 화면 건너뛰기(개발 서버만), `?server=ws://...` 서버 바꾸기, `?offline` 서버에 붙지 않기, `?noart` 에셋 없는 화면 보기, `?debug` 콘솔에서 `__app`, `__game`.
 - 출시 빌드는 서버 주소를 넣어 빌드합니다: `VITE_SERVER_URL=wss://도메인/ws npm run build` (안드로이드는 `ws://`를 막습니다).
 - 서버 배포(VPS + Docker + HTTPS, 백업·복구): [docs/04_서버_배포.md](docs/04_서버_배포.md). DB 백업만: `npm run backup`.
+- 스토어 등록 글·데이터 보안 답 초안: [docs/05_스토어_등록정보.md](docs/05_스토어_등록정보.md). 개인정보처리방침·계정 삭제 안내 페이지는 `deploy/site/`(게임 서버가 `/privacy`, `/delete-account`로 보여 줌).
 
 ### 안드로이드
 ```bash
