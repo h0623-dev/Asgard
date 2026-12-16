@@ -12,7 +12,8 @@ export type { Profile };
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
  *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
- *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta 를 더했다.
+ *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
+ *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch' 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -31,8 +32,12 @@ export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 
  * seat 은 판 채팅에서 보낸 자리
  */
 export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean }
-/** 접속한 사람의 지금 상태 */
-export type UserState = 'lobby' | 'room' | 'queue' | 'match';
+/** 접속한 사람의 지금 상태(watch: 다른 판 관전 중) */
+export type UserState = 'lobby' | 'room' | 'queue' | 'match' | 'watch';
+/** 관전할 수 있는 지금 하는 판(광장 목록). 연습 판은 넣지 않는다 */
+export interface LiveMatch { id: string; kind: MatchKind; mode: ModeId; board: BoardId; players: { name: string; lead: CharId; bot: boolean }[]; watchers: number }
+/** 한 판을 관전할 수 있는 사람 수 */
+export const WATCH_MAX = 20;
 /** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터. points: 이번 시즌 랭크 점수(랭크전을 했을 때만) */
 export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number; points?: number }
 /** 랭킹 한 줄(src/shared/ranking.ts). wins: 개인전 1등·팀전 이김 */
@@ -96,7 +101,11 @@ export type ClientMsg =
   /** 받은 신청 거절 / 보낸 신청 취소 / 친구 끊기 */
   | { t: 'friendRemove'; uid: string }
   /** 이번 시즌 랭킹 보기 */
-  | { t: 'ranking' };
+  | { t: 'ranking' }
+  /** 관전 시작: 그 사람(공개 번호 uid)이 하는 판, 또는 광장 목록의 판(match) */
+  | { t: 'watch'; uid?: string; match?: string }
+  /** 관전 그만두기 */
+  | { t: 'unwatch' };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
@@ -113,7 +122,8 @@ export type ServerMsg =
   | { t: 'error'; message: string }
   | { t: 'queue'; mode: ModeId; waiting: number; need: number; seconds: number }
   | { t: 'room'; code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number }
-  | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean }
+  /** watch: 관전(seat 은 -1, 카드는 모두 가려진다). watchers: 지금 관전하는 사람 수 */
+  | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean; watch?: boolean; watchers?: number }
   | { t: 'events'; events: GameEvent[]; state: GameView; timeLeft: number }
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }
@@ -124,7 +134,7 @@ export type ServerMsg =
   | { t: 'deleted' }
   | { t: 'chat'; line: ChatLine }
   /** 광장 접속자 목록(online: 모두 몇 명인지). history 는 광장을 열 때만 */
-  | { t: 'plaza'; online: number; users: OnlineUser[]; history?: ChatLine[] }
+  | { t: 'plaza'; online: number; users: OnlineUser[]; history?: ChatLine[]; matches?: LiveMatch[] }
   /** 다른 사람이 방으로 불렀다 */
   | { t: 'invite'; from: string; uid: string; code: string; mode: ModeId }
   /** 알림 한 줄(초대를 보냈음 등). 앱은 잠깐 띄운다 */
@@ -137,6 +147,10 @@ export type ServerMsg =
   | { t: 'ranking'; season: string; top: RankRow[]; me: { rank: number; points: number } | null }
   /** 지난 시즌이 끝났다: 등급 보상 코인을 받았다(접속할 때 한 번) */
   | { t: 'season'; ended: SeasonRecord }
+  /** 관전하던 판이 끝났다(ranking: 순위 자리 번호) */
+  | { t: 'watchEnd'; ranking: number[] }
+  /** 판을 관전하는 사람 수가 바뀌었다(판 사람과 관전하는 사람 모두에게) */
+  | { t: 'watchers'; n: number }
   /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
   | { t: 'update' };
 

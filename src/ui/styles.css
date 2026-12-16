@@ -564,3 +564,19 @@ a.btn { color: inherit; text-decoration: none; }
 .rank-note { text-align: center; margin-top: 8px; }
 .season-end { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 .season-end p { margin: 0; }
+
+/* ── 관전 ── */
+.m-side.watch { --c: #3f6fcf; }
+.m-watchers { flex: none; font-size: 11px; font-weight: 800; color: #cfe0ff; background: color-mix(in srgb, var(--accent) 28%, var(--card)); border-radius: 8px; padding: 2px 7px; white-space: nowrap; }
+.m-watchers[hidden] { display: none; }
+.watch-note { flex: 1; text-align: center; }
+.user-chip.s-watch { opacity: .72; }
+.friend-row.s-watch .fr-info small { color: #8fb6ff; }
+.live-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.live-row { display: flex; flex-direction: column; gap: 6px; background: var(--card2); border-radius: 10px; padding: 8px; }
+.live-head { display: flex; align-items: center; gap: 8px; }
+.live-head b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-faces { display: flex; gap: 6px; flex-wrap: wrap; }
+.live-face { display: flex; align-items: center; gap: 4px; background: var(--card); border-radius: 8px; padding: 2px 6px 2px 2px; max-width: 48%; }
+.live-face small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-face.bot { opacity: .7; }

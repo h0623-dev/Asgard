@@ -43,7 +43,7 @@ export interface MatchHost {
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
 type EventsMsg = Extract<ServerMsg, { t: 'events' }>;
 type ResultMsg = Extract<ServerMsg, { t: 'result' }>;
-type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg };
+type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg } | { t: 'watchEnd'; ranking: number[] };
 
 const PUSH_TEXT = { banana: '바나나에 미끄러졌다!', lose: '밀려났다!', fate: '운명에 밀려났다!' } as const;
 const FATE_TEXT = { lucky: '같은 수! 카드 2장', back3: '3칸 뒤로…', back6: '6칸 뒤로…', start: '출발점으로!' } as const;
@@ -55,8 +55,14 @@ export class MatchView {
   readonly local: boolean;
   private readonly host: MatchHost;
   private readonly root: HTMLElement;
+  /** 내 자리(관전이면 -1) */
   private readonly seat: number;
   private readonly practice: boolean;
+  /** 관전(남의 판을 보기만 한다: 조작·카드·판 채팅 없음) */
+  readonly watching: boolean;
+  /** 이 판을 관전하는 사람 수 */
+  private watchers: number;
+  private watchEl!: HTMLElement;
   private seats: SeatInfo[];
   /** 자리마다 색 번호(theme.ts SEAT_CSS·SEAT_COLORS): 개인전은 자리 번호, 팀전은 편(0 빨강, 1 파랑) */
   private readonly tint: number[];
@@ -113,6 +119,8 @@ export class MatchView {
     this.seat = start.seat;
     this.seats = start.seats;
     this.practice = start.practice;
+    this.watching = start.watch === true;
+    this.watchers = start.watchers ?? 0;
     this.view = structuredClone(start.state);
     this.final = start.state;
     this.deadline = Date.now() + start.timeLeft;
@@ -159,6 +167,23 @@ export class MatchView {
     void this.pump();
   }
 
+  /** 관전하던 판이 끝났다 */
+  onWatchEnd(ranking: number[]): void {
+    this.queue.push({ t: 'watchEnd', ranking });
+    void this.pump();
+  }
+
+  /** 관전하는 사람 수 */
+  onWatchers(n: number): void {
+    this.watchers = n;
+    this.paintWatchers();
+  }
+
+  private paintWatchers(): void {
+    setText(this.watchEl, this.watchers > 0 ? `관전 ${this.watchers}` : '');
+    this.watchEl.hidden = this.watchers === 0;
+  }
+
   /** 다시 접속했을 때: 연출 없이 서버 상태로 맞춘다 */
   resume(m: StartMsg): void {
     this.queue = [];
@@ -167,6 +192,8 @@ export class MatchView {
     this.final = m.state;
     this.deadline = Date.now() + m.timeLeft;
     this.awaiting = false;
+    this.watchers = m.watchers ?? 0;
+    this.paintWatchers();
     this.closeStage();
     this.scene?.sync(m.state);
     this.renderAll();
@@ -275,7 +302,7 @@ export class MatchView {
     this.roundEl = el('div', { class: 'm-round' });
     this.weatherEl = el('div', { class: 'm-weather' });
     // 다른 사람이 있는 온라인 판: 채팅 창(이모트 포함). 혼자 하는 연습: 이모트만
-    const chatOn = !this.local && this.seats.some((x) => x.seat !== this.seat && !x.bot);
+    const chatOn = !this.local && !this.watching && this.seats.some((x) => x.seat !== this.seat && !x.bot);
     const emoteBtn = el('button', { type: 'button', class: 'btn small m-chatbtn' }, chatOn ? '채팅' : '이모트', el('i', { class: 'tab-badge' }));
     if (chatOn) {
       this.chatBtn = emoteBtn;
@@ -283,11 +310,15 @@ export class MatchView {
     } else emoteBtn.addEventListener('click', () => this.openEmotes());
     const soundBtn = el('button', { type: 'button', class: 'btn small' }, '소리');
     soundBtn.addEventListener('click', () => showModal('소리', soundToggles(), [{ label: '닫기', primary: true }], { dismissable: true }));
-    const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, '나가기');
+    const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, this.watching ? '관전 끝' : '나가기');
     leaveBtn.addEventListener('click', () => this.confirmLeave());
     const mySide = this.final.players[this.seat]?.side ?? 0;
-    const sideTag = this.team ? el('div', { class: 'm-side', style: `--c:${SEAT_CSS[mySide]}` }, SIDE_NAMES[mySide]) : el('span');
-    const head = el('div', { class: 'm-head' }, this.roundEl, sideTag, this.weatherEl, el('div', { class: 'grow' }), soundBtn, emoteBtn, leaveBtn);
+    const sideTag = this.watching ? el('div', { class: 'm-side watch' }, '관전 중')
+      : this.team ? el('div', { class: 'm-side', style: `--c:${SEAT_CSS[mySide]}` }, SIDE_NAMES[mySide]) : el('span');
+    this.watchEl = el('div', { class: 'm-watchers', title: '이 판을 관전하는 사람 수' });
+    this.paintWatchers();
+    const head = el('div', { class: 'm-head' }, this.roundEl, sideTag, this.weatherEl, this.watchEl, el('div', { class: 'grow' }), soundBtn,
+      this.watching ? el('span') : emoteBtn, leaveBtn);
 
     // 팀전은 편끼리 모아 보여 준다(자리 번호는 편이 번갈아 있다)
     const players = el('div', { class: `m-players n${this.seats.length}${this.team ? ' teams' : ''}` });
@@ -418,6 +449,7 @@ export class MatchView {
   }
 
   private renderControls(): void {
+    if (this.watching) { this.renderWatchControls(); return; }
     const f = this.final;
     const mine = this.canAct();
     const me = this.me();
@@ -468,6 +500,16 @@ export class MatchView {
     }
     this.updateTimer();
     if (this.popKey) this.reopenPop();
+  }
+
+  /** 관전: 카드·기술 대신 안내, 행동 칸에는 누구 차례인지 */
+  private renderWatchControls(): void {
+    const f = this.final;
+    this.hand.replaceChildren(el('div', { class: 'hand-empty watch-note' }, '관전 중 · 카드와 전투 준비는 보이지 않아요'));
+    this.skills.replaceChildren();
+    this.prompt.hidden = true;
+    this.action.replaceChildren(this.ended || f.phase === 'ended' ? el('div', { class: 'wait-text' }, '경기 끝') : this.waitText());
+    this.updateTimer();
   }
 
   private waitText(): HTMLElement {
@@ -661,6 +703,7 @@ export class MatchView {
     while (this.queue.length && !this.destroyed) {
       const job = this.queue.shift()!;
       if (job.t === 'result') { await this.showResult(job.msg); continue; }
+      if (job.t === 'watchEnd') { await this.showWatchEnd(job.ranking); continue; }
       // 뒤처졌거나 화면이 꺼져 있으면 연출을 건너뛴다
       const skip = document.hidden || this.queue.filter((j) => j.t === 'events').length >= 2;
       const speed = this.queue.length ? 1.6 : 1;
@@ -979,6 +1022,7 @@ export class MatchView {
 
   private confirmLeave(): void {
     if (this.ended) { this.host.endMatch(); return; }
+    if (this.watching) { this.host.send({ t: 'unwatch' }); this.host.endMatch(); return; }
     showModal('판에서 나갈까요?', '나가면 이번 판 보상을 받지 못하고, 남은 판은 AI가 대신 둡니다.', [
       { label: '계속하기', primary: true, back: true },
       { label: '나가기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
@@ -991,21 +1035,7 @@ export class MatchView {
     await wait(300);
     sfx(m.place === 1 ? 'goal' : 'lose');
     const f = this.final;
-    const b = BOARDS[f.board];
-    const rows = el('div', { class: 'result-list' });
-    const winSide = f.players[m.ranking[0]]?.side;
-    m.ranking.forEach((seat, i) => {
-      const p = f.players[seat];
-      const s = this.seats[seat];
-      const tint = this.tint[seat];
-      // 팀전은 편마다 줄을 나눈다(순위는 이긴 편이 먼저)
-      if (this.team && (i === 0 || f.players[m.ranking[i - 1]].side !== p.side)) {
-        rows.append(el('div', { class: 'rr-side', style: `--c:${SEAT_CSS[tint]}` }, `${SIDE_NAMES[p.side]} · ${p.side === winSide ? '승리' : '패배'}`));
-      }
-      rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[tint]}` },
-        el('b', { class: 'rr-place' }, this.team ? '' : PLACE_LABEL[i]), portrait(s.team[0].id, 32, '', tint),
-        el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`)));
-    });
+    const rows = this.resultRows(m.ranking);
     const st = f.players[this.seat].stats;
     const base = this.team ? `${m.place === 1 ? '승리' : '패배'} ${m.place === 1 ? TEAM_COINS.win : TEAM_COINS.lose}` : `순위 ${PLACE_COINS[m.place - 1] ?? 0}`;
     const reward = this.local
@@ -1032,9 +1062,47 @@ export class MatchView {
       [{ label: '로비로', primary: true, back: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
   }
 
+  /** 순위 줄들(팀전은 편마다 나눈다) */
+  private resultRows(ranking: number[]): HTMLElement {
+    const f = this.final;
+    const b = BOARDS[f.board];
+    const rows = el('div', { class: 'result-list' });
+    const winSide = f.players[ranking[0]]?.side;
+    ranking.forEach((seat, i) => {
+      const p = f.players[seat];
+      const s = this.seats[seat];
+      const tint = this.tint[seat];
+      // 팀전은 편마다 줄을 나눈다(순위는 이긴 편이 먼저)
+      if (this.team && (i === 0 || f.players[ranking[i - 1]].side !== p.side)) {
+        rows.append(el('div', { class: 'rr-side', style: `--c:${SEAT_CSS[tint]}` }, `${SIDE_NAMES[p.side]} · ${p.side === winSide ? '승리' : '패배'}`));
+      }
+      rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[tint]}` },
+        el('b', { class: 'rr-place' }, this.team ? '' : PLACE_LABEL[i]), portrait(s.team[0].id, 32, '', tint),
+        el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`)));
+    });
+    return rows;
+  }
+
+  /** 관전하던 판이 끝남: 순위만(보상 없음) */
+  private async showWatchEnd(ranking: number[]): Promise<void> {
+    this.ended = true;
+    this.renderControls();
+    await wait(300);
+    sfx('goal');
+    const f = this.final;
+    const first = ranking[0];
+    const title = this.team ? `${SIDE_NAMES[f.players[first]?.side ?? 0]} 승리!` : `${this.name(first)} 1등!`;
+    const body = el('div', {}, this.resultRows(ranking), el('p', { class: 'muted rank-note' }, '관전한 판이 끝났어요'));
+    showModal(title, body, [{ label: '로비로', primary: true, back: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
+  }
+
   /** 판이 열릴 때: 판 이름과 판 방식(팀전이면 내 편) */
   private introBanner(): void {
     const f = this.final;
+    if (this.watching) {
+      setTimeout(() => { if (!this.destroyed) this.banner(`관전 · ${BOARDS[f.board].name} · ${MODES[f.mode].name}`, 2000); }, 400);
+      return;
+    }
     if (f.round > 1 || f.players.some((p) => p.tile !== 0)) return;
     const mode = MODES[f.mode];
     const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';

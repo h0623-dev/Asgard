@@ -19,7 +19,7 @@ import { KIND_NAMES, RANK_PLACE, RANK_START, RANK_TEAM, TIERS, seasonEnd, season
 import { hasBadWord } from '../shared/chat.ts';
 import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
-  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RoomMember, type ServerMsg, type UserState,
+  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type LiveMatch, type OnlineUser, type RankRow, type RoomMember, type ServerMsg, type UserState,
 } from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
@@ -77,9 +77,9 @@ type Tab = 'play' | 'plaza' | 'friends' | 'rank' | 'chars' | 'summon' | 'info';
 const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['friends', '친구'], ['rank', '랭킹'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
 /** 랭킹 탭을 열 때 이만큼 지났으면 서버에 다시 묻는다(ms) */
 const RANKING_ASK_MS = 10_000;
-const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중' };
-/** 친구 목록 순서: 로비 → 방 → 대전 찾는 중 → 대전 중 → 접속 안 함 */
-const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, off: 4 };
+const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중', watch: '관전 중' };
+/** 친구 목록 순서: 로비 → 방 → 대전 찾는 중 → 대전 중 → 관전 중 → 접속 안 함 */
+const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, watch: 4, off: 5 };
 /** 사람 보기에 쓰는 것(접속자 목록 또는 채팅 줄에서) */
 type Person = { uid: string; name: string } & Partial<OnlineUser>;
 const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
@@ -111,6 +111,8 @@ export class Lobby {
   private chatRoom = '';
   private users: OnlineUser[] = [];
   private onlineCount = 0;
+  /** 광장: 지금 하는 판(관전할 수 있는 것) */
+  private liveMatches: LiveMatch[] = [];
   /** 광장 탭 밖에서 온 광장 글 수 */
   private unread = 0;
   /** 서버에 광장을 열었다고 알렸다(접속자 목록을 받는 중) */
@@ -235,6 +237,7 @@ export class Lobby {
   onPlaza(m: Extract<ServerMsg, { t: 'plaza' }>): void {
     this.users = m.users;
     this.onlineCount = m.online;
+    this.liveMatches = m.matches ?? [];
     if (m.history) this.plazaBox.setLines(m.history);
     if (this.tab === 'plaza') this.render();
   }
@@ -500,8 +503,37 @@ export class Lobby {
         el('div', { class: 'row' }, el('h3', {}, `접속 중 ${this.onlineCount}명`), el('div', { class: 'grow' }),
           el('small', { class: 'muted' }, inRoom ? '이름을 눌러 방으로 부르기' : '이름을 누르면 친구 신청·차단')),
         this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
+      this.liveCard(),
       el('section', { class: 'card plaza-chat' }, el('h3', {}, '광장 채팅'), this.plazaBox.el,
         el('p', { class: 'muted' }, '판 밖에 있는 모든 사람에게 보입니다. 욕설·주소·전화번호는 가려지고, 저장되지 않습니다.')));
+  }
+
+  /** 광장: 지금 하는 판(랭크전·친선전). '관전'을 누르면 그 판을 본다 */
+  private liveCard(): HTMLElement {
+    const list = el('div', { class: 'live-list' });
+    const can = this.canWatch();
+    for (const m of this.liveMatches) {
+      const faces = el('div', { class: 'live-faces' });
+      for (const p of m.players) faces.append(el('span', { class: `live-face${p.bot ? ' bot' : ''}`, title: p.name }, portrait(p.lead, 26), el('small', {}, p.bot ? 'AI' : p.name)));
+      const go = el('button', { type: 'button', class: 'btn small primary' }, '관전');
+      go.disabled = !can;
+      go.addEventListener('click', () => this.host.send({ t: 'watch', match: m.id }));
+      list.append(el('div', { class: 'live-row' },
+        el('div', { class: 'live-head' }, el('span', { class: `kind-pill k-${m.kind}` }, KIND_NAMES[m.kind]),
+          el('b', {}, `${MODES[m.mode].name} · ${BOARDS[m.board].name}`), el('div', { class: 'grow' }),
+          m.watchers ? el('small', { class: 'muted' }, `관전 ${m.watchers}`) : el('span'), go),
+        faces));
+    }
+    return el('section', { class: 'card live-card' },
+      el('div', { class: 'row' }, el('h3', {}, `지금 하는 판 ${this.liveMatches.length}`), el('div', { class: 'grow' }),
+        el('small', { class: 'muted' }, can ? '눌러서 관전' : '방·대전 찾기를 그만두면 관전할 수 있어요')),
+      this.liveMatches.length ? list : el('p', { class: 'muted' }, '지금 하는 랭크전·친선전이 없어요. 판이 열리면 여기서 관전할 수 있어요.'));
+  }
+
+  /** 방에 있거나 대전을 찾는 중이면 관전할 수 없다 */
+  private canWatch(): boolean {
+    const st = this.host.state;
+    return this.online && !st.room && !st.queue;
   }
 
   /** 채팅 줄의 보낸 사람 → 접속자 목록에 있으면 그 정보까지 */
@@ -541,6 +573,7 @@ export class Lobby {
       btns.append(b);
     };
     if (this.host.state.room && state === 'lobby' && !blocked) add('방으로 부르기', 'primary', () => this.host.send({ t: 'invite', uid: u.uid }));
+    if (state === 'match' && this.canWatch()) add('관전하기', 'primary', () => this.host.send({ t: 'watch', uid: u.uid }));
     if (!blocked && this.online) {
       if (!fr) add('친구 신청', 'primary', () => this.host.send({ t: 'friendAdd', uid: u.uid }));
       else if (fr.rel === 'got') add('친구 수락', 'primary', () => this.host.send({ t: 'friendAccept', uid: u.uid }));
@@ -663,6 +696,7 @@ export class Lobby {
   private friendAction(f: Friend): [string, string, () => void] | null {
     const st = this.host.state;
     if (st.queue) return null;
+    if (f.state === 'match') return st.room ? null : ['관전', '', () => this.host.send({ t: 'watch', uid: f.uid })];
     if (st.room) {
       return f.state === 'lobby' ? ['부르기', 'primary', () => this.host.send({ t: 'invite', uid: f.uid })] : null;
     }

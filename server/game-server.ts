@@ -29,8 +29,8 @@ import {
 import { seasonOf } from '../src/shared/ranking.ts';
 import {
   BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  RANKING_MAX,
-  type BoardPick, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
+  RANKING_MAX, WATCH_MAX,
+  type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
@@ -67,6 +67,8 @@ const FRIEND_GAP_MS = 1000;
 const FRIEND_AGAIN_MS = 10 * 60_000;
 /** 이보다 짧게 끊겼다 다시 붙으면 친구에게 접속 알림을 다시 보내지 않는다(ms) */
 const ONLINE_NOTE_MS = 2 * 60_000;
+/** 광장에 보여 주는 지금 하는 판 수 */
+const LIVE_MATCH_MAX = 20;
 /** 랭킹 목록을 다시 읽는 간격(ms, 그동안은 읽어 둔 것을 보낸다) */
 const RANKING_CACHE_MS = 10_000;
 /** 이번 시즌 랭크 점수(랭크전을 했을 때만) */
@@ -136,6 +138,8 @@ class Session {
   lastFriendAdd = 0;
   /** 이 연결에서 친구 신청을 보낸 계정 → 그때 */
   requested = new Map<string, number>();
+  /** 관전하는 판 */
+  watching: Match | null = null;
   readonly conn: Conn;
   constructor(conn: Conn) { this.conn = conn; }
 }
@@ -151,6 +155,8 @@ interface Match {
   kind: MatchKind;
   /** 시작할 때 사람 수(랭크 점수: 다른 사람이 있었나) */
   humans: number;
+  /** 관전하는 사람들(판 자리는 없다) */
+  watchers: Set<Session>;
   timer: ReturnType<typeof setTimeout> | null;
   deadlineAt: number;
   /** 같은 전투 준비 동안은 제한 시간을 다시 세지 않는다 */
@@ -396,6 +402,8 @@ export class GameServer {
       case 'friendAccept': this.friendAccept(s, msg.uid); return;
       case 'friendRemove': this.friendRemove(s, msg.uid); return;
       case 'ranking': this.sendRanking(s); return;
+      case 'watch': this.watch(s, msg.uid, msg.match); return;
+      case 'unwatch': this.unwatch(s); return;
       default: return;
     }
   }
@@ -515,6 +523,7 @@ export class GameServer {
     if ((m && !m.ended) || (s.match && !s.match.ended)) { this.send(s, { t: 'error', message: '판이 끝난 뒤에 지울 수 있습니다' }); return; }
     this.leaveQueue(s);
     this.leaveRoom(s);
+    this.unwatch(s, false);
     const friends = s.friends.map((f) => f.id);
     this.store.delete(id);
     if (this.online.get(id) === s) this.online.delete(id);
@@ -539,6 +548,7 @@ export class GameServer {
 
   private busy(s: Session): boolean {
     if (s.match || s.room || s.queued) { this.send(s, { t: 'error', message: '이미 대전 중이거나 기다리는 중입니다' }); return true; }
+    this.unwatch(s, false); // 관전하다가 다른 것을 하면 관전은 그만둔다
     return false;
   }
 
@@ -551,13 +561,14 @@ export class GameServer {
     }
     this.leaveQueue(s);
     this.leaveRoom(s);
+    this.unwatch(s, false);
     const m = s.match;
     if (m && !m.ended) {
       const rt = m.seats[s.seat];
       if (rt.session === s) {
         rt.session = null;
         rt.connected = false;
-        this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
+        this.seatsChanged(m);
         if (waitingSeats(m.state).includes(s.seat)) this.schedule(m, 0);
       }
     }
@@ -700,6 +711,7 @@ export class GameServer {
   }
 
   private leave(s: Session): void {
+    if (s.watching) { this.unwatch(s); return; }
     this.leaveQueue(s);
     this.leaveRoom(s);
     const m = s.match;
@@ -712,7 +724,7 @@ export class GameServer {
       rt.bot = true;
       if (rt.profileId) this.active.delete(rt.profileId);
       rt.profileId = null;
-      this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
+      this.seatsChanged(m);
       if (waitingSeats(m.state).includes(s.seat)) this.schedule(m, 0);
     }
     s.match = null;
@@ -767,7 +779,10 @@ export class GameServer {
     });
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
     const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31), boardId, mode);
-    const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, kind, humans: humans.length, timer: null, deadlineAt: 0, deadlineKey: null, ended: false };
+    const m: Match = {
+      id: randomBytes(6).toString('base64url'), state, seats, practice, kind, humans: humans.length, watchers: new Set(),
+      timer: null, deadlineAt: 0, deadlineKey: null, ended: false,
+    };
     this.matches.set(m.id, m);
     seats.forEach((r, seat) => {
       if (!r.session) return;
@@ -783,8 +798,80 @@ export class GameServer {
   private sendStart(s: Session, m: Match): void {
     this.send(s, {
       t: 'start', matchId: m.id, seat: s.seat, seats: this.seatInfo(m), state: viewFor(m.state, s.seat),
-      timeLeft: this.timeLeft(m), practice: m.practice,
+      timeLeft: this.timeLeft(m), practice: m.practice, ...(m.watchers.size ? { watchers: m.watchers.size } : {}),
     });
+  }
+
+  // ── 관전 ──
+  /**
+   * 다른 사람의 판을 본다(랭크전·친선전만). 관전하는 사람에게는 자리 -1 로 본 화면을 보낸다:
+   * 누구의 카드도, 전투 준비 때 고른 것도 보이지 않는다. 판 채팅은 보내지 않고, 이모트는 보인다
+   */
+  private watch(s: Session, uid: unknown, id: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (s.match || s.room || s.queued) { err('대전 중이거나 기다리는 중에는 관전할 수 없어요'); return; }
+    let m: Match | undefined;
+    if (typeof uid === 'string') {
+      const target = [...this.sessions].find((x) => x.profile && x.uid === uid);
+      m = target && this.inMatch(target) ? target.match! : undefined;
+    } else if (typeof id === 'string') {
+      m = this.matches.get(id);
+    }
+    if (!m || m.ended) { err('지금 하고 있는 판이 없어요'); return; }
+    if (m.kind === 'practice') { err('연습 판은 관전할 수 없어요'); return; }
+    if (s.watching === m) { this.sendWatchStart(s, m); return; }
+    if (m.watchers.size >= WATCH_MAX) { err(`관전 자리가 가득 찼어요(${WATCH_MAX}명)`); return; }
+    this.unwatch(s, false);
+    m.watchers.add(s);
+    s.watching = m;
+    this.sendWatchStart(s, m);
+    this.watchersChanged(m);
+  }
+
+  private sendWatchStart(s: Session, m: Match): void {
+    this.send(s, {
+      t: 'start', matchId: m.id, seat: -1, seats: this.seatInfo(m), state: viewFor(m.state, -1),
+      timeLeft: this.timeLeft(m), practice: false, watch: true, watchers: m.watchers.size,
+    });
+  }
+
+  /** 관전을 그만둔다. tell: 앱에 'left' 를 보내 로비로 돌려보낸다 */
+  private unwatch(s: Session, tell = true): void {
+    const m = s.watching;
+    if (!m) return;
+    s.watching = null;
+    m.watchers.delete(s);
+    if (!m.ended) this.watchersChanged(m);
+    if (tell) this.send(s, { t: 'left' });
+  }
+
+  private watchersChanged(m: Match): void {
+    const msg: ServerMsg = { t: 'watchers', n: m.watchers.size };
+    this.broadcast(m, msg);
+    this.toWatchers(m, msg);
+  }
+
+  /** 자리 정보(AI·끊김)가 바뀌었다: 판 사람과 관전하는 사람에게 */
+  private seatsChanged(m: Match): void {
+    const msg: ServerMsg = { t: 'seats', seats: this.seatInfo(m) };
+    this.broadcast(m, msg);
+    this.toWatchers(m, msg);
+  }
+
+  private toWatchers(m: Match, msg: ServerMsg): void {
+    for (const w of m.watchers) this.send(w, msg);
+  }
+
+  /** 광장에 보이는 지금 하는 판(관전할 수 있는 것). 사람이 많은 판, 새 판 먼저 */
+  private liveMatches(): LiveMatch[] {
+    return [...this.matches.values()].filter((m) => !m.ended && m.kind !== 'practice')
+      .map((m, i) => ({ m, i, humans: m.seats.filter((r) => !r.bot).length }))
+      .sort((a, b) => b.humans - a.humans || b.i - a.i)
+      .slice(0, LIVE_MATCH_MAX)
+      .map(({ m }): LiveMatch => ({
+        id: m.id, kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId,
+        players: m.seats.map((r) => ({ name: r.name, lead: r.team[0].id, bot: r.bot })), watchers: m.watchers.size,
+      }));
   }
 
   private resume(s: Session, m: Match): void {
@@ -796,7 +883,7 @@ export class GameServer {
     s.match = m;
     s.seat = seat;
     this.sendStart(s, m);
-    this.broadcast(m, { t: 'seats', seats: this.seatInfo(m) });
+    this.seatsChanged(m);
     if (waitingSeats(m.state).includes(seat)) this.schedule(m, 0);
   }
 
@@ -887,6 +974,7 @@ export class GameServer {
       if (!r.session) return;
       this.send(r.session, { t: 'events', events: events.map((e) => eventFor(e, seat)), state: viewFor(m.state, seat), timeLeft });
     });
+    if (m.watchers.size) this.toWatchers(m, { t: 'events', events: events.map((e) => eventFor(e, -1)), state: viewFor(m.state, -1), timeLeft });
   }
 
   private broadcast(m: Match, msg: ServerMsg): void {
@@ -917,6 +1005,11 @@ export class GameServer {
         if (ended) this.send(r.session, { t: 'season', ended });
       }
     });
+    for (const w of m.watchers) {
+      w.watching = null;
+      this.send(w, { t: 'watchEnd', ranking });
+    }
+    m.watchers.clear();
     this.matches.delete(m.id);
     this.log(`match ${m.id} end: ${ranking.map((s) => m.seats[s].name).join(' > ')}`);
   }
@@ -927,7 +1020,9 @@ export class GameServer {
     const now = Date.now();
     if (now - s.lastEmote < 1500) return;
     s.lastEmote = now;
-    this.broadcast(m, { t: 'emote', seat: s.seat, id: id as (typeof EMOTES)[number] });
+    const msg: ServerMsg = { t: 'emote', seat: s.seat, id: id as (typeof EMOTES)[number] };
+    this.broadcast(m, msg);
+    this.toWatchers(m, msg);
   }
 
   // ── 채팅·광장·초대 ──
@@ -982,14 +1077,15 @@ export class GameServer {
 
   private stateOf(s: Session): UserState {
     if (this.inMatch(s)) return 'match';
+    if (s.watching) return 'watch';
     if (s.room) return 'room';
     if (s.queued) return 'queue';
     return 'lobby';
   }
 
   /** 광장 접속자 목록: 로비에 있는 사람 먼저, 그다음 방·줄·대전 중. 이름순 */
-  private users(): { online: number; users: OnlineUser[] } {
-    const order: Record<UserState, number> = { lobby: 0, room: 1, queue: 2, match: 3 };
+  private users(): { online: number; users: OnlineUser[]; matches: LiveMatch[] } {
+    const order: Record<UserState, number> = { lobby: 0, room: 1, queue: 2, match: 3, watch: 4 };
     const season = seasonOf(Date.now());
     const all = [...this.sessions].filter((x) => x.profile).map((x): OnlineUser => {
       const p = x.profile!;
@@ -997,7 +1093,7 @@ export class GameServer {
       return { uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts, ...(points !== undefined ? { points } : {}) };
     });
     all.sort((a, b) => order[a.state] - order[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return { online: all.length, users: all.slice(0, PLAZA_LIST_MAX) };
+    return { online: all.length, users: all.slice(0, PLAZA_LIST_MAX), matches: this.liveMatches() };
   }
 
   /** 광장을 열면 접속자 목록과 지난 글을 보낸다. 연 동안은 pushPlaza 가 목록을 다시 보낸다 */
@@ -1029,7 +1125,7 @@ export class GameServer {
     const target = typeof uid === 'string' ? [...this.sessions].find((x) => x.profile && x.uid === uid) : undefined;
     if (!target || target === s) { err('그 사람을 찾을 수 없습니다'); return; }
     if (target.room === room) { err('이미 같은 방에 있습니다'); return; }
-    if (target.room || target.queued || this.inMatch(target)) { err('지금은 부를 수 없습니다(대전 중이거나 다른 방에 있어요)'); return; }
+    if (target.room || target.queued || target.watching || this.inMatch(target)) { err('지금은 부를 수 없습니다(대전·관전 중이거나 다른 방에 있어요)'); return; }
     s.lastInvite = now;
     this.send(target, { t: 'invite', from: s.profile!.name, uid: s.uid, code: room.code, mode: room.mode });
     this.send(s, { t: 'notice', message: `${target.profile!.name}님을 방으로 불렀습니다` });

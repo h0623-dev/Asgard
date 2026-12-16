@@ -227,6 +227,8 @@ export class App implements LobbyHost, MatchHost {
         if (this.googleAsk) { this.googleAsk = null; this.state.google.busy = false; }
         if (switched) toast(`Google 계정의 기록('${m.profile.name}')을 불러왔습니다`);
         else void this.googleAuto();
+        // 관전하다 끊겼으면 같은 판을 다시 본다(판이 끝났으면 아래에서 로비로)
+        if (this.match?.watching) this.conn.send({ t: 'watch', match: this.match.id });
         // 판 도중 끊겼다 붙었는데 판이 돌아오지 않으면 그 사이 끝난 것
         if (this.match && !this.match.local) {
           if (this.resumeTimer) clearTimeout(this.resumeTimer);
@@ -302,6 +304,12 @@ export class App implements LobbyHost, MatchHost {
         break;
       case 'ranking':
         this.lobby.onRanking(m);
+        break;
+      case 'watchEnd':
+        this.match?.onWatchEnd(m.ranking);
+        break;
+      case 'watchers':
+        this.match?.onWatchers(m.n);
         break;
       case 'season':
         if (this.match) this.seasonEnded = m.ended;
