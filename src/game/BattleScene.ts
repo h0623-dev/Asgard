@@ -17,7 +17,8 @@ import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
-import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, diceReady, iconKey, kitKey, kitOrigin, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import { FX_KEY, MAP_INFO_KEY, MAP_KEY, bombArt, cardKey, charMeta, diceReady, iconKey, kitKey, kitOrigin, plateArt, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import type { Look } from '../shared/deco.ts';
 import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
@@ -42,8 +43,8 @@ const DIE_STYLE: Record<DieStyle, { fill: number; edge: number; text: string; gl
 };
 
 /** 무대에 서는 한 팀 */
-/** tint: 색 번호(theme.ts SEAT_COLORS). 개인전은 자리 번호, 팀전은 편 */
-export interface Fighter { seat: number; tint: number; name: string; team: CharId[]; hp: number; maxHp: number }
+/** tint: 색 번호(theme.ts SEAT_COLORS). 개인전은 자리 번호, 팀전은 편. look: 꾸미기(장식·물풍선·이름표) */
+export interface Fighter { seat: number; tint: number; name: string; team: CharId[]; hp: number; maxHp: number; look?: Look }
 /** a = 덤빈 팀(왼쪽), b = 막는 팀(오른쪽) */
 /** board: 판 id(배경을 판 테마로) */
 export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; board: string; ready?: [boolean, boolean] }
@@ -483,10 +484,11 @@ export class BattleScene extends Phaser.Scene {
     const group = this.add.container(0, 0);
     root.add(group);
     const face = dir > 0 ? 'right' : 'left';
+    const dressed = (char: CharId) => teamChar(this, char, f.tint, f.look?.wear?.[char]);
     const sprite = (char: CharId, x: number, y: number, scale: number) => {
-      const meta = this.kit!.characters[char];
+      const look = dressed(char);
+      const meta = charMeta(this, look, char);
       const o = kitOrigin(meta, 'feet');
-      const look = teamChar(this, char, f.tint);
       const s = this.add.sprite(x, y, kitKey(look), meta.animations[`idle_${face}`]?.frames[0] ?? 0).setOrigin(o.x, o.y).setScale(scale);
       s.play(`${look}:idle_${face}`);
       return s;
@@ -530,10 +532,19 @@ export class BattleScene extends Phaser.Scene {
     name.setScale(Math.min(1, (pw - 16 * u) / Math.max(1, name.width)));
     const hpBar = this.add.graphics();
     const hpText = this.label(0, 16 * u, '', 10, '#ffffff');
-    plate.add([bg, roleBg, roleText, name, hpBar, hpText]);
+    plate.add([bg, roleBg, roleText]);
+    // 꾸미기 이름표: 이름 뒤에 깐다
+    const plateKey = plateArt(this, f.look?.plate);
+    if (plateKey) {
+      const img = this.add.image(0, -8 * u, plateKey).setOrigin(0.5);
+      this.textures.get(plateKey).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      img.setScale(Math.min((pw - 8 * u) / img.width, (30 * u) / img.height));
+      plate.add(img);
+    }
+    plate.add([name, hpBar, hpText]);
     root.add(plate);
     const side: Side = {
-      info: f, role, dir, col, group, hero, heroChar, heroLook: teamChar(this, heroChar, f.tint), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
+      info: f, role, dir, col, group, hero, heroChar, heroLook: dressed(heroChar), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
     };
     this.drawHp(side, f.hp);
     return side;
@@ -798,10 +809,13 @@ export class BattleScene extends Phaser.Scene {
     W.hero.play(`${W.heroLook}:idle_${W.dir > 0 ? 'right' : 'left'}`);
 
     // 물풍선이 날아간다
-    const bMeta = this.kit!.effects.balloon;
+    // 던지는 쪽이 고른 물풍선(꾸미기). 그림이 없으면 기본 물풍선
+    const skin = bombArt(this, W.info.look?.bomb);
+    const bMeta = skin?.meta ?? this.kit!.effects.balloon;
+    const bName = skin?.name ?? 'balloon';
     const bo = kitOrigin(bMeta, 'center');
-    const ball = this.add.sprite(W.hero.x + W.dir * 26 * u, feet - 70 * u, kitKey('balloon'), 0).setOrigin(bo.x, bo.y).setScale(1.7 * u);
-    ball.play('balloon:idle');
+    const ball = this.add.sprite(W.hero.x + W.dir * 26 * u, feet - 70 * u, kitKey(bName), 0).setOrigin(bo.x, bo.y).setScale(1.7 * u);
+    ball.play(`${bName}:idle`);
     this.root!.add(ball);
     const tx = L.hero.x;
     const ty = feet - 56 * u;

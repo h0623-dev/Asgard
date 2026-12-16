@@ -26,7 +26,7 @@ import { el, setText } from './dom.ts';
 import { showModal, toast, type ModalAction } from './modal.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
-import { cardIcon, hasArt, icon, portrait } from './pics.ts';
+import { cardIcon, hasArt, icon, plateName, portrait } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 import { SEAT_CSS, wait } from './theme.ts';
@@ -133,7 +133,7 @@ export class MatchView {
       .then((m) => {
         this.stageOf = m.battleStage;
         this.stopBoard = m.stopBoard;
-        return m.startBoard(this.field, { view: this.final, art: hasArt(), me: this.seat, onTileTap: (id) => this.onTileTap(id) });
+        return m.startBoard(this.field, { view: this.final, art: hasArt(), me: this.seat, looks: this.final.players.map((p) => this.seats[p.seat]?.look), onTileTap: (id) => this.onTileTap(id) });
       })
       .then((scene) => {
         if (this.destroyed) return;
@@ -334,7 +334,7 @@ export class MatchView {
       const order = this.team ? tint * 10 + s.seat : s.seat;
       const ally = this.team && s.seat !== this.seat && tint === this.tint[this.seat];
       const root = el('button', { type: 'button', class: `chip${s.seat === this.seat ? ' me' : ''}${ally ? ' ally' : ''}`, style: `--c:${SEAT_CSS[tint]};order:${order}` },
-        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26, '', tint), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
+        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26, '', tint), el('div', { class: 'chip-name' }, plateName(s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name, s.look?.plate))),
         el('div', { class: 'hp' }, hpFill, hpText),
         el('div', { class: 'gauge' }, gauge),
         el('div', { class: 'chip-bot' }, cards, info),
@@ -733,7 +733,7 @@ export class MatchView {
   private stageInfo(a: number, b: number, forced: boolean, ready?: [boolean, boolean]): StageInfo {
     const f = (seat: number) => {
       const p = this.view.players[seat];
-      return { seat, tint: this.tint[seat], name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp };
+      return { seat, tint: this.tint[seat], name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp, look: this.seats[seat]?.look };
     };
     return { a: f(a), b: f(b), forced, mySeat: this.seat, board: this.final.board, ready };
   }

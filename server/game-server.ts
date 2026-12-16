@@ -24,6 +24,7 @@ import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { setDeck, useDeck, deckOf } from '../src/shared/deck.ts';
+import { botLook, buyDeco, lookOf, wearDeco, type Look } from '../src/shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, rollSeason, setTeam, summon, teamOf, validName, type MatchKind, type Profile, type ProfileResult,
@@ -146,7 +147,8 @@ class Session {
   constructor(conn: Conn) { this.conn = conn; }
 }
 
-interface SeatRt { session: Session | null; profileId: string | null; name: string; bot: boolean; connected: boolean; team: TeamMember[] }
+/** look: 판을 시작할 때의 꾸미기(사람은 프로필, AI 는 무작위) */
+interface SeatRt { session: Session | null; profileId: string | null; name: string; bot: boolean; connected: boolean; team: TeamMember[]; look: Look }
 
 interface Match {
   id: string;
@@ -378,6 +380,8 @@ export class GameServer {
         return;
       case 'setDeck': this.applyProfile(s, setDeck(s.profile, msg.slot, msg.cards, msg.name)); return;
       case 'useDeck': this.applyProfile(s, useDeck(s.profile, msg.slot)); return;
+      case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char)); return;
+      case 'wearDeco': this.applyProfile(s, wearDeco(s.profile, msg.kind, msg.id, msg.char)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
       case 'practice':
@@ -734,7 +738,9 @@ export class GameServer {
   }
 
   private roomStatus(room: Room): void {
-    const members = room.members.map((m) => ({ name: m.s.profile!.name, team: teamOf(m.s.profile!), side: m.side, host: room.host === m.s }));
+    const members = room.members.map((m) => ({
+      name: m.s.profile!.name, team: teamOf(m.s.profile!), side: m.side, host: room.host === m.s, ...(m.s.profile!.plate ? { plate: m.s.profile!.plate } : {}),
+    }));
     room.members.forEach((m, me) => this.send(m.s, { t: 'room', code: room.code, host: room.host === m.s, mode: room.mode, board: room.board, members, me }));
   }
 
@@ -810,9 +816,12 @@ export class GameServer {
     const usedNames = new Set<string>();
     const leads = new Set(humans.map((h) => teamOf(h.profile!)[0].id));
     const seats: SeatRt[] = order.map((h) => {
-      if (h) return { session: h, profileId: h.profile!.id, name: h.profile!.name, bot: false, connected: true, team: teamOf(h.profile!) };
+      if (h) {
+        const team = teamOf(h.profile!);
+        return { session: h, profileId: h.profile!.id, name: h.profile!.name, bot: false, connected: true, team, look: lookOf(h.profile!, team.map((t) => t.id)) };
+      }
       const team = botTeam(level, rand, leads);
-      return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team };
+      return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team, look: botLook(rand, team.map((t) => t.id)) };
     });
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
     // 카드 덱: 사람은 고른 덱, AI 는 정해 둔 덱 가운데 하나
@@ -927,7 +936,7 @@ export class GameServer {
   }
 
   private seatInfo(m: Match): SeatInfo[] {
-    return m.seats.map((r, seat) => ({ seat, name: r.name, bot: r.bot, connected: r.bot || r.connected, team: r.team }));
+    return m.seats.map((r, seat) => ({ seat, name: r.name, bot: r.bot, connected: r.bot || r.connected, team: r.team, ...(Object.keys(r.look).length ? { look: r.look } : {}) }));
   }
 
   private timeLeft(m: Match): number {
@@ -1133,7 +1142,10 @@ export class GameServer {
     const all = [...this.sessions].filter((x) => x.profile).map((x): OnlineUser => {
       const p = x.profile!;
       const points = pointsOf(p, season);
-      return { uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts, ...(points !== undefined ? { points } : {}) };
+      return {
+        uid: x.uid, name: p.name, lead: p.team[0], state: this.stateOf(x), games: p.stats.games, firsts: p.stats.firsts,
+        ...(points !== undefined ? { points } : {}), ...(p.plate ? { plate: p.plate } : {}),
+      };
     });
     all.sort((a, b) => order[a.state] - order[b.state] || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { online: all.length, users: all.slice(0, PLAZA_LIST_MAX), matches: this.liveMatches() };

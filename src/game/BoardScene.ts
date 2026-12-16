@@ -16,7 +16,8 @@ import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
-import { MAP_KEY, OPTIONAL_KEYS, diceReady, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
+import { MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
+import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
@@ -33,6 +34,8 @@ export interface BoardInit {
   art: boolean;
   /** 내 자리(내 말 받침을 금색 테두리로) */
   me: number;
+  /** 자리별 꾸미기(장식·물풍선). 없으면 기본 모습 */
+  looks?: (Look | undefined)[];
   onReady: (scene: BoardScene) => void;
   onTileTap: (tile: number) => void;
 }
@@ -114,9 +117,10 @@ export class BoardScene extends Phaser.Scene {
   preload(): void {
     if (!this.art) return;
     queueArt(this);
+    queueDecos(this, this.cfg.looks ?? []);
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
-      // 지형·전투 연출이 없는 예전 에셋이면 그것만 빼고 그린다(전투는 DOM 연출로)
-      if (OPTIONAL_KEYS.has(file.key)) return;
+      // 지형·전투 연출·꾸미기 그림이 없는 예전 에셋이면 그것만 빼고 그린다(전투는 DOM 연출로, 꾸미기는 기본 모습으로)
+      if (optionalKey(file.key)) return;
       this.art = false;
     });
   }
@@ -631,9 +635,9 @@ export class BoardScene extends Phaser.Scene {
     const hop = this.add.container(0, 0);
     root.add([base, hop]);
     let body: Phaser.GameObjects.Sprite | null = null;
-    const look = this.art ? teamChar(this, char, tint) : char;
+    const look = this.art ? teamChar(this, char, tint, this.cfg.looks?.[seat]?.wear?.[char]) : char;
     if (this.art) {
-      const meta = this.kit!.characters[char];
+      const meta = charMeta(this, look, char);
       const o = kitOrigin(meta, 'feet');
       body = this.add.sprite(0, 0, kitKey(look), 0).setOrigin(o.x, o.y).setScale(S * 0.95);
       hop.add(body);
@@ -774,10 +778,13 @@ export class BoardScene extends Phaser.Scene {
     const { cell, S } = this;
     const c = this.add.container(this.cx(t) + cell * 0.22, this.fy(t) - cell * 0.02).setDepth(this.fy(t) + 0.2);
     if (this.art) {
-      const meta = this.kit!.effects.balloon;
+      // 놓은 사람이 고른 물풍선(꾸미기). 그림이 없으면 기본 물풍선
+      const skin = bombArt(this, this.cfg.looks?.[owner]?.bomb);
+      const meta = skin?.meta ?? this.kit!.effects.balloon;
+      const name = skin?.name ?? 'balloon';
       const o = kitOrigin(meta, 'feet');
-      const s = this.add.sprite(0, 0, kitKey('balloon'), 0).setOrigin(o.x, o.y).setScale(S * 0.62);
-      s.play({ key: 'balloon:idle', startFrame: tile % 4 });
+      const s = this.add.sprite(0, 0, kitKey(name), 0).setOrigin(o.x, o.y).setScale(S * 0.62);
+      s.play({ key: `${name}:idle`, startFrame: tile % meta.frame_count });
       c.add(s);
     } else {
       c.add(this.add.circle(0, -cell * 0.2, cell * 0.18, 0x3d7dff).setStrokeStyle(Math.max(1, cell * 0.04), 0xffffff));

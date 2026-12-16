@@ -257,6 +257,41 @@ FX = {
     'lose': ('010_ui/Game__Lose', 'glyphs', None, None),
 }
 
+# 꾸미기(src/shared/deco.ts DECOS 와 id 가 같아야 한다: tests/deco.test.ts 가 확인)
+# 캐릭터 장식: id -> 원본 CharDeco 코드. 코드 첫 글자가 부위: A 머리, E 등, G 손.
+# 방향마다(Down·Up·Left·Right) 따로 그림이 있고, 프레임 center 는 캐릭터 레이어와 같은 기준(칸 왼쪽 아래)이라 그대로 겹치면 맞는다.
+DECO_WEAR = {
+    # 머리
+    'wizard_hat': 'A0015', 'ribbon_hat': 'A0021', 'crown': 'A0030', 'star_bandana': 'A0051', 'straw_hat': 'A0061',
+    'santa_hat': 'A0072', 'reindeer': 'A0119', 'mouse': 'A0138', 'heart_glasses': 'A0141', 'star_pal': 'A0172',
+    'ice_tiara': 'A0181', 'rainbow_glasses': 'A0202', 'mini_crown': 'A0222', 'heart_band': 'A0262', 'silver_tiara': 'A0381',
+    'flower_band': 'A3042', 'space_helmet': 'A3052',
+    # 등
+    'butterfly_blue': 'E0007', 'bear_pack': 'E0035', 'snow_wings': 'E0080', 'angel_wings': 'E0088', 'devil_wings': 'E0119',
+    'neon_wings': 'E0129', 'wreath': 'E0139', 'bee_wings': 'E0147', 'butterfly_orange': 'E0166', 'lotus': 'E3017',
+    'dusk_wings': 'E3033', 'night_wings': 'E3041', 'fairy_wings': 'E3049',
+    # 손
+    'heart_balloon': 'G0046', 'pumpkin_bat': 'G0060', 'galaxy_balloon': 'G0140', 'astronaut': 'G0183', 'jack_lantern': 'G0214',
+    'bubble_pal': 'G0254', 'princess_doll': 'G0295', 'smile_balloon': 'G0310', 'frying_pan': 'G0337', 'trident': 'G0363',
+    'toy_hammer': 'G3003', 'jewel_heart': 'G3030', 'lollipop': 'G3107', 'bandage_heart': 'G3131',
+}
+DECO_DIRS = ('down', 'up', 'left', 'right')  # 없는 방향(안경의 뒷모습 등)은 그 방향일 때 그리지 않는다
+DECO_STEPS = 8
+# 물풍선 장식: id -> 원본 BombDeco(키트 물풍선과 같은 4프레임)
+DECO_BOMB = {
+    'bomb_watermelon': 'Bomb009', 'bomb_rainbow': 'Bomb014', 'bomb_snowglobe': 'Bomb039', 'bomb_skull': 'Bomb042',
+    'bomb_snowman': 'Bomb059', 'bomb_fire': 'Bomb061', 'bomb_burger': 'Bomb141', 'bomb_sun': 'Bomb158',
+    'bomb_candy': 'Bomb168', 'bomb_baseball': 'Bomb200', 'bomb_flamingo': 'Bomb203', 'bomb_duck': 'Bomb237',
+    'bomb_cherry': 'Bomb253', 'bomb_frog': 'Bomb320', 'bomb_squirrel': 'Bomb347', 'bomb_apple': 'Bomb504',
+    'bomb_penguin': 'Bomb616',
+}
+# 이름표: id -> 원본 IDDeco(첫 프레임). 글자·로고가 든 것은 고르지 않았다
+DECO_PLATE = {
+    'plate_night_town': 'C0029', 'plate_gold': 'C0171', 'plate_leopard': 'C0183', 'plate_starsea': 'C0372',
+    'plate_beach': 'C0379', 'plate_shooting_star': 'C0607', 'plate_night_city': 'C0656', 'plate_marine': 'C0802',
+    'plate_hearts': 'C0967', 'plate_flowers': 'C1032', 'plate_rainbow': 'C0016', 'plate_autumn': 'C1087',
+}
+
 
 def list_paths():
     for code in BOMBERS.values():
@@ -271,6 +306,14 @@ def list_paths():
     for src, *_ in FX.values():
         print(f'/2d/{src}.png')
         print(f'/2d/{src}.json')
+    for code in DECO_WEAR.values():
+        print(f'/2d/030_avatar/CharDeco__CharDeco_{code}*')
+    for code in DECO_BOMB.values():
+        print(f'/2d/030_avatar/BombDeco__{code}.png')
+        print(f'/2d/030_avatar/BombDeco__{code}.json')
+    for code in DECO_PLATE.values():
+        print(f'/2d/030_avatar/IDDeco__IDDeco_{code}.png')
+        print(f'/2d/030_avatar/IDDeco__IDDeco_{code}.json')
 
 
 def atlas_frames(base, Image):
@@ -411,6 +454,103 @@ def build_fx(bnb_dir, out_dir, Image):
     sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
     write_atlas(out_dir, 'fx', sheet, frames, pieces)
     return len(pieces), sheet.size
+
+
+def longest_anim(frames, anims):
+    """그 그림의 가장 긴 애니메이션 순서와 ms(없으면 프레임 번호 순서, 150ms)"""
+    if anims:
+        a = max(anims, key=lambda x: len(x['frames']))
+        order = [i for i in a['frames'] if i in frames]
+        if order:
+            return order, [m or 150 for m in a['frame_ms']][:len(order)] + [150] * max(0, len(order) - len(a['frame_ms']))
+    order = sorted(frames)
+    return order, [150] * len(order)
+
+
+def build_deco(bnb_dir, out_dir, Image):
+    """꾸미기 그림(public/boomhill/deco/)과 정보(deco.json).
+
+    wear(캐릭터 장식) deco/wear/{id}.png: 방향마다 한 줄. 프레임은 [x, y, w, h, dx, dy] — (dx, dy)는 캐릭터가 선 칸의
+      왼쪽 위에서 본 프레임 왼쪽 위(키트 offset 과 같은 기준). seq 는 프레임 번호 순서, ms 는 단계별 시간.
+    bomb(물풍선 장식) deco/bomb/{id}.png: 키트 물풍선(kit.json effects.balloon)과 같은 형식(같은 크기 프레임, offset, idle 애니메이션)
+    plate(이름표) deco/plate/{id}.png: 첫 프레임
+    icon deco/icon/{id}.png: 상점 목록 그림(장식은 정면 첫 프레임, 물풍선은 첫 프레임, 이름표는 이름표 그림)
+    """
+    avatar = os.path.join(bnb_dir, '2d', '030_avatar')
+    for sub in ('wear', 'bomb', 'plate', 'icon'):
+        os.makedirs(os.path.join(out_dir, 'deco', sub), exist_ok=True)
+    names = os.listdir(avatar)
+    out = {'wear': {}, 'bomb': {}, 'plate': {}}
+
+    for did, code in DECO_WEAR.items():
+        dirs, rows = {}, []
+        for d in DECO_DIRS:
+            # 방향 이름은 원본마다 대소문자가 다르다(Down, down)
+            hit = next((n[:-5] for n in names if n.lower() == f'chardeco__chardeco_{code}{d}.json'.lower()), None)
+            if not hit:
+                continue
+            frames, anims = atlas_frames(os.path.join(avatar, hit), Image)
+            if not frames:
+                continue
+            order, ms = longest_anim(frames, anims)
+            # 캐릭터 동작 한 바퀴(걷기 4~8프레임)에 맞춰 앞의 DECO_STEPS 단계만 쓴다(용량)
+            order, ms = order[:DECO_STEPS], ms[:DECO_STEPS]
+            uniq = sorted(set(order))
+            rows.append((d, [frames[i] for i in uniq], [uniq.index(i) for i in order], ms))
+        if not rows:
+            raise SystemExit(f'{code}: 꾸미기 그림이 없습니다(fetch.sh 를 다시 실행하세요)')
+        width = max(sum(im.width + 2 for im, _ in ims) for _, ims, _, _ in rows)
+        height = sum(max(im.height for im, _ in ims) + 2 for _, ims, _, _ in rows)
+        sheet = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+        y = 0
+        for d, ims, seq, ms in rows:
+            x, fl = 0, []
+            for im, c in ims:
+                sheet.paste(im, (x, y))
+                fl.append([x, y, im.width, im.height, -c['x'], CELL - 1 - c['y']])
+                x += im.width + 2
+            y += max(im.height for im, _ in ims) + 2
+            dirs[d] = {'frames': fl, 'seq': seq, 'ms': ms}
+        sheet.save(os.path.join(out_dir, 'deco', 'wear', f'{did}.png'), optimize=True)
+        front = dirs.get('down') or next(iter(dirs.values()))
+        fx, fy, fw, fh = front['frames'][front['seq'][0]][:4]
+        sheet.crop((fx, fy, fx + fw, fy + fh)).save(os.path.join(out_dir, 'deco', 'icon', f'{did}.png'), optimize=True)
+        out['wear'][did] = {'file': f'deco/wear/{did}.png', 'part': {'A': 'head', 'E': 'back', 'G': 'hand'}[code[0]], 'dirs': dirs}
+
+    A = 400
+    for did, code in DECO_BOMB.items():
+        frames, anims = atlas_frames(os.path.join(avatar, f'BombDeco__{code}'), Image)
+        order, ms = longest_anim(frames, anims)
+        uniq = sorted(set(order))
+        canvases = []
+        for i in uniq:
+            im, c = frames[i]
+            cv = Image.new('RGBA', (A * 2, A * 2), (0, 0, 0, 0))
+            cv.alpha_composite(im, (A - c['x'], A + CELL - 1 - c['y']))
+            canvases.append(cv)
+        boxes = [cv.getbbox() for cv in canvases if cv.getbbox()]
+        x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        fw, fh = x1 - x0, y1 - y0
+        sheet = Image.new('RGBA', (fw * len(canvases), fh), (0, 0, 0, 0))
+        for k, cv in enumerate(canvases):
+            sheet.paste(cv.crop((x0, y0, x1, y1)), (k * fw, 0))
+        sheet.save(os.path.join(out_dir, 'deco', 'bomb', f'{did}.png'), optimize=True)
+        frames[uniq[0]][0].save(os.path.join(out_dir, 'deco', 'icon', f'{did}.png'), optimize=True)
+        out['bomb'][did] = {'file': f'deco/bomb/{did}.png', 'frame_w': fw, 'frame_h': fh, 'columns': len(canvases), 'frame_count': len(canvases),
+                            'offset': {'x': x0 - A, 'y': y0 - A},
+                            'animations': {'idle': {'frames': [uniq.index(i) for i in order], 'frame_ms': [max(m, 120) for m in ms], 'loop': True}}}
+
+    for did, code in DECO_PLATE.items():
+        frames, _ = atlas_frames(os.path.join(avatar, f'IDDeco__IDDeco_{code}'), Image)
+        im = frames[min(frames)][0]
+        im.save(os.path.join(out_dir, 'deco', 'plate', f'{did}.png'), optimize=True)
+        shutil.copyfile(os.path.join(out_dir, 'deco', 'plate', f'{did}.png'), os.path.join(out_dir, 'deco', 'icon', f'{did}.png'))
+        out['plate'][did] = {'file': f'deco/plate/{did}.png', 'w': im.width, 'h': im.height}
+
+    with open(os.path.join(out_dir, 'deco.json'), 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    return {k: len(v) for k, v in out.items()}
 
 
 def bomber_layers(bnb_dir, code, action):
@@ -703,15 +843,18 @@ def build(hub_dir, bnb_dir, out_dir):
     n_map, map_size = build_map(bnb_dir, out_dir, Image)
     # 3) 전투 연출
     n_fx, fx_size = build_fx(bnb_dir, out_dir, Image)
+    # 4) 꾸미기(캐릭터 장식·물풍선·이름표)
+    n_deco = build_deco(bnb_dir, out_dir, Image)
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
                    'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *DICE],
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
-                   'fx': {name: src for name, (src, *_) in FX.items()}}, f, ensure_ascii=False, indent=1)
+                   'fx': {name: src for name, (src, *_) in FX.items()},
+                   'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE}}, f, ensure_ascii=False, indent=1)
     print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, dice {len(DICE)}, '
-          f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]})')
+          f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]}), deco {n_deco}')
 
 
 # ── 앱 아이콘·스플래시 ──────────────────────────────────────────────

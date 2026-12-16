@@ -4,6 +4,7 @@
  */
 import { BOARD_IDS, CHARACTERS, CHAR_IDS, MAX_LEVEL, MODE_IDS, type BoardId, type CharId, type ModeId, type Rarity } from './data.ts';
 import { emptyDaily, repairDaily, type AttendState, type DailyState, type Mail } from './daily.ts';
+import { emptyDecoState, repairDecoState, type DecoState } from './deco.ts';
 import { defaultDecks, repairDecks, type SavedDeck } from './deck.ts';
 import { RANK_START, rankDelta, seasonOf, softReset, tierOf, type TierId } from './ranking.ts';
 import type { TeamMember } from './rules.ts';
@@ -19,7 +20,7 @@ export interface RankState { season: string; points: number; games: number; wins
 /** 끝난 시즌 한 줄 */
 export interface SeasonRecord { season: string; points: number; tier: TierId; games: number; wins: number; reward: number }
 
-export interface Profile {
+export interface Profile extends DecoState {
   id: string;
   name: string;
   coins: number;
@@ -46,6 +47,7 @@ export interface Profile {
   /** 카드 덱(src/shared/deck.ts) DECK_SLOTS 칸과 판에 가져갈 칸 */
   decks: SavedDeck[];
   deckSlot: number;
+  // 꾸미기(decos·wear·bomb·plate)는 DecoState(src/shared/deco.ts)
 }
 
 export const RECENT_MAX = 20;
@@ -72,7 +74,7 @@ export function newProfile(id: string, name: string, now: number): Profile {
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
-    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0,
+    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, ...emptyDecoState(),
   };
 }
 
@@ -111,7 +113,7 @@ export function repairProfile(p: Profile): Profile {
   return {
     id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), chars, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
-    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p),
+    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), ...repairDecoState({ ...p, chars }),
   };
 }
 

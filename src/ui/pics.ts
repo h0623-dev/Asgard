@@ -4,6 +4,7 @@
  */
 import { ART_BASE } from '../config.ts';
 import { CHARACTERS, ITEMS, type CharId, type ItemId } from '../shared/data.ts';
+import { DECOS, type DecoId } from '../shared/deco.ts';
 import { el } from './dom.ts';
 
 let artOk = false;
@@ -67,5 +68,27 @@ export function icon(name: string, fallbackText: string, size = 24): HTMLElement
   const fb = () => box.append(fallback(fallbackText, `n-${name}`));
   if (artOk) box.append(img(`${ART_BASE}kit/icons/${name}.png`, '', fb));
   else fb();
+  return box;
+}
+
+/** 꾸미기 작은 그림(장식·물풍선·이름표, deco/icon/). 없으면 이름 첫 글자 */
+export function decoIcon(id: DecoId, size = 40): HTMLElement {
+  const box = el('div', { class: 'pic deco-ico', style: `--s:${size}px` });
+  const fb = () => box.append(fallback(DECOS[id].name.slice(0, 1), 'deco'));
+  if (artOk) box.append(img(`${ART_BASE}deco/icon/${id}.png`, DECOS[id].name, fb));
+  else fb();
+  return box;
+}
+
+/**
+ * 이름(꾸미기 이름표를 깐). 이름표가 없거나 그림이 없으면 글자만.
+ * 이름표 그림은 크기가 저마다 달라(장식이 튀어나온 것) 칸을 채우도록 가운데를 잘라 보인다
+ */
+export function plateName(text: string, plate?: DecoId | null, tag: 'span' | 'b' = 'span'): HTMLElement {
+  const box = el(tag, { class: 'plate-name' }, el('span', {}, text));
+  if (plate && artOk && Object.hasOwn(DECOS, plate)) {
+    box.classList.add('on');
+    box.style.setProperty('--plate', `url("${ART_BASE}deco/plate/${plate}.png")`);
+  }
   return box;
 }

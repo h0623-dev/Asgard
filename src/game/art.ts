@@ -6,6 +6,8 @@
 import Phaser from 'phaser';
 import { ART_BASE } from '../config.ts';
 import { CHAR_IDS, ITEM_IDS } from '../shared/data.ts';
+import type { CharWear, DecoId, Look } from '../shared/deco.ts';
+import { dressSheet, wearKey, wornIds, type DecoJson, type WearArt } from '../ui/dress.ts';
 import { DIE_CYCLE } from '../ui/dice.ts';
 import { recolor } from '../ui/recolor.ts';
 import type { MapPieceInfo } from './village-map.ts';
@@ -60,8 +62,71 @@ export const FX_KEY = 'bh-fx';
 export const FX_INFO_KEY = 'bh-fx-info';
 /** 전투에서 보여 주는 카드 그림. 키: iconKey(`card_${id}`) */
 export const cardKey = (id: string) => iconKey(`card_${id}`);
-/** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다) */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey)]);
+/** 꾸미기 정보(deco.json)와 그림 키 */
+export const DECO_KEY = 'bh-deco';
+export const decoKey = (id: DecoId) => `deco-${id}`;
+/** 물풍선 장식: 그림 키 kitKey(bombName(id)), 애니메이션 `${bombName(id)}:idle` */
+export const bombName = (id: DecoId) => `bomb~${id}`;
+/** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey)]);
+export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
+
+/**
+ * 판에 나온 사람들의 꾸미기 그림을 받는다(preload 에서). 장식·이름표는 그림 한 장, 물풍선은 키트처럼 스프라이트시트.
+ * 같은 게임에서 이미 받은 것은 다시 받지 않는다
+ */
+export function queueDecos(scene: Phaser.Scene, looks: (Look | undefined)[]): void {
+  const ids = new Set<DecoId>();
+  for (const look of looks) {
+    for (const w of Object.values(look?.wear ?? {})) for (const id of wornIds(w)) ids.add(id);
+    if (look?.bomb) ids.add(look.bomb);
+    if (look?.plate) ids.add(look.plate);
+  }
+  if (!ids.size) return;
+  const load = scene.load;
+  load.setPath(ART_BASE);
+  const queue = (json: DecoJson) => {
+    for (const id of ids) {
+      if (scene.textures.exists(decoKey(id)) || scene.textures.exists(kitKey(bombName(id)))) continue;
+      const wear = json.wear[id], plate = json.plate[id], bomb = json.bomb[id];
+      if (wear) load.image(decoKey(id), wear.file);
+      else if (plate) load.image(decoKey(id), plate.file);
+      else if (bomb) load.spritesheet(kitKey(bombName(id)), bomb.file, { frameWidth: bomb.frame_w, frameHeight: bomb.frame_h });
+    }
+  };
+  if (scene.cache.json.exists(DECO_KEY)) queue(scene.cache.json.get(DECO_KEY) as DecoJson);
+  else {
+    load.json(DECO_KEY, 'deco.json');
+    load.once(`filecomplete-json-${DECO_KEY}`, (_key: string, _type: string, json: DecoJson) => queue(json));
+  }
+}
+
+/** 물풍선 장식 정보(그림을 받았으면). 애니메이션도 이때 만든다. 없으면 null → 기본 물풍선 */
+export function bombArt(scene: Phaser.Scene, id: DecoId | undefined): { name: string; meta: KitSprite } | null {
+  if (!id || !scene.cache.json.exists(DECO_KEY)) return null;
+  const info = (scene.cache.json.get(DECO_KEY) as DecoJson).bomb[id];
+  const name = bombName(id);
+  if (!info || !scene.textures.exists(kitKey(name))) return null;
+  const meta: KitSprite = { ...info };
+  createAnims(scene, name, meta);
+  return { name, meta };
+}
+
+/** 이름표 그림 키(받았으면) */
+export function plateArt(scene: Phaser.Scene, id: DecoId | undefined): string | null {
+  return id && scene.textures.exists(decoKey(id)) ? decoKey(id) : null;
+}
+
+/** 받아 둔 장식 그림(받지 못한 것은 빼고) */
+function wearParts(scene: Phaser.Scene, wear: CharWear | undefined): WearArt[] {
+  if (!wear || !scene.cache.json.exists(DECO_KEY)) return [];
+  const json = scene.cache.json.get(DECO_KEY) as DecoJson;
+  return wornIds(wear).flatMap((id) => {
+    const info = json.wear[id];
+    if (!info || !scene.textures.exists(decoKey(id))) return [];
+    return [{ info, img: scene.textures.get(decoKey(id)).getSourceImage() as HTMLImageElement }];
+  });
+}
 
 export interface FxPieceInfo {
   frames: number;
@@ -158,29 +223,45 @@ export function registerAnims(scene: Phaser.Scene): Kit {
 }
 
 /**
- * 자리(seat) 색으로 칠한 캐릭터(크레이지아케이드처럼 팀 색 부분만 바뀐다).
+ * 자리(seat) 색으로 칠하고 장식(꾸미기)을 입힌 캐릭터(크레이지아케이드처럼 팀 색 부분만 바뀐다).
  * 처음 한 번 그림과 애니메이션을 만들고, 이름을 돌려준다: 그림 키 kitKey(이름), 애니메이션 `${이름}:${동작}`.
- * 0번 자리(빨강)나 팀 색 표시가 없는 예전 에셋이면 원래 캐릭터 이름 그대로.
+ * 장식을 입으면 프레임이 넓어질 수 있으므로 그림의 메타는 charMeta(scene, 이름)로 얻는다.
+ * 칠할 것도 입힐 것도 없으면(0번 자리 빨강, 팀 색 표시가 없는 예전 에셋) 원래 캐릭터 이름 그대로.
  */
-export function teamChar(scene: Phaser.Scene, char: string, seat: number): string {
+export function teamChar(scene: Phaser.Scene, char: string, seat: number, wear?: CharWear): string {
   const kit = scene.cache.json.get('bh-kit') as Kit | undefined;
   const meta = kit?.characters?.[char];
-  const tint = kit?.team_tint?.[seat];
-  if (!meta || !tint || !scene.textures.exists(teamMaskKey(char)) || !scene.textures.exists(kitKey(char))) return char;
-  const name = `${char}@${seat}`;
+  if (!kit || !meta || !scene.textures.exists(kitKey(char))) return char;
+  const tint = scene.textures.exists(teamMaskKey(char)) ? kit.team_tint?.[seat] : null;
+  const parts = wearParts(scene, wear);
+  if (!tint && !parts.length) return char;
+  const name = `${char}@${tint ? seat : 0}${parts.length ? `~${wearKey(wear)}` : ''}`;
   const key = kitKey(name);
   if (!scene.textures.exists(key)) {
-    const src = scene.textures.get(kitKey(char)).getSourceImage() as HTMLImageElement;
-    const mask = scene.textures.get(teamMaskKey(char)).getSourceImage() as HTMLImageElement;
-    const tex = scene.textures.addCanvas(key, recolor(src, mask, tint));
+    let src: HTMLImageElement | HTMLCanvasElement = scene.textures.get(kitKey(char)).getSourceImage() as HTMLImageElement;
+    if (tint) src = recolor(src, scene.textures.get(teamMaskKey(char)).getSourceImage() as HTMLImageElement, tint);
+    let m: KitSprite = meta;
+    if (parts.length) {
+      const d = dressSheet(src, meta, parts);
+      src = d.sheet;
+      m = { ...meta, ...d.meta, frame_count: meta.frame_count };
+    }
+    const tex = scene.textures.addCanvas(key, src as HTMLCanvasElement);
     if (!tex) return char;
+    kit.characters[name] = m;
     // 스프라이트시트처럼 번호 프레임(왼쪽 위부터 줄마다)
-    for (let i = 0; i < meta.frame_count; i++) {
-      tex.add(i, 0, (i % meta.columns) * meta.frame_w, Math.floor(i / meta.columns) * meta.frame_h, meta.frame_w, meta.frame_h);
+    for (let i = 0; i < m.frame_count; i++) {
+      tex.add(i, 0, (i % m.columns) * m.frame_w, Math.floor(i / m.columns) * m.frame_h, m.frame_w, m.frame_h);
     }
   }
-  createAnims(scene, name, meta);
+  createAnims(scene, name, kit.characters[name] ?? meta);
   return name;
+}
+
+/** teamChar 가 돌려준 이름의 메타(장식을 입으면 프레임 크기·offset 이 다르다) */
+export function charMeta(scene: Phaser.Scene, name: string, char: string): KitSprite {
+  const kit = scene.cache.json.get('bh-kit') as Kit;
+  return kit.characters[name] ?? kit.characters[char];
 }
 
 /** 키트 그림의 기준점: 'feet' = 칸 아래쪽 가운데(캐릭터, 타일), 'center' = 칸 가운데(효과) */

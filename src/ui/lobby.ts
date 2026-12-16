@@ -28,12 +28,13 @@ import { block, blockedList, isBlocked, unblock } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { DailyUi } from './daily-ui.ts';
 import { DeckEditor, deckMix } from './deck-ui.ts';
+import { DecoEditor } from './deco-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { showModal, toast } from './modal.ts';
 import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
-import { cardIcon, icon, portrait } from './pics.ts';
+import { cardIcon, icon, plateName, portrait } from './pics.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 
@@ -129,9 +130,10 @@ export class Lobby {
   private rankAsked = 0;
   /** 머리줄의 미션·우편 버튼과 그 창 */
   private readonly daily: DailyUi;
-  /** 캐릭터 탭: 캐릭터 / 카드 덱 */
-  private charView: 'chars' | 'deck' = 'chars';
+  /** 캐릭터 탭: 캐릭터 / 카드 덱 / 꾸미기 */
+  private charView: 'chars' | 'deck' | 'deco' = 'chars';
   private readonly decks: DeckEditor;
+  private readonly decos: DecoEditor;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -142,6 +144,12 @@ export class Lobby {
       send: (msg) => host.send(msg),
     });
     this.decks = new DeckEditor({
+      get profile() { return host.state.profile; },
+      get online() { return host.state.net === 'online'; },
+      send: (msg) => host.send(msg),
+      render: () => this.render(),
+    });
+    this.decos = new DecoEditor({
       get profile() { return host.state.profile; },
       get online() { return host.state.net === 'online'; },
       send: (msg) => host.send(msg),
@@ -324,7 +332,7 @@ export class Lobby {
     const box = el('div', { class: 'tab-play' });
     const p = this.p;
     this.yard ??= new LobbyYard();
-    this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님');
+    this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님', p?.wear ?? {});
     box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
     const mode = MODES[this.mode];
@@ -433,7 +441,7 @@ export class Lobby {
     const mode = MODES[room.mode];
     const team = mode.sideSize > 1;
     const seat = (m: RoomMember | undefined, color: number, mine: boolean) => m
-      ? el('div', { class: `room-seat${mine ? ' me' : ''}` }, portrait(m.team[0].id, 32, '', color), el('span', {}, m.name), m.host ? el('small', { class: 'host' }, '방장') : el('span'))
+      ? el('div', { class: `room-seat${mine ? ' me' : ''}` }, portrait(m.team[0].id, 32, '', color), plateName(m.name, m.plate), m.host ? el('small', { class: 'host' }, '방장') : el('span'))
       : el('div', { class: 'room-seat empty' }, el('div', { class: 'pic empty', style: '--s:32px' }), el('span', {}, '빈자리 (AI)'));
     let list: HTMLElement;
     if (team) {
@@ -522,7 +530,7 @@ export class Lobby {
     for (const u of this.users) {
       const tag = u.uid === me ? '나 · ' : friends.has(u.uid) ? '친구 · ' : '';
       const b = el('button', { type: 'button', class: `user-chip s-${u.state}${u.uid === me ? ' me' : ''}${friends.has(u.uid) ? ' friend' : ''}${isBlocked(u.uid) ? ' blocked' : ''}` },
-        portrait(u.lead, 36), el('b', {}, u.name), el('small', {}, `${tag}${STATE_LABEL[u.state]}`), u.points !== undefined ? tierPill(u.points, 'mini') : el('span'));
+        portrait(u.lead, 36), plateName(u.name, u.plate, 'b'), el('small', {}, `${tag}${STATE_LABEL[u.state]}`), u.points !== undefined ? tierPill(u.points, 'mini') : el('span'));
       b.addEventListener('click', () => this.showPerson(u));
       strip.append(b);
     }
@@ -853,13 +861,18 @@ export class Lobby {
     const p = this.p;
     const box = el('div', { class: 'tab-chars' });
     const seg = el('div', { class: 'seg char-seg' });
-    for (const [v, label] of [['chars', '캐릭터'], ['deck', '카드 덱']] as const) {
+    for (const [v, label] of [['chars', '캐릭터'], ['deck', '카드 덱'], ['deco', '꾸미기']] as const) {
       const b = el('button', { type: 'button', class: `btn${this.charView === v ? ' on' : ''}` }, label);
-      b.addEventListener('click', () => { if (v === 'deck') this.decks.openActive(); this.charView = v; this.body.scrollTop = 0; this.render(); });
+      b.addEventListener('click', () => {
+        if (v === 'deck') this.decks.openActive();
+        if (v === 'deco' && this.charView !== 'deco') this.decos.open();
+        this.charView = v; this.body.scrollTop = 0; this.render();
+      });
       seg.append(b);
     }
     box.append(seg);
     if (this.charView === 'deck') { box.append(this.decks.view()); return box; }
+    if (this.charView === 'deco') { box.append(this.decos.view()); return box; }
     box.append(this.teamCard());
     const grid = el('div', { class: 'char-grid' });
     for (const id of CHAR_IDS) {
@@ -912,7 +925,9 @@ export class Lobby {
       });
       slotRow.append(b);
     });
-    box.append(el('h4', {}, '팀 자리'), slotRow);
+    const dress = el('button', { type: 'button', class: 'btn small' }, '꾸미기');
+    dress.addEventListener('click', () => { this.decos.open(id); this.charView = 'deco'; this.body.scrollTop = 0; this.render(); });
+    box.append(el('div', { class: 'row' }, el('h4', { class: 'grow' }, '팀 자리'), dress), slotRow);
     // 레벨업
     if (lv < MAX_LEVEL) {
       const cost = levelCost(lv);

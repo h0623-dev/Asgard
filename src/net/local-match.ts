@@ -4,6 +4,7 @@
  */
 import { botAction, fallbackAction } from '../shared/ai.ts';
 import { deckOf } from '../shared/deck.ts';
+import { botLook, lookOf, type Look } from '../shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../shared/match.ts';
 import { BOARD_IDS, MODES, type ModeId } from '../shared/data.ts';
 import { BATTLE_SECONDS, TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
@@ -34,9 +35,10 @@ export class LocalMatch {
     const leads = new Set([mine[0].id]);
     const order = shuffle<boolean>(Array.from({ length: MODES[mode].seats }, (_, i) => i === 0), rand);
     this.seats = order.map((me, seat) => {
-      if (me) return { seat, name: profile.name, bot: false, connected: true, team: mine };
+      const withLook = (look: Look) => (Object.keys(look).length ? { look } : {});
+      if (me) return { seat, name: profile.name, bot: false, connected: true, team: mine, ...withLook(lookOf(profile, mine.map((t) => t.id))) };
       const team = botTeam(level, rand, leads);
-      return { seat, name: botName(team, used), bot: true, connected: true, team };
+      return { seat, name: botName(team, used), bot: true, connected: true, team, ...withLook(botLook(rand, team.map((t) => t.id))) };
     });
     this.seat = order.indexOf(true);
     const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;

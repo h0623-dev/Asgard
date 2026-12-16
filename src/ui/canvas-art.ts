@@ -7,6 +7,8 @@
  */
 import { ART_BASE } from '../config.ts';
 import { CHAR_IDS, type CharId } from '../shared/data.ts';
+import type { CharWear } from '../shared/deco.ts';
+import { dressSheet, wearArt, wearKey } from './dress.ts';
 import { recolor } from './recolor.ts';
 
 export const CELL = 40;
@@ -148,4 +150,26 @@ export async function preloadArt(onProgress: (done: number, total: number) => vo
   let done = 0;
   onProgress(0, jobs.length);
   await Promise.all(jobs.map((j) => j.catch(() => null).then(() => onProgress(++done, jobs.length))));
+}
+
+const dressed = new Map<string, Promise<{ sheet: Sheet; meta: SpriteMeta } | null>>();
+/**
+ * 장식을 입힌 캐릭터 그림(저마다의 색). 장식이 없거나 꾸미기 그림이 없는 예전 에셋이면 입히지 않은 그림.
+ * 같은 차림은 한 번만 만든다
+ */
+export function dressedChar(id: CharId, wear: CharWear | undefined): Promise<{ sheet: Sheet; meta: SpriteMeta } | null> {
+  const key = `${id}|${wearKey(wear)}`;
+  let p = dressed.get(key);
+  if (!p) {
+    p = (async () => {
+      const [kit, sheet, parts] = await Promise.all([loadKit(), charSheet(id), wearArt(wear)]);
+      const meta = kit.characters[id];
+      if (!sheet || !meta) return null;
+      if (!parts.length) return { sheet, meta };
+      const d = dressSheet(sheet, meta, parts);
+      return { sheet: d.sheet, meta: { ...meta, ...d.meta } };
+    })().catch(() => null);
+    dressed.set(key, p);
+  }
+  return p;
 }

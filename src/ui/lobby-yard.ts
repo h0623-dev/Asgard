@@ -1,14 +1,16 @@
 /**
  * 로비 '대전' 탭 위쪽의 마을 마당: 가진 캐릭터(팀 먼저, 최대 6명)가 붐힐마을 잔디밭을 걸어 다닌다.
- * 캐릭터는 저마다의 색(kit.json char_color)이고, 누르면 만세한다(캐릭터 이름은 띄우지 않는다).
+ * 캐릭터는 저마다의 색(kit.json char_color)에 입힌 장식(꾸미기)을 입고, 누르면 만세한다(캐릭터 이름은 띄우지 않는다).
  * 팀 맨 앞(공격 자리, 판에서 내 말) 캐릭터 머리 위에는 내 닉네임이 늘 보인다.
  * 로비에서는 Phaser 를 받지 않으므로 canvas 2D 로 그린다. 에셋이 없으면 보이지 않는다.
  * 화면에 보일 때만 움직이고(탭을 옮기거나 판에 들어가면 멈춤), '동작 줄이기' 설정이면 걷지 않는다.
  */
 import { sfx } from '../audio/sound.ts';
 import type { CharId } from '../shared/data.ts';
-import { CELL, charSheet, frameAt, loadAtlas, loadKit, rand, type Anim, type Atlas, type KitJson, type Sheet, type SpriteMeta } from './canvas-art.ts';
+import type { CharWear } from '../shared/deco.ts';
+import { CELL, dressedChar, frameAt, loadAtlas, loadKit, rand, type Anim, type Atlas, type KitJson, type Sheet, type SpriteMeta } from './canvas-art.ts';
 import { el } from './dom.ts';
+import { wearKey } from './dress.ts';
 import { hasArt } from './pics.ts';
 
 const MAX_WALKERS = 6;
@@ -25,6 +27,8 @@ const TAG_UP = 78;
 type Dir = 'down' | 'up' | 'left' | 'right';
 interface Walker {
   id: CharId;
+  /** 입은 장식(wearKey). 바뀌면 그림을 다시 받는다 */
+  look: string;
   sheet: Sheet;
   meta: SpriteMeta;
   /** 발 위치(마당 좌표, CSS px) */
@@ -55,6 +59,7 @@ export class LobbyYard {
   private map: Atlas | null = null;
   private walkers: Walker[] = [];
   private want: CharId[] = [];
+  private wear: Partial<Record<CharId, CharWear>> = {};
   /** 닉네임을 다는 캐릭터(팀 맨 앞)와 닉네임 */
   private lead: CharId | null = null;
   private nick = '';
@@ -75,8 +80,9 @@ export class LobbyYard {
   }
 
   /** 마당에 나올 캐릭터: 팀 먼저, 그다음 가진 캐릭터. 팀 맨 앞 캐릭터 머리 위에 닉네임 */
-  setChars(team: CharId[], owned: CharId[], nick: string): void {
+  setChars(team: CharId[], owned: CharId[], nick: string, wear: Partial<Record<CharId, CharWear>> = {}): void {
     this.want = [...new Set([...team, ...owned])].slice(0, MAX_WALKERS);
+    this.wear = wear;
     this.lead = team[0] ?? null;
     this.nick = nick;
     this.sync();
@@ -111,12 +117,19 @@ export class LobbyYard {
     if (!this.kit) return;
     this.walkers = this.walkers.filter((w) => this.want.includes(w.id));
     for (const id of this.want) {
-      if (this.walkers.some((w) => w.id === id)) continue;
-      void charSheet(id).then((sheet) => {
-        if (!sheet || !this.want.includes(id) || this.walkers.some((w) => w.id === id)) return;
-        const meta = this.kit!.characters[id];
+      const look = wearKey(this.wear[id]);
+      if (this.walkers.some((w) => w.id === id && w.look === look)) continue;
+      void dressedChar(id, this.wear[id]).then((art) => {
+        if (!art || !this.want.includes(id) || wearKey(this.wear[id]) !== look) return;
+        const old = this.walkers.find((w) => w.id === id);
+        if (old) {
+          // 장식만 바뀌었다: 서 있던 곳 그대로 그림만 바꾼다
+          Object.assign(old, { look, sheet: art.sheet, meta: art.meta });
+          this.draw();
+          return;
+        }
         const [x, y] = this.spot();
-        this.walkers.push({ id, sheet, meta, x, y, dir: 'down', tx: x, ty: y, moving: false, wait: rand(200, 1600), t: rand(0, 1000), cheer: 0 });
+        this.walkers.push({ id, look, sheet: art.sheet, meta: art.meta, x, y, dir: 'down', tx: x, ty: y, moving: false, wait: rand(200, 1600), t: rand(0, 1000), cheer: 0 });
         this.wake();
       });
     }

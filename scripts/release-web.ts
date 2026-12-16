@@ -203,6 +203,10 @@ function main(): void {
     if (!opt['allow-no-art'] && !(existsSync('dist/boomhill/kit.json') && existsSync('dist/bi'))) {
       fail('붐힐 에셋이나 BI 가 빌드에 없습니다. npm run assets 를 먼저 하세요');
     }
+    // 꾸미기 그림(deco.json, deco/)이 없는 예전 에셋이면 꾸미기가 기본 모습으로만 보인다
+    if (!opt['allow-no-art'] && !existsSync('dist/boomhill/deco.json')) {
+      fail('꾸미기 그림(boomhill/deco.json)이 빌드에 없습니다. npm run assets 를 다시 하세요');
+    }
     const zip = zipFiles(readTree('dist'));
     mkdirSync(join(out, 'bundles'), { recursive: true });
     writeFileSync(join(out, 'bundles', `${version}.zip`), zip);

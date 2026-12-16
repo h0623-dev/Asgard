@@ -3,6 +3,7 @@
  * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
  */
 import type { BoardId, CharId, DeckCards, ModeId } from './data.ts';
+import type { DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
@@ -14,7 +15,8 @@ export type { Profile };
  *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
- *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile 을 더했다.
+ *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -22,7 +24,8 @@ export const PROTOCOL_VERSION = 4;
 export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
-export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[] }
+/** look: 그 자리의 꾸미기(팀 캐릭터 장식·물풍선·이름표, src/shared/deco.ts) */
+export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[]; look?: Look }
 /** 방에서 고르는 판: 판 id 또는 무작위 */
 export type BoardPick = BoardId | 'random';
 /** 채팅하는 곳: 광장(판 밖의 모두) / 방 / 판(모두) / 판(우리 편만, 팀전) */
@@ -39,8 +42,8 @@ export type UserState = 'lobby' | 'room' | 'queue' | 'match' | 'watch';
 export interface LiveMatch { id: string; kind: MatchKind; mode: ModeId; board: BoardId; players: { name: string; lead: CharId; bot: boolean }[]; watchers: number }
 /** 한 판을 관전할 수 있는 사람 수 */
 export const WATCH_MAX = 20;
-/** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터. points: 이번 시즌 랭크 점수(랭크전을 했을 때만) */
-export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number; points?: number }
+/** 광장의 접속자 목록 한 줄. lead: 팀 맨 앞(공격 자리) 캐릭터. points: 이번 시즌 랭크 점수(랭크전을 했을 때만). plate: 이름표 */
+export interface OnlineUser { uid: string; name: string; lead: CharId; state: UserState; games: number; firsts: number; points?: number; plate?: DecoId }
 /** 랭킹 한 줄(src/shared/ranking.ts). wins: 개인전 1등·팀전 이김 */
 export interface RankRow { rank: number; uid: string; name: string; lead: CharId; points: number; games: number; wins: number }
 /** 랭킹에 보여 주는 인원 */
@@ -57,7 +60,7 @@ export const PLAZA_HISTORY = 40;
 export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string; points?: number }
 
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
-export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean }
+export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean; plate?: DecoId }
 
 export type ClientMsg =
   /** build: 앱의 빌드 번호(config.ts BUILD_ID). 서버가 내보낸 최신 묶음과 다르면 update 를 받는다 */
@@ -116,7 +119,11 @@ export type ClientMsg =
   /** 카드 덱 저장(slot: 덱 칸, cards: 카드별 장수, name: 덱 이름) */
   | { t: 'setDeck'; slot: number; cards: DeckCards; name?: string }
   /** 판에 가져갈 덱 고르기 */
-  | { t: 'useDeck'; slot: number };
+  | { t: 'useDeck'; slot: number }
+  /** 꾸미기 사기(코인). 장식이면 char 에게 바로 입힌다 */
+  | { t: 'buyDeco'; id: DecoId; char?: CharId }
+  /** 꾸미기 입히기·떼기(id null). 장식(머리·등·손)은 char 가 있어야 한다 */
+  | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
