@@ -14,8 +14,11 @@ services:
     environment:
       PORT: "8787"
       DB_FILE: /data/game.db
+      # 자동 업데이트: 이 파일의 빌드 번호와 다른 앱에는 "업데이트가 필요합니다"를 보낸다
+      RELEASE_MANIFEST: /release/latest.json
     volumes:
       - game-data:/data          # game.db 와 backups/ (지우면 모든 손님 계정이 사라짐)
+      - ./site/app:/release:ro   # npm run release:web 이 올리는 업데이트 묶음(Caddy 가 /app/ 으로 내줌)
     logging:
       driver: local
       options:

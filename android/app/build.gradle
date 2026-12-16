@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "com.example.boomhillballoon"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        // 안드로이드 코드·플러그인을 바꾸면 올리고, 업데이트 묶음에 --min-native 로 알린다(docs/04 8-2).
+        // 2: 자동 업데이트 플러그인(@capgo/capacitor-updater) 추가
+        versionCode 2
+        versionName "0.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
+import { readRelease, watchRelease } from '../server/release.ts';
 import { MemoryStore, SqliteStore, backupDatabase } from '../server/store.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
 import { waitingSeats } from '../src/shared/rules.ts';
@@ -19,8 +20,8 @@ class Client {
   private waiters: { pred: (m: ServerMsg) => boolean; resolve: (m: ServerMsg) => void }[] = [];
   ws: WebSocket;
   private opened: Promise<void>;
-  constructor() {
-    this.ws = new WebSocket(url);
+  constructor(at = url) {
+    this.ws = new WebSocket(at);
     this.opened = new Promise<void>((r) => this.ws.once('open', () => r()));
     this.ws.on('message', (d) => {
       const m = JSON.parse(String(d)) as ServerMsg;
@@ -40,11 +41,12 @@ class Client {
       this.waiters.push({ pred: p, resolve: (m) => { clearTimeout(timer); this.msgs.splice(this.msgs.indexOf(m), 1); resolve(m as Extract<ServerMsg, { t: T }>); } });
     });
   }
-  async hello(token?: string) {
+  async hello(token?: string, build = 'test-build') {
     await this.open();
-    this.send({ t: 'hello', v: PROTOCOL_VERSION, token });
+    this.send({ t: 'hello', v: PROTOCOL_VERSION, token, build });
     return this.wait('welcome');
   }
+  closed() { return new Promise<void>((r) => (this.ws.readyState === WebSocket.CLOSED ? r() : this.ws.once('close', () => r()))); }
   close() { this.ws.close(); }
 }
 
@@ -75,6 +77,8 @@ describe('game server', () => {
     const a = new Client();
     await a.open();
     a.send({ t: 'hello', v: 999 });
+    expect((await a.wait('error')).message).toMatch(/점검/);
+    a.send({ t: 'hello', v: 1 });
     expect((await a.wait('error')).message).toMatch(/업데이트/);
     a.ws.send('not json');
     await a.wait('error');
@@ -282,6 +286,81 @@ describe('sqlite store', () => {
     const copy = new SqliteStore(made[2]);
     expect(copy.byId(p.id)?.coins).toBe(777);
     copy.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('auto update (release)', () => {
+  let rel: GameServer;
+  let relHttp: Server;
+  let relUrl = '';
+  beforeAll(async () => {
+    rel = new GameServer({ store: new MemoryStore() });
+    relHttp = createServer();
+    const wss = new WebSocketServer({ server: relHttp, path: '/ws' });
+    rel.attach(wss);
+    await new Promise<void>((r) => relHttp.listen(0, r));
+    relUrl = `ws://127.0.0.1:${(relHttp.address() as AddressInfo).port}/ws`;
+  });
+  afterAll(() => { rel.close(); relHttp.close(); });
+
+  it('asks running apps of another build to update and drops them', async () => {
+    const old = new Client(relUrl);
+    await old.hello(undefined, '0.2.0-aaaaaaaaaa');
+    const fresh = new Client(relUrl);
+    await fresh.hello(undefined, '0.2.0-bbbbbbbbbb');
+    rel.setRelease('0.2.0-bbbbbbbbbb');
+    await old.wait('update');
+    await old.closed();
+    expect(rel.stats().release).toBe('0.2.0-bbbbbbbbbb');
+    // 같은 빌드는 그대로, 같은 값을 다시 알려도 아무 일 없음
+    rel.setRelease('0.2.0-bbbbbbbbbb');
+    fresh.send({ t: 'rename', name: '최신' });
+    expect((await fresh.wait('profile')).profile.name).toBe('최신');
+    expect(fresh.msgs.some((m) => m.t === 'update')).toBe(false);
+    fresh.close();
+  });
+
+  it('asks new connections of another build (or none) to update', async () => {
+    rel.setRelease('0.2.0-bbbbbbbbbb');
+    const a = new Client(relUrl);
+    await a.open();
+    a.send({ t: 'hello', v: PROTOCOL_VERSION, build: '0.2.0-aaaaaaaaaa' });
+    await a.wait('update');
+    await a.closed();
+    expect(a.msgs.some((m) => m.t === 'welcome')).toBe(false);
+    const b = new Client(relUrl);
+    await b.open();
+    b.send({ t: 'hello', v: PROTOCOL_VERSION });
+    await b.wait('update');
+    const c = new Client(relUrl);
+    expect((await c.hello(undefined, '0.2.0-bbbbbbbbbb')).profile.id).toBeTruthy();
+    c.close();
+    // 내보낸 묶음이 없으면 확인하지 않는다
+    rel.setRelease(null);
+    const d = new Client(relUrl);
+    expect((await d.hello(undefined, 'anything')).profile.id).toBeTruthy();
+    d.close();
+  });
+
+  it('reads latest.json and follows changes, keeping the last value while it is half written', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bnb-rel-'));
+    const file = join(dir, 'latest.json');
+    expect(readRelease(file)).toBeNull();
+    writeFileSync(file, '{"version": "0.2.0-abc');
+    expect(readRelease(file)).toBeUndefined();
+    writeFileSync(file, JSON.stringify({ version: '0.2.0-abc', url: 'bundles/x.zip' }));
+    expect(readRelease(file)).toBe('0.2.0-abc');
+    const seen: (string | null)[] = [];
+    const stop = watchRelease(file, (v) => seen.push(v), 20);
+    writeFileSync(file, 'garbage');
+    await new Promise((r) => setTimeout(r, 60));
+    writeFileSync(file, JSON.stringify({ version: '0.2.1-def' }));
+    await new Promise((r) => setTimeout(r, 60));
+    rmSync(file);
+    await new Promise((r) => setTimeout(r, 60));
+    stop();
+    expect(seen).toEqual(['0.2.0-abc', '0.2.1-def', null]);
     rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -3,8 +3,11 @@ import { App } from './app.ts';
 import { installAudioUnlock } from './audio/sound.ts';
 import { runBootSequence } from './ui/boot.ts';
 import { installBackButton } from './platform/native.ts';
+import { startUpdater, watchUpdates } from './platform/updater.ts';
 import { probeArt } from './ui/pics.ts';
 
+// 자동 업데이트(절대 규칙): 가장 먼저 — 이 묶음이 잘 켜졌다고 알리고 새 버전을 확인한다
+const update = startUpdater().catch(() => ({ kind: 'none' }) as const);
 installAudioUnlock();
 const app = new App(document.getElementById('lobby')!, document.getElementById('match')!);
 // 안드로이드 뒤로가기(시작 화면부터)
@@ -15,6 +18,10 @@ if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { _
 // 시작 화면(BI·고유번호·출처 표기)을 보여 주는 동안 에셋 확인, 그림 미리 받기
 const art = probeArt();
 const skipBoot = new URLSearchParams(location.search).has('skipboot') && import.meta.env.DEV;
-(skipBoot ? Promise.resolve() : runBootSequence(document.getElementById('boot')!, art))
+(skipBoot ? update.then(() => undefined) : runBootSequence(document.getElementById('boot')!, art, update))
   .then(() => art)
-  .then(() => app.start());
+  .then(() => {
+    app.start();
+    // 실행 중에 새 버전이 나오면 "업데이트가 필요합니다" → 게임 종료(서버가 알려 주는 것과 같다)
+    void watchUpdates(() => app.updateRequired());
+  });

@@ -47,6 +47,8 @@ class Session {
   alive = true;
   lastEmote = 0;
   budget = 20;
+  /** 앱의 빌드 번호(hello) */
+  build = '';
   readonly ws: WebSocket;
   constructor(ws: WebSocket) { this.ws = ws; }
 }
@@ -111,6 +113,8 @@ export class GameServer {
   private readonly animScale: number;
   private readonly botThinkMs: number;
   private readonly log: (msg: string) => void;
+  /** 지금 내보낸 업데이트 묶음의 빌드 번호(latest.json). 이것과 다른 앱은 업데이트를 요구한다. null 이면 확인 안 함 */
+  private release: string | null = null;
 
   constructor(opts: ServerOptions) {
     this.store = opts.store;
@@ -141,7 +145,31 @@ export class GameServer {
     for (const s of this.sessions) s.ws.close();
   }
 
-  stats() { return { sessions: this.sessions.size, queue: this.queue.length, rooms: this.rooms.size, matches: this.matches.size }; }
+  stats() { return { sessions: this.sessions.size, queue: this.queue.length, rooms: this.rooms.size, matches: this.matches.size, release: this.release }; }
+
+  /**
+   * 자동 업데이트(절대 규칙, CLAUDE.md): 새 묶음을 내보냈다(server/release.ts 가 latest.json 을 보고 부른다).
+   * 다른 빌드로 접속해 있는 앱에는 모두 {t:'update'} 를 보내고 끊는다 → 앱은 "업데이트가 필요합니다" 후 종료,
+   * 다음에 켤 때 새 묶음을 받는다. 판 도중이던 사람은 연결이 끊긴 것과 같이 처리된다(봇이 대신 둔다)
+   */
+  setRelease(build: string | null): void {
+    if (build === this.release) return;
+    this.release = build;
+    if (!build) return;
+    let n = 0;
+    for (const s of [...this.sessions]) {
+      if (!s.profile || s.build === build) continue; // hello 전이면 hello 에서 확인한다
+      this.requireUpdate(s);
+      n++;
+    }
+    this.log(`release ${build}: asked ${n} app(s) to update`);
+  }
+
+  private requireUpdate(s: Session): void {
+    this.send(s, { t: 'update' });
+    this.disconnect(s);
+    s.ws.close();
+  }
 
   // ── 연결 ──
   private connect(ws: WebSocket): void {
@@ -208,9 +236,16 @@ export class GameServer {
     }
   }
 
-  private hello(s: Session, msg: { v: number; token?: string }): void {
-    if (msg.v !== PROTOCOL_VERSION) { this.send(s, { t: 'error', message: '앱을 최신 버전으로 업데이트해 주세요' }); return; }
+  private hello(s: Session, msg: { v: number; token?: string; build?: unknown }): void {
     if (s.profile) return;
+    s.build = typeof msg.build === 'string' ? msg.build.slice(0, 80) : '';
+    if (msg.v !== PROTOCOL_VERSION) {
+      // 자동 업데이트가 있는 앱(3 이상)이 서버보다 낡았으면 업데이트를 요구한다. 서버가 더 낡았으면(바꾸는 중) 잠시 뒤에
+      if (typeof msg.v === 'number' && msg.v >= 3 && msg.v < PROTOCOL_VERSION) this.requireUpdate(s);
+      else this.send(s, { t: 'error', message: msg.v > PROTOCOL_VERSION ? '서버 점검 중입니다. 잠시 뒤에 다시 접속해 주세요' : '앱을 최신 버전으로 업데이트해 주세요' });
+      return;
+    }
+    if (this.release && s.build !== this.release) { this.requireUpdate(s); return; }
     let token = typeof msg.token === 'string' && msg.token.length < 100 ? msg.token : '';
     let profile = token ? this.store.byToken(token) : null;
     if (profile) this.store.touch(profile.id, Date.now());

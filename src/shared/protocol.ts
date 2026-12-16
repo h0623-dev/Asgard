@@ -7,14 +7,19 @@ import type { Profile } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
-export const PROTOCOL_VERSION = 2;
+/**
+ * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
+ * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
+ */
+export const PROTOCOL_VERSION = 3;
 export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
 export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[] }
 
 export type ClientMsg =
-  | { t: 'hello'; v: number; token?: string }
+  /** build: 앱의 빌드 번호(config.ts BUILD_ID). 서버가 내보낸 최신 묶음과 다르면 update 를 받는다 */
+  | { t: 'hello'; v: number; token?: string; build?: string }
   | { t: 'rename'; name: string }
   | { t: 'setTeam'; team: CharId[] }
   | { t: 'levelUp'; id: CharId }
@@ -44,7 +49,9 @@ export type ServerMsg =
   | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile }
   | { t: 'left' }
   /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */
-  | { t: 'deleted' };
+  | { t: 'deleted' }
+  /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
+  | { t: 'update' };
 
 /** 행동 제한 시간(초) */
 export const TURN_SECONDS = 15;

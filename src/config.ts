@@ -7,7 +7,13 @@
  * 다른 회사 게임(장르 참고작)의 이름은 쓰지 않는다.
  */
 export const GAME_TITLE = 'BNB 주사위를 굴려라';
-export const GAME_VERSION = '0.2.0';
+/** 사람이 읽는 버전(package.json 의 version) */
+export const GAME_VERSION = __APP_VERSION__;
+/**
+ * 빌드 번호(버전 + 내용 해시, vite.config.ts). 자동 업데이트와 서버가 "최신 앱인지"를 이 값으로 본다.
+ * 업데이트 묶음의 latest.json 의 version 과 같으면 최신이다
+ */
+export const BUILD_ID = __BUILD_ID__;
 
 // ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
 
@@ -52,6 +58,10 @@ export const STORAGE_KEYS = {
   token: 'boomhill-dice/token',
   /** 마지막으로 받은 프로필(오프라인 연습용) */
   profile: 'boomhill-dice/profile',
+  /** 자동 업데이트: 바꾸려던 묶음의 빌드 번호(다음에 켜졌을 때 성공했는지 본다) */
+  updatePending: 'boomhill-dice/update-pending',
+  /** 자동 업데이트: 적용하지 못한 묶음의 빌드 번호 */
+  updateFailed: 'boomhill-dice/update-failed',
 } as const;
 
 /**
@@ -81,6 +91,23 @@ export function privacyUrl(): string | null {
   if (!ws.startsWith('wss://')) return null;
   try {
     return new URL('/privacy', ws.replace(/^wss:/, 'https:')).href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 자동 업데이트 안내 파일(latest.json) 주소. src/platform/updater.ts 가 앱을 켤 때 읽는다.
+ * 게임 서버(deploy/, Caddy)가 같은 도메인의 /app/ 에서 업데이트 묶음을 내주므로 wss://도메인/ws 면 https://도메인/app/latest.json.
+ * 다른 곳에 올렸다면 VITE_UPDATE_URL 로 정한다(https 만). 개발 서버(ws://)에서는 없음 → 업데이트 확인을 하지 않는다
+ */
+export function updateUrl(): string | null {
+  const env = import.meta.env.VITE_UPDATE_URL as string | undefined;
+  if (env) return env;
+  const ws = serverUrl();
+  if (!ws.startsWith('wss://')) return null;
+  try {
+    return new URL('/app/latest.json', ws.replace(/^wss:/, 'https:')).href;
   } catch {
     return null;
   }

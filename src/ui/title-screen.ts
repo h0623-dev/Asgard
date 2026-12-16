@@ -382,6 +382,19 @@ export class TitleScreen {
       .then(() => { this.progress = 1; });
   }
 
+  /**
+   * 새 버전 받기(자동 업데이트): 막대와 글을 받는 진행률로 쓴다. 화면에 붙인 뒤 run() 대신 부른다.
+   * ratio 가 null 이면 받기 전(0%)
+   */
+  showUpdate(ratio: number | null): void {
+    this.scene.start();
+    const p = Math.round(Math.max(0, Math.min(1, ratio ?? 0)) * 100);
+    this.fill.style.width = `${p}%`;
+    this.pct.textContent = `새 버전으로 업데이트하는 중… ${p}%`;
+    this.loading.setAttribute('aria-label', '새 버전 받기');
+    this.loading.setAttribute('aria-valuenow', String(p));
+  }
+
   /** 화면에 붙인 뒤: 막대를 채우고, 다 차면 터치(또는 Enter·Space)를 기다린다 */
   run(): Promise<void> {
     this.scene.start();

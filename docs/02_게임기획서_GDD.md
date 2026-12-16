@@ -171,10 +171,12 @@
 | 연출 시간 | 서버가 이벤트 연출 시간(`animMs`)만큼 기다린 뒤 AI를 움직이고 제한 시간을 셈 |
 | 오프라인 | 서버에 못 붙으면 기기 안에서 연습 판(보상 없음) |
 | 남용 방지 | 연결당 메시지 수 제한, 이모트 1.5초 제한, 같은 계정 중복 접속 차단 |
+| 자동 업데이트 | **절대 규칙**(`CLAUDE.md`). `npm run release:web` 이 웹 코드·그림을 묶어 서버 `/app/` 에 올림(`latest.json` + `bundles/<빌드 번호>.zip`). 앱은 켤 때(BI 동안) 확인해 시작 화면 막대로 받아 바로 바꾸고(`src/platform/updater.ts`, `@capgo/capacitor-updater`, 플러그인 회사 서버로는 아무것도 안 보냄), 실행 중에는 서버가 `{t:'update'}` 를 보내거나 앱이 다시 확인해서 "업데이트가 필요합니다" → 종료. 앱(APK) 자체가 낡았으면 스토어 안내(`minNative`) |
 
 ### 서버 운영(출시 전에 정해야 함)
 - **서버는 직접 띄워야 합니다.** 작은 VPS나 컨테이너 호스팅 1대로 시작할 수 있습니다(비용은 창작자 부담).
-- 출시 빌드는 `VITE_SERVER_URL=wss://도메인/ws npm run build`. 안드로이드는 암호화 안 된 `ws://`를 막습니다.
+- 출시 빌드는 `VITE_SERVER_URL=wss://도메인/ws npm run build`. 안드로이드는 암호화 안 된 `ws://`를 막습니다. 이 주소가 없으면 자동 업데이트도 되지 않습니다.
+- 새 버전 내보내기: `npm run release:web -- --upload`(`docs/04` 8). 서버는 `RELEASE_MANIFEST`(latest.json)를 보고 다른 빌드의 앱에 업데이트를 요구합니다.
 - 서버 실행: `PORT=8787 DB_FILE=./data/game.db npm run server`. 상태 확인 `GET /health`.
 - `data/game.db`를 백업하세요(`npm run backup`, 켜진 채로 됨). 지우면 모든 손님 계정이 사라집니다.
 - 배포: `deploy/`(Docker + Caddy HTTPS, 백업·복구 스크립트). 순서는 `docs/04_서버_배포.md`.
@@ -197,11 +199,13 @@
 ## 9. 코드 구조
 ```
 src/shared/   규칙·데이터·성장·프로토콜·AI (서버와 클라이언트가 같이 씀, 순수 로직)
-server/       게임 서버(매칭, 방, 판 진행, 저장)
+server/       게임 서버(매칭, 방, 판 진행, 저장, 업데이트 요구 release.ts)
 src/net/      서버 연결, 오프라인 연습 판
+src/platform/ 안드로이드 기능(뒤로가기·끝내기 native.ts, 자동 업데이트 updater.ts), 기기 저장소
+scripts/      붐힐 에셋 받기(boomhill/), 업데이트 묶음 만들기(release-web.ts)
 src/game/     Phaser 보드 화면(지형 배치, 카메라), 전투 무대, 에셋 로딩, 연출용 상태 갱신
 src/audio/    효과음·배경음(Web Audio 합성)
-src/ui/       로비(마을 마당 포함), 판 화면 HUD, 주사위·전투 연출, 시작 화면(마을 타이틀·로딩, 필수 표기)
+src/ui/       로비(마을 마당 포함), 판 화면 HUD, 주사위·전투 연출, 시작 화면(마을 타이틀·로딩, 필수 표기), 업데이트 화면(update-ui.ts)
 tests/        규칙·밸런스·성장·서버·화면 상태 테스트
 ```
 

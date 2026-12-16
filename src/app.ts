@@ -12,6 +12,7 @@ import type { ClientMsg, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
+import { showUpdateRequired } from './ui/update-ui.ts';
 import { playBgm } from './audio/sound.ts';
 
 function loadCachedProfile(): Profile | null {
@@ -31,6 +32,8 @@ export class App implements LobbyHost, MatchHost {
   private match: MatchView | null = null;
   private local: LocalMatch | null = null;
   private kicked = false;
+  /** 새 버전이 나와 끝내기만 남았다(자동 업데이트) */
+  private outdated = false;
   private resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
@@ -90,8 +93,21 @@ export class App implements LobbyHost, MatchHost {
   }
 
   reconnect(): void {
+    if (this.outdated) return;
     this.kicked = false;
     this.conn.reconnectNow();
+  }
+
+  /**
+   * 새 버전이 나왔다(게임 서버의 {t:'update'} 또는 updater 의 확인): 연결을 끊고 "업데이트가 필요합니다" →
+   * 확인하면 게임 종료. 다음에 켜면 자동으로 업데이트된다(절대 규칙, CLAUDE.md)
+   */
+  updateRequired(): void {
+    if (this.outdated) return;
+    this.outdated = true;
+    this.kicked = true;
+    this.conn.stop();
+    showUpdateRequired();
   }
 
   /** 판 화면을 닫고 로비로 */
@@ -182,6 +198,9 @@ export class App implements LobbyHost, MatchHost {
           { label: '닫기', back: true },
           { label: '새로 시작', primary: true, onClick: () => this.reconnect() },
         ]);
+        break;
+      case 'update':
+        this.updateRequired();
         break;
       case 'left':
         if (this.match) this.endMatch();

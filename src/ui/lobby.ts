@@ -3,7 +3,7 @@
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
-  CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, GAME_VERSION, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, privacyUrl, serverUrl,
+  BUILD_ID, CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, privacyUrl, serverUrl,
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
 import { CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, POSITIONS, TILE_NAMES, charStats, levelGain, type CharId, type TileType } from '../shared/data.ts';
@@ -340,7 +340,7 @@ export class Lobby {
       el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
-        el('p', { class: 'muted' }, `버전 ${GAME_VERSION} · 서버 ${serverUrl()}`)));
+        el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
   }
 
   /** 계정 지우기(서버의 프로필 삭제). 되돌릴 수 없어 한 번 더 묻는다 */

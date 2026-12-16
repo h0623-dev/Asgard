@@ -26,3 +26,7 @@ android/app/src/art/
 assets/store/
 # 서버 배포 설정(도메인 등)
 deploy/.env
+# 업데이트 묶음(붐힐 에셋이 들어 있어 재배포 금지): npm run release:web 이 만들고 서버의 deploy/site/app/ 에 올린다
+release/
+deploy/site/app/*
+!deploy/site/app/.gitkeep

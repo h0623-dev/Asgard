@@ -1,6 +1,7 @@
 /**
  * 게임 서버 연결(WebSocket). 끊기면 점점 늦게(최대 15초) 다시 붙고, 붙으면 저장해 둔 토큰으로 hello를 보낸다.
  */
+import { BUILD_ID } from '../config.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../shared/protocol.ts';
 
 export type NetStatus = 'connecting' | 'online' | 'offline';
@@ -69,7 +70,7 @@ export class Connection {
     ws.onopen = () => {
       clearTimeout(timeout);
       const token = this.token();
-      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, ...(token ? { token } : {}) } satisfies ClientMsg));
+      ws.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, build: BUILD_ID, ...(token ? { token } : {}) } satisfies ClientMsg));
     };
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;

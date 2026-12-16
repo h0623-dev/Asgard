@@ -11,6 +11,17 @@
 		reverse_proxy game:8787
 	}
 
+	# 자동 업데이트(절대 규칙, CLAUDE.md): npm run release:web 이 deploy/site/app/ 에 올린 것을 /app/ 으로 내준다
+	#  latest.json — 늘 새로 읽게(캐시 금지). 앱(https://localhost)이 읽으므로 다른 출처에서도 읽게 허용
+	#  bundles/<빌드 번호>.zip — 이름이 바뀌지 않는 묶음(오래 캐시)
+	@release path /app/latest.json
+	header @release {
+		Cache-Control "no-cache"
+		Access-Control-Allow-Origin "*"
+	}
+	@bundles path /app/bundles/*
+	header @bundles Cache-Control "public, max-age=31536000, immutable"
+
 	# 개인정보처리방침 등 정적 페이지(deploy/site). /privacy → privacy.html
 	handle {
 		root * /srv

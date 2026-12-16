@@ -27,6 +27,7 @@
     "src",
     "server",
     "tests",
+    "scripts",
     "vite.config.ts",
     "capacitor.config.ts"
   ]
