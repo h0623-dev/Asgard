@@ -29,7 +29,7 @@ import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
-import { cardIcon, hasArt, icon, plateName, portrait } from './pics.ts';
+import { cardIcon, hasArt, icon, plateName, portrait, uiPic } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 import { SEAT_CSS, wait } from './theme.ts';
@@ -794,8 +794,11 @@ export class MatchView {
     this.logEl.classList.add('show');
   }
 
-  private banner(text: string, ms = 1100): void {
-    this.bannerEl.textContent = text;
+  /** 판 가운데 큰 알림. word: 붐힐 글자 그림(word_start 등)을 글 위에 함께 띄운다(그림 조각이 있을 때) */
+  private banner(text: string, ms = 1100, word = ''): void {
+    const pic = word ? uiPic(word) : '';
+    if (pic) this.bannerEl.replaceChildren(el('img', { class: 'm-banner-word', src: pic, alt: '' }), el('span', {}, text));
+    else this.bannerEl.textContent = text;
     this.bannerEl.classList.remove('show');
     void this.bannerEl.offsetWidth;
     this.bannerEl.classList.add('show');
@@ -1132,6 +1135,13 @@ export class MatchView {
         el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${m.coins}`)),
         el('small', {}, `${base} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
     const body = el('div', {}, rows, reward);
+    // 붐힐 결과 글자: 이기면(1등·이긴 편) WIN!!, 아니면 LOSE!!. 이기면 뒤에 반짝이는 별 그림
+    const word = uiPic(m.place === 1 ? 'word_win' : 'word_lose');
+    if (word) {
+      body.prepend(el('div', { class: `result-word${m.place === 1 ? ' win' : ''}` },
+        m.place === 1 ? el('img', { class: 'result-burst', src: uiPic('levelup'), alt: '' }) : '',
+        el('img', { class: 'result-letters', src: word, alt: m.place === 1 ? '승리' : '패배' })));
+    }
     if (m.delta !== undefined && !this.local) {
       // 랭크전: 점수 변화와 등급(바뀌었으면 알린다)
       const now = m.profile.rank.points;
@@ -1212,6 +1222,6 @@ export class MatchView {
     if (f.round > 1 || f.turn !== 0 || f.players.some((p) => p.trail.length !== (ring ? 1 : HEAD_START[p.seat] + 1) || (ring && p.tile !== startOf(f, p.seat)))) return;
     const mode = MODES[f.mode];
     const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';
-    setTimeout(() => { if (!this.destroyed) this.banner(`${BOARDS[f.board].name} · ${mode.name}${side}`, 2000); }, 400);
+    setTimeout(() => { if (!this.destroyed) this.banner(`${BOARDS[f.board].name} · ${mode.name}${side}`, 2000, 'word_start'); }, 400);
   }
 }

@@ -314,7 +314,183 @@ DECO_PLATE = {
 }
 
 
+# ── 화면(UI) 조각 ──────────────────────────────────────────────────
+# 붐힐 BnB 화면 그림(2d/010_ui)에서 앱 화면(로비·방·창·버튼)에 쓸 조각을 골라 public/boomhill/ui/ 에 둔다.
+# 앱은 CSS border-image 로 이 조각을 늘려 버튼·판넬·창을 그린다(src/ui/pics.ts, styles.css 의 .ui-art).
+# 원본 그림 속 글자(예: '확인', '바로시작')와 게임 이름이 든 그림은 쓰지 않는다: 버튼은 글자를 지운 빈 버튼으로 만든다.
+UI_SRC = '2d/010_ui'
+UI_MID = 4  # 9조각 그림에서 늘어나는 가운데 띠의 너비(px). 2px 무늬(점 무늬)가 이어지도록 짝수
+
+# 빈 버튼: 이름 -> (원본, 보통 프레임, 눌림 프레임, 끝 너비, 가운데 띠 시작 x)
+# 왼쪽 끝 + 가운데 띠(글자 없는 세로줄 UI_MID 개) + 오른쪽 끝을 이어 붙인다. 높이는 원본 그대로.
+UI_BUTTONS = {
+    'btn_blue': ('Etc__BtOk', 0, 1, 6, 12),
+    'btn_orange': ('Lobby__LB_Bt_T_QuickJoinRenew', 0, 1, 11, 11),
+    'btn_sky': ('Lobby__LB_Bt_T_PracticeRenew', 0, 1, 7, 8),
+    'btn_green': ('GlobalUI__BtMenu', 0, 1, 4, 6),
+    'btn_red': ('UX__Dlg_LB-GameOut_Bt', 0, 1, 5, 96),
+    'btn_yellow': ('Etc__Dlg_OptionBt_RejectionList', 0, 1, 4, 6),
+    'btn_purple': ('UXMatching__PRE_Bt_Start2', 0, 1, 11, 12),
+    'btn_start': ('Prepare__PRE_Bt_Start', 0, 1, 11, 12),
+    'btn_light': ('UX__Channel_Bt01', 0, 1, 4, 10),
+    'btn_cyan': ('Lobby__Gametype_bt02', 0, 3, 4, 10),
+    'tab': ('Lobby__LB_Tab_GameSelect', 2, 1, 6, 20),
+    'tab_on': ('Lobby__LB_Tab_GameSelect', 0, 0, 6, 20),
+}
+# 판넬·창: 이름 -> (원본, 상자(x0,y0,x1,y1), 끝 너비, 테두리를 잘 띠 (x, y), 가운데 색을 잡을 곳 (x, y), 테두리 색)
+# 원본 화면(대기실 UX__CAStage_Lobby 등)에서 상자 하나를 잘라 네 모서리·네 변만 남기고 가운데를 줄인다.
+# 둥근 모서리 바깥(다른 그림이 비치는 곳)은 테두리 색이 나올 때까지 투명하게 지운다.
+UI_PANELS = {
+    'panel': ('UX__CAStage_Lobby', (193, 38, 791, 563), 8, (560, 300), (560, 60), (11, 56, 111)),
+    'box': ('UX__CAStage_Lobby', (218, 48, 378, 111), 6, (300, 80), (300, 80), (1, 158, 227)),
+    'well': ('UX__CAStage_Lobby', (211, 119, 773, 385), 9, (300, 160), (300, 160), (4, 65, 146)),
+    'cell': ('UX__CAStage_Lobby', (218, 125, 490, 206), 6, (350, 165), (350, 165), (11, 46, 138)),
+    'chat': ('UX__CAStage_Lobby', (210, 422, 774, 521), 4, (500, 470), (500, 470), (0, 77, 169)),
+    'bar': ('UX__CAStage_Lobby', (215, 2, 770, 27), 4, (500, 14), (500, 14), (35, 146, 238)),
+    'input': ('UX__CAStage_Lobby', (247, 524, 355, 550), 3, (300, 537), (300, 537), (26, 136, 233)),
+    'dlg': ('Etc__Dlg_Notice_NoBt', (0, 0, 320, 215), 10, (200, 15), (200, 12), (0, 45, 74)),
+}
+# 바둑판 무늬 바닥(방 화면 아래쪽, 24px 마다 되풀이): 이름 -> (원본, 자를 곳)
+UI_TILES = {'checker': ('Prepare__CAStage_1', (2, 570, 26, 594))}
+# 아이콘·작은 그림: 이름 -> (원본, 프레임). 프레임 번호의 뜻은 원본 json 의 role(normal·pressed·checked…)
+UI_ICONS = {
+    'close': ('UX__Dlg_Notice_Close_Bt', 0), 'close_down': ('UX__Dlg_Notice_Close_Bt', 1),
+    'back': ('GlobalUI__BtBack', 0), 'back_down': ('GlobalUI__BtBack', 1),
+    'exit': ('GlobalUI__BtExit', 0), 'exit_down': ('GlobalUI__BtExit', 1),
+    'left': ('Etc__BtLeft', 0), 'right': ('Etc__BtRight', 0),
+    'check': ('Etc__BtCheckBox', 0), 'check_on': ('Etc__BtCheckBox', 3),
+    'help': ('UXMatching__Bt_Help', 0), 'refresh': ('UXMatching__Refresh_Bt', 0),
+    'rank': ('UXMatching__Bt_rank', 0), 'person': ('Lobby__LB_Bt_RoomInfo', 0),
+    'speaker': ('Dialog__SpeakerIcon_all', 0), 'crown': ('Game__Kill_Crown', 0),
+    'slot': ('Prepare__PRE_Bt_Slot-Close', 0), 'slot_x': ('Prepare__PRE_Bt_Slot-Open', 0),
+    'team_red': ('Prepare__PRE_SelTeam-Basic00', 0), 'team_blue': ('Prepare__PRE_SelTeam-Basic05', 0),
+    'levelup': ('UXMatching__LevelUp', 0),
+}
+# 큰 그림(배경·띠 그림): 이름 -> (원본, 자를 곳 또는 None). 반투명 그림자(테두리 밖)는 지운다.
+# 게임 이름 글자가 든 Matching_Back06·07 은 쓰지 않는다
+UI_ART = {
+    'hero': ('UX__LeftSideUI_Img_BG', (5, 41, 166, 183)),
+    'scene1': ('UXMatching__Matching_Back01', None), 'scene2': ('UXMatching__Matching_Back02', None),
+    'scene3': ('UXMatching__Matching_Back03', None), 'scene4': ('UXMatching__Matching_Back04', None),
+    'scene5': ('UXMatching__Matching_Back05', None),
+    'training': ('MyInfo__MP_Back_CH_STraining', None),
+}
+# 글자 그림: 원본의 글자 프레임(W, I, N, !! …)을 이어 붙여 한 낱말로
+UI_WORDS = {'word_win': 'Game__Win', 'word_lose': 'Game__Lose', 'word_draw': 'Game__Draw', 'word_start': 'Game__Start'}
+
+
+def ui_sources():
+    return sorted({src for src, *_ in [*UI_BUTTONS.values(), *UI_PANELS.values(), *UI_TILES.values(),
+                                        *UI_ICONS.values(), *UI_ART.values()]} | set(UI_WORDS.values()))
+
+
+def ui_frame(bnb_dir, src, index, Image):
+    base = os.path.join(bnb_dir, UI_SRC, src)
+    with open(base + '.json', encoding='utf-8') as f:
+        frames = [fr for fr in json.load(f)['frames'] if fr.get('w')]
+    fr = frames[min(index, len(frames) - 1)]
+    return Image.open(base + '.png').convert('RGBA').crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
+
+
+def ui_button(img, cap, mid_x, Image):
+    w, h = img.size
+    out = Image.new('RGBA', (cap * 2 + UI_MID, h))
+    out.paste(img.crop((0, 0, cap, h)), (0, 0))
+    out.paste(img.crop((mid_x, 0, mid_x + UI_MID, h)), (cap, 0))
+    out.paste(img.crop((w - cap, 0, w, h)), (cap + UI_MID, 0))
+    return out
+
+
+def ui_panel(img, box, cap, band, center, edge, Image):
+    """상자를 잘라 (끝 + 가운데 띠 + 끝) x (끝 + 가운데 띠 + 끝) 크기의 9조각 그림으로 줄인다."""
+    x0, y0, x1, y1 = box
+    bx, by = band
+    cx, cy = center
+    n = cap * 2 + UI_MID
+
+    def mx(x, mid):
+        return x0 + x if x < cap else (mid + x - cap if x < cap + UI_MID else x1 - (n - x))
+
+    def my(y, mid):
+        return y0 + y if y < cap else (mid + y - cap if y < cap + UI_MID else y1 - (n - y))
+    src = img.load()
+    out = Image.new('RGBA', (n, n))
+    po = out.load()
+    for y in range(n):
+        for x in range(n):
+            inner = cap <= x < cap + UI_MID and cap <= y < cap + UI_MID
+            po[x, y] = src[mx(x, cx), my(y, cy)] if inner else src[mx(x, bx), my(y, by)]
+
+    # 둥근 모서리 바깥 지우기: 모서리 끝 줄마다 바깥에서 안쪽으로 테두리 색이 나올 때까지 투명하게
+    def near(p):
+        return sum(abs(p[i] - edge[i]) for i in range(3)) <= 70
+    for fy in (False, True):
+        for fx in (False, True):
+            for j in range(cap):
+                y = n - 1 - j if fy else j
+                for i in range(cap):
+                    x = n - 1 - i if fx else i
+                    if near(po[x, y]):
+                        break
+                    po[x, y] = (0, 0, 0, 0)
+    return out
+
+
+def ui_word(bnb_dir, src, Image):
+    base = os.path.join(bnb_dir, UI_SRC, src)
+    with open(base + '.json', encoding='utf-8') as f:
+        frames = [fr for fr in json.load(f)['frames'] if fr.get('w')]
+    sheet = Image.open(base + '.png').convert('RGBA')
+    letters = []
+    for fr in frames:
+        letter = sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
+        bbox = letter.getbbox()
+        if bbox:
+            letters.append(letter.crop((bbox[0], 0, bbox[2], letter.height)))
+    out = Image.new('RGBA', (sum(im.width for im in letters), max(im.height for im in letters)))
+    x = 0
+    for im in letters:
+        out.paste(im, (x, 0), im)
+        x += im.width
+    return out
+
+
+def build_ui(bnb_dir, out_dir, Image):
+    ui_dir = os.path.join(out_dir, 'ui')
+    os.makedirs(ui_dir, exist_ok=True)
+    meta = {'buttons': {}, 'panels': {}, 'tiles': [], 'icons': [], 'art': [], 'words': []}
+    for name, (src, normal, down, cap, mid_x) in UI_BUTTONS.items():
+        for suffix, index in (('', normal), ('_down', down)):
+            ui_button(ui_frame(bnb_dir, src, index, Image), cap, mid_x, Image).save(os.path.join(ui_dir, f'{name}{suffix}.png'), optimize=True)
+        meta['buttons'][name] = {'cap': cap, 'h': ui_frame(bnb_dir, src, normal, Image).height}
+    for name, (src, box, cap, band, center, edge) in UI_PANELS.items():
+        img = Image.open(os.path.join(bnb_dir, UI_SRC, src + '.png')).convert('RGBA')
+        ui_panel(img, box, cap, band, center, edge, Image).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+        meta['panels'][name] = {'cap': cap}
+    for name, (src, box) in UI_TILES.items():
+        Image.open(os.path.join(bnb_dir, UI_SRC, src + '.png')).convert('RGBA').crop(box).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+        meta['tiles'].append(name)
+    for name, (src, index) in UI_ICONS.items():
+        ui_frame(bnb_dir, src, index, Image).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+        meta['icons'].append(name)
+    for name, (src, box) in UI_ART.items():
+        img = ui_frame(bnb_dir, src, 0, Image)
+        img = img.crop(box) if box else img
+        solid = img.getchannel('A').point(lambda v: 255 if v >= 200 else 0)
+        img = Image.composite(img, Image.new('RGBA', img.size), solid)
+        img.save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+        meta['art'].append(name)
+    for name, src in UI_WORDS.items():
+        ui_word(bnb_dir, src, Image).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+        meta['words'].append(name)
+    return meta
+
+
 def list_paths():
+    print(f'/{UI_SRC}/index.json')
+    for src in ui_sources():
+        print(f'/{UI_SRC}/{src}.png')
+        print(f'/{UI_SRC}/{src}.json')
     for code in BOMBERS.values():
         for action in BOMBER_ACTIONS.values():
             print(f'/2d/020_bomber/Character__{code}-{action}*')
@@ -869,6 +1045,8 @@ def build(hub_dir, bnb_dir, out_dir):
     n_fx, fx_size = build_fx(bnb_dir, out_dir, Image)
     # 4) 꾸미기(캐릭터 장식·물풍선·이름표)
     n_deco = build_deco(bnb_dir, out_dir, Image)
+    # 5) 화면(UI) 조각: 버튼·판넬·창·아이콘·그림·글자
+    ui = build_ui(bnb_dir, out_dir, Image)
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
@@ -876,9 +1054,11 @@ def build(hub_dir, bnb_dir, out_dir):
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},
-                   'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE}}, f, ensure_ascii=False, indent=1)
+                   'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE},
+                   'ui': ui}, f, ensure_ascii=False, indent=1)
     print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, dice {len(DICE)}, '
-          f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]}), deco {n_deco}')
+          f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]}), deco {n_deco}, '
+          f'ui {sum(len(v) for v in ui.values())}')
 
 
 # ── 앱 아이콘·스플래시 ──────────────────────────────────────────────

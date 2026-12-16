@@ -349,8 +349,10 @@ export class Lobby {
     const p = this.p;
     this.yard ??= new LobbyYard();
     this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님', p?.wear ?? {});
-    box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
+    // 방(대기실)에 있으면 방이 맨 위: 붐힐 대기실처럼 자리 칸부터 보인다. 마당은 방에서는 숨긴다
+    if (this.online && st.room) box.append(this.roomCard(st.room), this.teamCard());
+    else box.append(this.yard.el, this.teamCard());
     if (p && !p.tutorial && !st.queue && !st.room) box.append(this.tutorialCard());
     const mode = MODES[this.mode];
     const ais = mode.seats - 1;
@@ -369,7 +371,7 @@ export class Lobby {
         el('div', { class: 'spinner' }), el('b', {}, `${MODES[st.queue.mode].name} 상대를 찾는 중… (${st.queue.waiting}/${st.queue.need}명)`),
         el('p', { class: 'queue-left' }, this.queueText()), cancel));
     } else if (st.room) {
-      box.append(this.roomCard(st.room));
+      // 방은 위에서 그렸다
     } else {
       const rank = this.myRank();
       const quick = el('button', { type: 'button', class: 'btn primary big' }, `랭크전 · ${mode.name}`,
@@ -467,9 +469,12 @@ export class Lobby {
   private roomCard(room: NonNullable<LobbyState['room']>): HTMLElement {
     const mode = MODES[room.mode];
     const team = mode.sideSize > 1;
+    // 자리 = 붐힐 대기실처럼 네모 칸(그림 조각 slot) 안에 캐릭터 얼굴, 아래에 이름
     const seat = (m: RoomMember | undefined, color: number, mine: boolean) => m
-      ? el('div', { class: `room-seat${mine ? ' me' : ''}` }, portrait(m.team[0].id, 32, '', color), plateName(m.name, m.plate), m.host ? el('small', { class: 'host' }, '방장') : el('span'))
-      : el('div', { class: 'room-seat empty' }, el('div', { class: 'pic empty', style: '--s:32px' }), el('span', {}, '빈자리 (AI)'));
+      ? el('div', { class: `room-seat${mine ? ' me' : ''}` },
+        el('div', { class: 'seat-slot' }, portrait(m.team[0].id, 44, '', color), m.host ? el('small', { class: 'host' }, '방장') : ''),
+        plateName(m.name, m.plate))
+      : el('div', { class: 'room-seat empty' }, el('div', { class: 'seat-slot' }, el('b', { class: 'seat-ai' }, 'AI')), el('span', {}, '빈자리'));
     let list: HTMLElement;
     if (team) {
       list = el('div', { class: 'room-sides' });
