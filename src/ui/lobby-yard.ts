@@ -6,13 +6,11 @@
  * 화면에 보일 때만 움직이고(탭을 옮기거나 판에 들어가면 멈춤), '동작 줄이기' 설정이면 걷지 않는다.
  */
 import { sfx } from '../audio/sound.ts';
-import { ART_BASE } from '../config.ts';
 import type { CharId } from '../shared/data.ts';
+import { CELL, charSheet, frameAt, loadAtlas, loadKit, rand, type Anim, type Atlas, type KitJson, type Sheet, type SpriteMeta } from './canvas-art.ts';
 import { el } from './dom.ts';
 import { hasArt } from './pics.ts';
-import { recolor } from './recolor.ts';
 
-const CELL = 40;
 const MAX_WALKERS = 6;
 /** 마당 높이(CSS px). 그림 1px = CSS 1px 로 그린다 */
 const HEIGHT = 168;
@@ -23,26 +21,11 @@ const SPEED = 44;
 const CHEER_MS = 1700;
 /** 발에서 닉네임 표 가운데까지(캐릭터 머리 꼭대기는 발에서 60~67px 위) */
 const TAG_UP = 78;
-interface Anim { frames: number[]; frame_ms: number[]; loop: boolean }
-interface SpriteMeta {
-  file: string;
-  team?: string;
-  frame_w: number;
-  frame_h: number;
-  columns: number;
-  offset: { x: number; y: number };
-  animations: Record<string, Anim>;
-  /** 서 있을 때 발바닥이 칸 아래쪽보다 몇 px 위에 있는지(예전 에셋은 없음: 6) */
-  sole?: number;
-}
-interface KitJson { characters: Record<string, SpriteMeta>; char_color?: Record<string, number[] | null> }
-interface Rect { x: number; y: number; w: number; h: number }
-interface MapJson { frames: Record<string, { frame: Rect }> }
 
 type Dir = 'down' | 'up' | 'left' | 'right';
 interface Walker {
   id: CharId;
-  sheet: HTMLImageElement | HTMLCanvasElement;
+  sheet: Sheet;
   meta: SpriteMeta;
   /** 발 위치(마당 좌표, CSS px) */
   x: number;
@@ -62,29 +45,6 @@ interface Walker {
 /** 뒤쪽 마을 줄(왼쪽부터 40px 칸마다, 끝나면 되풀이) */
 const BACK_ROW = ['tree', 'house_red', 'flower_yellow', 'house_blue', 'herb', 'tree', 'house_yellow', 'mushroom_red', 'tree', 'house_blue', 'flower_red', 'house_red', 'stump', 'tree'];
 
-const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
-  const img = new Image();
-  img.onload = () => resolve(img);
-  img.onerror = () => reject(new Error(src));
-  img.src = src;
-});
-const fetchJson = async <T>(src: string): Promise<T> => {
-  const res = await fetch(src);
-  if (!res.ok) throw new Error(src);
-  return res.json() as Promise<T>;
-};
-const rand = (a: number, b: number) => a + Math.random() * (b - a);
-
-/** 애니메이션에서 t(ms) 때의 프레임 번호 */
-function frameAt(a: Anim, t: number): number {
-  const total = a.frame_ms.reduce((s, m) => s + m, 0) || 1;
-  let left = a.loop ? t % total : Math.min(t, total - 1);
-  for (let i = 0; i < a.frames.length; i++) {
-    left -= a.frame_ms[i] ?? 100;
-    if (left < 0) return a.frames[i];
-  }
-  return a.frames[a.frames.length - 1];
-}
 
 export class LobbyYard {
   readonly el: HTMLElement;
@@ -92,8 +52,7 @@ export class LobbyYard {
   private readonly ctx: CanvasRenderingContext2D;
   private bg: HTMLCanvasElement | null = null;
   private kit: KitJson | null = null;
-  private map: { img: HTMLImageElement; frames: MapJson['frames'] } | null = null;
-  private readonly sheets = new Map<CharId, Promise<HTMLImageElement | HTMLCanvasElement | null>>();
+  private map: Atlas | null = null;
   private walkers: Walker[] = [];
   private want: CharId[] = [];
   /** 닉네임을 다는 캐릭터(팀 맨 앞)와 닉네임 */
@@ -137,11 +96,9 @@ export class LobbyYard {
 
   private async load(): Promise<void> {
     try {
-      const [kit, map, img] = await Promise.all([
-        fetchJson<KitJson>(ART_BASE + 'kit.json'), fetchJson<MapJson>(ART_BASE + 'map.json'), loadImage(ART_BASE + 'map.png'),
-      ]);
+      const [kit, map] = await Promise.all([loadKit(), loadAtlas('map')]);
       this.kit = kit;
-      this.map = { img, frames: map.frames };
+      this.map = map;
     } catch {
       return; // 예전 에셋(지형 없음) 등: 마당을 보이지 않는다
     }
@@ -150,33 +107,12 @@ export class LobbyYard {
     this.sync();
   }
 
-  /** 캐릭터 그림(저마다의 색으로 칠한 것). 처음 한 번 받는다 */
-  private sheet(id: CharId): Promise<HTMLImageElement | HTMLCanvasElement | null> {
-    let p = this.sheets.get(id);
-    if (!p) {
-      const meta = this.kit!.characters[id];
-      const tint = this.kit!.char_color?.[id];
-      p = (async () => {
-        if (!meta) return null;
-        const img = await loadImage(ART_BASE + 'kit/' + meta.file);
-        if (!tint || !meta.team) return img;
-        try {
-          return recolor(img, await loadImage(ART_BASE + 'kit/' + meta.team), tint);
-        } catch {
-          return img;
-        }
-      })().catch(() => null);
-      this.sheets.set(id, p);
-    }
-    return p;
-  }
-
   private sync(): void {
     if (!this.kit) return;
     this.walkers = this.walkers.filter((w) => this.want.includes(w.id));
     for (const id of this.want) {
       if (this.walkers.some((w) => w.id === id)) continue;
-      void this.sheet(id).then((sheet) => {
+      void charSheet(id).then((sheet) => {
         if (!sheet || !this.want.includes(id) || this.walkers.some((w) => w.id === id)) return;
         const meta = this.kit!.characters[id];
         const [x, y] = this.spot();

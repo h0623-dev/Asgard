@@ -336,11 +336,44 @@ p { margin: 6px 0; font-size: 13px; line-height: 1.5; }
 .bi-image { width: min(92vw, 640px); height: auto; }
 .bi-placeholder { width: 220px; height: 120px; border: 2px dashed #777; border-radius: 12px; display: grid; place-content: center; text-align: center; color: #ddd; font-weight: 800; letter-spacing: 1px; }
 .bi-placeholder small { display: block; margin-top: 6px; font-weight: 500; color: #999; letter-spacing: 0; }
-.title-screen { background: radial-gradient(circle at 50% 35%, #2d3b5e, #0f1420 70%); cursor: pointer; }
-.title-logo { font-size: 30px; font-weight: 900; text-align: center; text-shadow: 0 3px 0 #000; }
-.tap { margin-top: 36px; color: var(--muted); font-size: 15px; animation: blink 1.4s ease-in-out infinite; }
+.title-screen { background: radial-gradient(circle at 50% 35%, #2d3b5e, #0f1420 70%); overflow: hidden; justify-content: flex-start; padding: 0; }
+.title-screen.ready { cursor: pointer; }
+.title-screen.art { background: #2d4a2a; }
+.title-canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .5s ease; }
+.title-screen.art .title-canvas { opacity: 1; }
+/* 글자가 잘 보이게: 위는 살짝, 아래(표기·막대)는 진하게 어둡힌다 */
+.title-shade { position: absolute; inset: 0; pointer-events: none; }
+.title-screen.art .title-shade { background: linear-gradient(to bottom, rgba(8,12,24,.35), rgba(8,12,24,0) 34%, rgba(8,12,24,0) 66%, rgba(8,12,24,.55) 80%, rgba(8,12,24,.9) 94%); }
+.title-logo { position: relative; margin: max(15vh, calc(env(safe-area-inset-top) + 72px)) 0 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-weight: 900; text-align: center; animation: logo-float 3.2s ease-in-out infinite; }
+.logo-top { display: flex; align-items: center; gap: clamp(6px, 2vw, 14px); }
+/* 글자 자체는 자리만 잡고, 굵은 테두리(::before) 위에 노랑 그러데이션 글자(::after)를 겹친다 */
+.logo-head { position: relative; font-size: clamp(60px, 20vw, 112px); line-height: .95; letter-spacing: 2px; color: transparent; }
+.logo-head::before, .logo-head::after { content: attr(data-text); position: absolute; inset: 0; }
+.logo-head::before { color: #1d2b64; -webkit-text-stroke: clamp(9px, 2.6vw, 14px) #1d2b64; text-shadow: 0 7px 0 #0c1438, 0 10px 18px rgba(0,0,0,.45); }
+.logo-head::after { color: transparent; background: linear-gradient(#fffbe0 8%, #ffe14d 42%, #ffad1f 70%, #ff7b00); -webkit-background-clip: text; background-clip: text; }
+.logo-sub { font-size: clamp(19px, 6.4vw, 32px); letter-spacing: 1px; color: #fff; padding: 5px 18px 6px; border-radius: 999px; background: linear-gradient(#5d9bff, #2b5fd9); border: 3px solid #1d2b64; box-shadow: 0 4px 0 #0c1438, 0 8px 16px rgba(0,0,0,.35); text-shadow: 0 2px 0 #1d2b64; transform: rotate(-2deg); }
+.logo-die { width: clamp(30px, 9vw, 50px); height: clamp(30px, 9vw, 50px); filter: drop-shadow(0 4px 0 #0c1438); }
+.logo-die svg { width: 100%; height: 100%; display: block; }
+.logo-die rect { fill: #fff; stroke: #1d2b64; stroke-width: 7; }
+.logo-die circle { fill: #e8413c; }
+.logo-die.left { transform: rotate(-14deg); animation: die-l 3.2s ease-in-out infinite; }
+.logo-die.right { transform: rotate(12deg); animation: die-r 3.2s ease-in-out infinite; }
+.logo-die.right circle { fill: #1d2b64; }
+@keyframes logo-float { 50% { transform: translateY(-5px); } }
+@keyframes die-l { 50% { transform: rotate(-24deg) translateY(-4px); } }
+@keyframes die-r { 50% { transform: rotate(22deg) translateY(-4px); } }
+/* 그림 불러오기 막대(물줄기) */
+.title-load { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 112px); transform: translateX(-50%); width: min(72vw, 320px); display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.title-load[hidden] { display: none; }
+.load-bar { width: 100%; height: 14px; border-radius: 999px; background: rgba(10,16,30,.75); border: 2px solid rgba(255,255,255,.55); overflow: hidden; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+.load-bar i { display: block; height: 100%; width: 0; border-radius: 999px; background: repeating-linear-gradient(-45deg, rgba(255,255,255,.28) 0 8px, rgba(255,255,255,0) 8px 16px), linear-gradient(#8fe3ff, #2f8cff); background-size: 22px 22px, 100% 100%; animation: load-flow .7s linear infinite; }
+@keyframes load-flow { to { background-position: 22px 0, 0 0; } }
+.load-text { font-size: 13px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+.tap { position: absolute; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 108px); text-align: center; font-size: 19px; font-weight: 900; color: #fff; text-shadow: 0 2px 0 #1d2b64, 0 0 10px rgba(0,0,0,.6); animation: blink 1.4s ease-in-out infinite; }
+.tap[hidden] { display: none; }
 @keyframes blink { 50% { opacity: .35; } }
-.title-foot { position: absolute; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .title-logo, .logo-die.left, .logo-die.right, .load-bar i, .tap { animation: none; } }
+.title-foot { position: absolute; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); text-align: center; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
 .content-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; }
 .source-notice { margin-top: 6px; font-size: 11px; line-height: 1.45; color: #c9d1e6; }
 
