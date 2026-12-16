@@ -87,6 +87,14 @@ ICONS = {
     'emote_sorry': '010_ui/Emoticon__ShoutSticker_Soo01',
 }
 
+# 주사위: 풍선 장식(BombDeco 611)에서 풍선 위로 굴러가는 빨간 주사위만 오려 쓴다(22x22, 그림은 손대지 않음).
+#  이름 -> 원본 프레임 번호. die: 멈춘 모습, die_roll1~3: 구르는 모습
+#  기준 프레임(DICE_KEY)은 주사위가 지폐·풍선과 떨어져 홀로 떠 있는 장면이라 그 색을 주사위 색으로 삼고,
+#  다른 프레임에서는 그 색만 골라 오린다(바로 옆에 붙은 지폐 테두리가 섞이지 않게)
+DICE_SRC = '030_avatar/BombDeco__Bomb611'
+DICE = {'die': 5, 'die_roll1': 1, 'die_roll2': 2, 'die_roll3': 3}
+DICE_KEY = 3
+
 CELL = 40  # 붐힐 BnB 맵 한 칸(px)
 
 # 보드 지형(src/game/village-map.ts): 이름 -> (원본 그림, 종류)
@@ -158,7 +166,7 @@ def list_paths():
     for code in BOMBERS.values():
         for action in BOMBER_ACTIONS.values():
             print(f'/2d/020_bomber/Character__{code}-{action}*')
-    for src in ICONS.values():
+    for src in [*ICONS.values(), DICE_SRC]:
         print(f'/2d/{src}.png')
         print(f'/2d/{src}.json')
     for src, _ in MAP.values():
@@ -452,6 +460,83 @@ def portrait(sheet, meta, Image, team=None):
     return out, m
 
 
+def cut_dice(bnb_dir, Image):
+    """DICE 이름 -> 주사위만 오린 그림(원본 픽셀 그대로, 둘레는 투명)"""
+    base = os.path.join(bnb_dir, '2d', DICE_SRC)
+    with open(base + '.json', encoding='utf-8') as f:
+        atlas = json.load(f)
+    sheet = Image.open(base + '.png').convert('RGBA')
+
+    def frame(i):
+        fr = atlas['frames'][i]
+        return sheet.crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
+
+    def largest(im, keep):
+        """keep(픽셀) 인 칸이 8방향으로 이어진 덩어리 가운데 가장 큰 것"""
+        px = im.load()
+        cells = {(x, y) for y in range(im.height) for x in range(im.width) if keep(px[x, y])}
+        seen, best = set(), []
+        for start in cells:
+            if start in seen:
+                continue
+            seen.add(start)
+            stack, comp = [start], []
+            while stack:
+                x, y = stack.pop()
+                comp.append((x, y))
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        n = (x + dx, y + dy)
+                        if n in cells and n not in seen:
+                            seen.add(n)
+                            stack.append(n)
+            if len(comp) > len(best):
+                best = comp
+        return set(best)
+
+    def cut(im, body):
+        """덩어리와 그 안쪽(빨강에 둘러싸인 흰 눈)을 오린다"""
+        px = im.load()
+        xs = [p[0] for p in body]
+        ys = [p[1] for p in body]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        outside, stack = set(), []
+        for x in range(x0 - 1, x1 + 2):
+            stack += [(x, y0 - 1), (x, y1 + 1)]
+        for y in range(y0 - 1, y1 + 2):
+            stack += [(x0 - 1, y), (x1 + 1, y)]
+        while stack:
+            p = stack.pop()
+            if p in outside or p in body or not (x0 - 1 <= p[0] <= x1 + 1 and y0 - 1 <= p[1] <= y1 + 1):
+                continue
+            outside.add(p)
+            stack += [(p[0] + 1, p[1]), (p[0] - 1, p[1]), (p[0], p[1] + 1), (p[0], p[1] - 1)]
+        out = Image.new('RGBA', (x1 - x0 + 1, y1 - y0 + 1), (0, 0, 0, 0))
+        po = out.load()
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                if (x, y) not in outside:
+                    po[x - x0, y - y0] = px[x, y]
+        return out
+
+    def reddish(p):
+        r, g, b, a = p
+        return a >= 200 and r >= 120 and g <= r * 0.5 and b <= r * 0.65
+
+    key = frame(DICE_KEY)
+    body = largest(key, reddish)
+    kp = key.load()
+    reds = {kp[x, y][:3] for x, y in body}
+    out = {}
+    for name, i in DICE.items():
+        im = frame(i)
+        out[name] = cut(im, largest(im, lambda p: p[3] >= 200 and p[:3] in reds))
+    w, h = out['die'].size
+    if not (16 <= w <= 30 and 16 <= h <= 30) or any(abs(o.width - w) > 2 or abs(o.height - h) > 2 for o in out.values()):
+        raise SystemExit(f'주사위를 오리지 못했다({DICE_SRC}): ' + ', '.join(f'{n} {o.size}' for n, o in out.items()))
+    return out
+
+
 def build(hub_dir, bnb_dir, out_dir):
     from PIL import Image  # 지연 import: list-paths 는 PIL 없이도 동작
 
@@ -510,6 +595,9 @@ def build(hub_dir, bnb_dir, out_dir):
         fr = next(fr for fr in atlas['frames'] if fr.get('w'))
         img = Image.open(base + '.png').convert('RGBA').crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
         img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
+    # 1-4) 주사위(아이콘과 같은 폴더)
+    for name, img in cut_dice(bnb_dir, Image).items():
+        img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
 
     with open(os.path.join(out_dir, 'kit.json'), 'w', encoding='utf-8') as f:
         json.dump(kit_out, f, ensure_ascii=False, indent=1)
@@ -521,16 +609,17 @@ def build(hub_dir, bnb_dir, out_dir):
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': list(ICONS),
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *DICE],
+                   'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()}}, f, ensure_ascii=False, indent=1)
-    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, '
+    print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, dice {len(DICE)}, '
           f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]})')
 
 
 # ── 앱 아이콘·스플래시 ──────────────────────────────────────────────
-# 잔디 위에서 만세하는 다오와 양옆 주사위 두 개(타이틀 로고와 같은 빨강 5·남색 6).
-# 주사위는 이 게임에서 새로 그린 것이고, 붐힐 그림은 캐릭터와 잔디 타일만 쓴다.
+# 잔디 위에서 만세하는 다오와 양옆 주사위 두 개(멈춘 주사위·구르는 주사위).
+# 그림은 모두 붐힐 에셋이다: 캐릭터(다오), 잔디 타일, 주사위(DICE, build 결과의 kit/icons/die*.png).
 # 안드로이드 적응형 아이콘은 108dp 판에 가운데 72dp 가 보이고, 런처에 따라 지름 66dp 원으로 잘린다.
 ICON_DP = 16                  # 작업용 원본: 1dp = 16px (108dp = 1728px)
 ICON_DENSITY = {'mdpi': 1, 'hdpi': 1.5, 'xhdpi': 2, 'xxhdpi': 3, 'xxxhdpi': 4}
@@ -542,7 +631,6 @@ SPLASH_SIZES = {               # Capacitor 기본 splash.png 와 같은 크기(�
     'drawable-port-xxhdpi': (960, 1600), 'drawable-port-xxxhdpi': (1280, 1920),
 }
 SPLASH_BG = (0, 0, 0, 255)     # 웹 시작 화면(BI)과 같은 검정. android res values/splash.xml 과 맞춘다
-DIE_RED, DIE_NAVY = (232, 67, 58, 255), (29, 43, 100, 255)
 ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@mipmap/ic_launcher_background"/>
@@ -582,23 +670,8 @@ def icon_layers(art_dir, Image, ImageDraw, ImageFilter):
                     px[x, y] = team_color(px[x, y], mk[x, y], tint)
         return frame.crop(frame.getbbox())
 
-    def die(side, pips, color, tilt):
-        ss = 4  # 4배로 그려 줄여서 가장자리를 부드럽게
-        s, o = side * ss, 20 * ss
-        im = Image.new('RGBA', (s + 2 * o, s + 2 * o), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        r, line = s * 0.2, s * 0.075
-        d.rounded_rectangle((o, o + s * 0.09, o + s, o + s * 1.09), r, fill=DIE_NAVY)  # 아래 두께
-        d.rounded_rectangle((o, o, o + s, o + s), r, fill=DIE_NAVY)
-        d.rounded_rectangle((o + line, o + line, o + s - line, o + s - line), r - line, fill=(222, 230, 245, 255))
-        d.rounded_rectangle((o + line, o + line, o + s - line, o + s * 0.8), r - line, fill=(255, 255, 255, 255))
-        spots = {5: [(.27, .27), (.73, .27), (.5, .5), (.27, .73), (.73, .73)],
-                 6: [(.28, .24), (.72, .24), (.28, .5), (.72, .5), (.28, .76), (.72, .76)]}[pips]
-        pr = s * 0.095
-        for x, y in spots:
-            d.ellipse((o + s * x - pr, o + s * y - pr, o + s * x + pr, o + s * y + pr), fill=color)
-        im = im.rotate(tilt, Image.BICUBIC, expand=True)
-        return im.resize((im.width // ss, im.height // ss), Image.LANCZOS)
+    def die(name):
+        return Image.open(os.path.join(art_dir, 'kit', 'icons', f'{name}.png')).convert('RGBA')
 
     def centered(dst, im, cx, cy):
         dst.alpha_composite(im, (int(cx - im.width / 2), int(cy - im.height / 2)))
@@ -621,8 +694,8 @@ def icon_layers(art_dir, Image, ImageDraw, ImageFilter):
 
     # 앞 그림: 주사위 두 개, 그 앞에서 만세하는 다오(제 색 파랑)와 발밑 그림자
     fg = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    centered(fg, die(21 * dp, 5, DIE_RED, 16), c - 18 * dp, c - 6 * dp)
-    centered(fg, die(21 * dp, 6, DIE_NAVY, -13), c + 18 * dp, c - 8 * dp)
+    centered(fg, up(die('die_roll1'), 11), c - 22 * dp, c - 13 * dp)
+    centered(fg, up(die('die'), 11), c + 22 * dp, c - 11 * dp)
     sw, sh = 26 * dp, 7 * dp
     shadow = Image.new('RGBA', (sw * 2, sh * 2), (0, 0, 0, 0))
     ImageDraw.Draw(shadow).ellipse((sw // 2, sh // 2, sw * 3 // 2, sh * 3 // 2), fill=(10, 40, 10, 90))

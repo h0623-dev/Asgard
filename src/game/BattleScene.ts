@@ -5,7 +5,8 @@
  * - 전투(fight): 고른 카드·기술 공개 → 큰 주사위가 굴러 하나씩 멈춤 → (슈퍼스타·저격으로 바뀐 눈) → 합계가 올라감
  *   → (악마로 값 맞바꿈) → 이긴 쪽이 달려가 물풍선을 던짐(물보라·물줄기, HIT·피해 숫자, 체력 줄어듦, 탈락이면 물풍선에 갇힘)
  *   → WIN!!/LOSE!! 글자와 색종이 → 닫기
- * - 그림은 모두 붐힐마을 에셋: 캐릭터·물풍선·물줄기(kit), 마을 배경(map.png), 연출(fx.png: 물보라·별·색종이·HIT·숫자·WIN/LOSE 글자).
+ *   주사위는 붐힐 주사위 그림(kit/icons/die*.png)에 나온 수 딱지를 붙인다
+ * - 그림은 모두 붐힐마을 에셋: 캐릭터·물풍선·물줄기(kit), 주사위(kit/icons), 마을 배경(map.png), 연출(fx.png: 물보라·별·색종이·HIT·숫자·WIN/LOSE 글자).
  *   fx.png 가 없으면(예전 에셋) 이 장면 대신 DOM 연출(src/ui/overlays.ts)을 쓴다.
  * - 크기는 400×600 설계 단위(u)로 잡고 화면에 맞춰 늘린다(캔버스는 기기 픽셀). 세로·가로 화면 모두.
  * - 연출 Promise 는 시간이 지나면 반드시 끝난다(트윈이 끊기거나 장면이 닫혀도).
@@ -15,13 +16,13 @@ import { CHARACTERS, ITEMS, type CharId } from '../shared/data.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, kitKey, kitOrigin, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
+import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, diceReady, iconKey, kitKey, kitOrigin, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 const NAVY = 0x1b2238;
 const WHITE = 0xffffff;
-const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const roll6 = () => 1 + Math.floor(Math.random() * 6);
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 /** 설계 단위(400×600)의 주요 높이 */
@@ -32,13 +33,31 @@ const MATE = 1.12;
 
 type BattleEvent = Extract<GameEvent, { e: 'battle' }>;
 type DieStyle = 'plain' | 'star' | 'snipe';
+/** 나온 수 딱지(그림이 없으면 판) 색과 슈퍼스타·저격 빛 */
+const DIE_STYLE: Record<DieStyle, { fill: number; edge: number; text: string; glow: number | null }> = {
+  plain: { fill: 0xffffff, edge: 0x1b2238, text: '#1b2238', glow: null },
+  star: { fill: 0xffe14d, edge: 0xb45309, text: '#8a4b00', glow: 0xffd84a },
+  snipe: { fill: 0x9fd8ff, edge: 0x1d4ed8, text: '#0b3a8a', glow: 0x5fb4ff },
+};
 
 /** 무대에 서는 한 팀 */
 export interface Fighter { seat: number; name: string; team: CharId[]; hp: number; maxHp: number }
 /** a = 덤빈 팀(왼쪽), b = 막는 팀(오른쪽) */
 export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; ready?: [boolean, boolean] }
 
-interface Die { c: Phaser.GameObjects.Container; g: Phaser.GameObjects.Graphics; size: number; value: number; style: DieStyle }
+/** 전투 주사위 하나: 붐힐 주사위 그림 + 나온 수 딱지. 그림이 없으면(예전 에셋) 판에 수만 쓴다 */
+interface Die {
+  c: Phaser.GameObjects.Container;
+  img: Phaser.GameObjects.Image | null;
+  /** 그림 뒤(빛·판) */
+  back: Phaser.GameObjects.Graphics;
+  /** 그림 앞(딱지) */
+  g: Phaser.GameObjects.Graphics;
+  t: Phaser.GameObjects.Text;
+  size: number;
+  value: number;
+  style: DieStyle;
+}
 
 interface Side {
   info: Fighter;
@@ -633,54 +652,81 @@ export class BattleScene extends Phaser.Scene {
     if (bs.pick?.card) this.burst('twinkle', s.col, y, 0.9);
   }
 
+  /** 멈춘 주사위: 그림 + 나온 수 딱지 */
   private drawDie(d: Die, n: number, style: DieStyle = d.style): void {
-    const g = d.g;
     const s = d.size;
-    const [fill, edge, pip] = style === 'star' ? [0xffe14d, 0xb45309, 0x8a4b00] : style === 'snipe' ? [0x9fd8ff, 0x1d4ed8, 0x0b3a8a] : [WHITE, NAVY, NAVY];
-    g.clear();
-    g.fillStyle(0x000000, 0.3).fillRoundedRect(-s / 2, -s / 2 + s * 0.09, s, s, s * 0.22);
-    g.fillStyle(fill, 1).fillRoundedRect(-s / 2, -s / 2, s, s, s * 0.22);
-    g.lineStyle(Math.max(2, s * 0.06), edge, 1).strokeRoundedRect(-s / 2, -s / 2, s, s, s * 0.22);
-    g.fillStyle(WHITE, 0.55).fillRoundedRect(-s / 2 + s * 0.12, -s / 2 + s * 0.08, s * 0.76, s * 0.14, s * 0.07);
-    const r = s * 0.095;
-    for (const i of PIPS[n] ?? []) {
-      const px = ((i % 3) - 1) * s * 0.27;
-      const py = (Math.floor(i / 3) - 1) * s * 0.27;
-      g.fillStyle(n === 1 && style === 'plain' ? 0xe23d3d : pip, 1).fillCircle(px, py, n === 1 ? r * 1.4 : r);
+    const st = DIE_STYLE[style];
+    d.back.clear();
+    d.g.clear();
+    if (st.glow !== null) d.back.fillStyle(st.glow, 0.3).fillCircle(0, 0, s * 0.66).fillStyle(st.glow, 0.4).fillCircle(0, 0, s * 0.5);
+    if (d.img) {
+      d.img.setTexture(iconKey(DIE_REST)).setDisplaySize(s, s);
+      const r = s * 0.24;
+      const b = s * 0.38;
+      d.g.fillStyle(0x000000, 0.3).fillCircle(b, b + s * 0.04, r);
+      d.g.fillStyle(st.fill, 1).fillCircle(b, b, r);
+      d.g.lineStyle(Math.max(2, s * 0.05), st.edge, 1).strokeCircle(b, b, r);
+      d.t.setPosition(b, b).setFontSize(Math.max(10, Math.round(r * 1.35)));
+    } else {
+      d.back.fillStyle(0x000000, 0.3).fillRoundedRect(-s / 2, -s / 2 + s * 0.09, s, s, s * 0.22);
+      d.back.fillStyle(st.fill, 1).fillRoundedRect(-s / 2, -s / 2, s, s, s * 0.22);
+      d.back.lineStyle(Math.max(2, s * 0.06), st.edge, 1).strokeRoundedRect(-s / 2, -s / 2, s, s, s * 0.22);
+      d.t.setPosition(0, 0).setFontSize(Math.max(10, Math.round(s * 0.6)));
     }
+    d.t.setText(String(n)).setColor(st.text).setVisible(true);
     d.value = n;
     d.style = style;
+  }
+
+  /** 구르는 중 step 번째 장면(그림이 없으면 아무 수나 번갈아) */
+  private rollFrame(d: Die, step: number): void {
+    if (!d.img) { this.drawDie(d, roll6()); return; }
+    d.img.setTexture(iconKey(DIE_CYCLE[step % DIE_CYCLE.length])).setDisplaySize(d.size, d.size);
+    d.back.clear();
+    d.g.clear();
+    d.t.setVisible(false);
   }
 
   /** 주사위를 던져 굴리다가 하나씩 멈춘다 */
   private async rollDice(s: Side, values: number[], tumble: number, stagger: number): Promise<void> {
     const { u } = this;
+    const art = diceReady(this);
     const n = values.length;
     const rows = n > 4 ? 2 : 1;
     const per = Math.ceil(n / rows);
     const avail = this.colOff * 2 - 18 * u;
-    const size = Math.min((rows === 1 ? 46 : 42) * u, avail / per - 8 * u);
-    const gap = size + 6 * u;
+    const size = Math.min((rows === 1 ? 46 : 42) * u, avail / per - 12 * u);
+    const gap = size + 10 * u;
     const ys = rows === 1 ? [this.Y(PANEL + 42)] : [this.Y(PANEL + 28), this.Y(PANEL + 28) + gap];
     s.dice = values.map((v, i) => {
       const r = rows === 1 ? 0 : Math.floor(i / per);
       const inRow = rows === 1 ? n : r === 0 ? per : n - per;
       const k = rows === 1 ? i : i - r * per;
       const x = s.col + (k - (inRow - 1) / 2) * gap;
+      const back = this.add.graphics();
+      const img = art ? this.add.image(0, 0, iconKey(DIE_REST)) : null;
       const g = this.add.graphics();
-      const c = this.add.container(x, ys[r], [g]);
+      const t = this.label(0, 0, '', 10, '#1b2238', '#00000000');
+      const c = this.add.container(x, ys[r], img ? [back, img, g, t] : [back, g, t]);
       this.root!.add(c);
-      const d: Die = { c, g, size, value: v, style: 'plain' };
-      this.drawDie(d, roll6());
+      const d: Die = { c, img, back, g, t, size, value: v, style: 'plain' };
+      this.rollFrame(d, i * 2);
       c.y = ys[r] - 70 * u;
-      c.angle = (Math.random() - 0.5) * 360;
       this.tweens.add({ targets: c, y: ys[r], duration: Math.min(520, tumble * 0.6), ease: 'Bounce.easeOut', delay: i * 40 });
-      this.tweens.add({ targets: c, angle: c.angle + (Math.random() < 0.5 ? -1 : 1) * 720, duration: tumble + i * stagger, ease: 'Cubic.easeOut' });
+      // 그림은 구르는 장면이 따로 있어 돌리지 않는다. 판(그림 없음)만 빙글빙글
+      if (!img) {
+        c.angle = (Math.random() - 0.5) * 360;
+        this.tweens.add({ targets: c, angle: c.angle + (Math.random() < 0.5 ? -1 : 1) * 720, duration: tumble + i * stagger, ease: 'Cubic.easeOut' });
+      }
       return d;
     });
+    let step = 0;
     const ticker = this.time.addEvent({
-      delay: 70, loop: true,
-      callback: () => { for (const d of s.dice) if (d.c.getData('done') !== true) this.drawDie(d, roll6()); },
+      delay: 80, loop: true,
+      callback: () => {
+        step++;
+        s.dice.forEach((d, i) => { if (d.c.getData('done') !== true) this.rollFrame(d, step + i * 2); });
+      },
     });
     await Promise.all(s.dice.map(async (d, i) => {
       await wait(tumble + i * stagger);

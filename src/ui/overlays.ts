@@ -7,29 +7,30 @@ import type { SeatInfo } from '../shared/protocol.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { el } from './dom.ts';
+import { DieView } from './dice.ts';
 import { cardIcon, portrait } from './pics.ts';
 import { wait } from './theme.ts';
 
-const PIPS: Record<number, number[]> = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-
+/** 멈춘 주사위(나온 수 딱지) */
 function dieFace(n: number, cls = ''): HTMLElement {
-  const face = el('div', { class: `die ${cls}` });
-  for (let i = 0; i < 9; i++) face.append(el('i', { class: PIPS[n]?.includes(i) ? 'pip' : '' }));
-  return face;
+  return new DieView(cls).show(n).el;
 }
 
-const roll6 = () => 1 + Math.floor(Math.random() * 6);
-
-/** 주사위 여러 개를 굴리다가 멈춘다 */
+/** 주사위 여러 개를 굴리다가 멈춘다(주사위마다 장면을 어긋나게 해 따로 구르는 것처럼) */
 async function tumble(slots: HTMLElement[], values: number[], ms: number, cls = ''): Promise<void> {
   const until = Date.now() + ms;
-  for (const s of slots) s.classList.add('rolling');
+  const dice = slots.map((s) => {
+    const d = new DieView(cls);
+    s.classList.add('rolling');
+    s.replaceChildren(d.el);
+    return d;
+  });
   sfx('dice');
-  while (Date.now() < until) {
-    slots.forEach((s) => s.replaceChildren(dieFace(roll6(), cls)));
-    await wait(70);
+  for (let step = 0; Date.now() < until; step++) {
+    dice.forEach((d, i) => d.roll(step + i * 2));
+    await wait(80);
   }
-  slots.forEach((s, i) => { s.classList.remove('rolling'); s.replaceChildren(dieFace(values[i], cls)); });
+  slots.forEach((s, i) => { s.classList.remove('rolling'); dice[i].show(values[i]); });
   sfx('diceStop');
 }
 

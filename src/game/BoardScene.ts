@@ -15,7 +15,8 @@ import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile
 import type { GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
-import { MAP_KEY, OPTIONAL_KEYS, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
+import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
+import { MAP_KEY, OPTIONAL_KEYS, diceReady, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
 import { WORLD_MARGIN, villageLayout, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 
@@ -455,14 +456,6 @@ export class BoardScene extends Phaser.Scene {
     g.fillStyle(color).fillPoints(pts, true);
   }
 
-  private die(g: Phaser.GameObjects.Graphics, x: number, y: number, s: number, n: number): void {
-    g.fillStyle(0xffffff).fillRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
-    g.lineStyle(Math.max(1, this.cell * 0.03), 0x1b2238).strokeRoundedRect(x - s / 2, y - s / 2, s, s, s * 0.2);
-    g.fillStyle(n === 1 ? 0xd8443c : 0x1b2238);
-    const spots: Record<number, [number, number][]> = { 1: [[0, 0]], 3: [[-1, -1], [0, 0], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]] };
-    for (const [dx, dy] of spots[n] ?? spots[5]) g.fillCircle(x + dx * s * 0.27, y + dy * s * 0.27, s * 0.1);
-  }
-
   private iconAt(name: string, x: number, y: number, size: number): boolean {
     if (!this.art || !this.textures.exists(iconKey(name))) return false;
     const img = this.add.image(x, y, iconKey(name));
@@ -542,9 +535,14 @@ export class BoardScene extends Phaser.Scene {
         break;
       }
       case 'fate': {
-        const s = cell * 0.3;
-        this.die(g, x - s * 0.5, y - s * 0.25, s, 1);
-        this.die(g, x + s * 0.5, y + s * 0.25, s, 5);
+        // 붐힐 주사위 두 개(구르는 것·멈춘 것)
+        if (this.art && diceReady(this)) {
+          const s = cell * 0.44;
+          this.iconAt(DIE_ROLL[0], x - s * 0.36, y - s * 0.24, s);
+          this.iconAt(DIE_REST, x + s * 0.36, y + s * 0.22, s);
+          break;
+        }
+        badge(0x8a93a8, look.glyph, 0.3);
         break;
       }
       case 'gauge': {

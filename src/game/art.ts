@@ -6,6 +6,7 @@
 import Phaser from 'phaser';
 import { ART_BASE } from '../config.ts';
 import { CHAR_IDS, ITEM_IDS } from '../shared/data.ts';
+import { DIE_CYCLE } from '../ui/dice.ts';
 import { recolor } from '../ui/recolor.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
@@ -41,7 +42,16 @@ export const kitKey = (name: string) => `kit-${name}`;
 const teamMaskKey = (char: string) => `kit-team-${char}`;
 /** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
 export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker'] as const;
+/** 붐힐 주사위(kit/icons/die*.png, 멈춘 모습과 구르는 모습): 운명의 주사위 칸, 전투 주사위. 예전 에셋에는 없다 */
+export const DIE_ICONS = DIE_CYCLE;
 export const iconKey = (name: string) => `icon-${name}`;
+
+/** 주사위 그림을 다 받았으면 true(픽셀 그림이라 키울 때 번지지 않게 한다) */
+export function diceReady(scene: Phaser.Scene): boolean {
+  if (!DIE_ICONS.every((n) => scene.textures.exists(iconKey(n)))) return false;
+  for (const n of DIE_ICONS) scene.textures.get(iconKey(n)).setFilter(Phaser.Textures.FilterMode.NEAREST);
+  return true;
+}
 /** 보드 지형 아틀라스(map.png/map.json). 프레임 이름: `${조각}:${번호}` */
 export const MAP_KEY = 'bh-map';
 export const MAP_INFO_KEY = 'bh-map-info';
@@ -51,7 +61,7 @@ export const FX_INFO_KEY = 'bh-fx-info';
 /** 전투에서 보여 주는 카드 그림. 키: iconKey(`card_${id}`) */
 export const cardKey = (id: string) => iconKey(`card_${id}`);
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다) */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey)]);
 
 export interface FxPieceInfo {
   frames: number;
@@ -69,7 +79,7 @@ export function queueArt(scene: Phaser.Scene): void {
   // 같은 게임에서 판을 다시 시작할 때는 이미 받은 것을 다시 받지 않는다
   if (scene.cache.json.exists('bh-kit')) return;
   load.setPath(ART_BASE);
-  for (const name of BOARD_ICONS) load.image(iconKey(name), `kit/icons/${name}.png`);
+  for (const name of [...BOARD_ICONS, ...DIE_ICONS]) load.image(iconKey(name), `kit/icons/${name}.png`);
   for (const id of ITEM_IDS) load.image(cardKey(id), `kit/icons/card_${id}.png`);
   load.atlas(FX_KEY, 'fx.png', 'fx.json');
   load.json(FX_INFO_KEY, 'fx.json');

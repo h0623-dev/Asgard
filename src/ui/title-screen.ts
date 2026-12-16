@@ -1,7 +1,8 @@
 /**
  * 시작 화면(NEXON REPLAY BI 다음, 랩 트랙 필수 표기 포함).
  * - 배경: 붐힐마을 광장을 지형 아틀라스로 그린다(위쪽 집·나무 줄과 나무 길, 가운데 분수와 큰 나무, 아래쪽 바다와 배).
- *   캐릭터 10명이 저마다의 색으로 줄지어 서서 차례로 만세하고, 게임 이름 둘레에 반짝이가 터진다
+ *   캐릭터 10명이 저마다의 색으로 줄지어 서서 차례로 만세하고, 게임 이름 둘레에 반짝이가 터진다.
+ *   게임 이름 양옆에는 붐힐 주사위 두 개가 번갈아 구른다
  * - 그림 불러오기 막대: 로비·판에서 쓸 그림을 미리 받는다(canvas-art preloadArt). BI 를 보여 주는 동안 시작하고,
  *   막대는 실제 진행만큼 차되 너무 빨리 끝나 보이지 않게 천천히 채운다. 다 차면 '화면을 터치하여 시작'
  * - 아래쪽: 콘텐츠 고유번호와 출처 문구(필수 표기)
@@ -14,6 +15,7 @@ import {
   CELL, charSheet, effectSheet, frameAt, loadAtlas, loadKit, pieceFrame, preloadArt, rand,
   type Anim, type Atlas, type Sheet, type SpriteMeta,
 } from './canvas-art.ts';
+import { DIE_CYCLE, DIE_REST, DIE_ROLL, dieSrc, preloadDice } from './dice.ts';
 import { el } from './dom.ts';
 
 /** 막대를 다 채우는 데 드는 가장 짧은 시간(ms) */
@@ -323,13 +325,16 @@ function cheerAnim(m: SpriteMeta): Anim | undefined {
   return h && { frames: h.frames.slice(1), frame_ms: h.frame_ms.slice(1), loop: true };
 }
 
-/** 주사위 한 면(SVG). 로고 양옆에 둔다 */
-function die(pips: [number, number][], cls: string): HTMLElement {
-  const box = el('span', { class: `logo-die ${cls}`, 'aria-hidden': 'true' });
-  const dots = pips.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="9"/>`).join('');
-  box.innerHTML = `<svg viewBox="0 0 100 100"><rect x="5" y="5" width="90" height="90" rx="20"/>${dots}</svg>`;
-  return box;
+/** 로고 양옆 주사위 자리. 붐힐 주사위 그림은 에셋이 있을 때 넣는다(비어 있으면 CSS 로 숨김) */
+function logoDie(cls: string): HTMLElement {
+  return el('span', { class: `logo-die ${cls}`, 'aria-hidden': 'true' });
 }
+
+/** 로고 주사위가 평소에 보이는 장면: 왼쪽은 구르는 모습, 오른쪽은 멈춘 모습 */
+const LOGO_DICE = [DIE_ROLL[0], DIE_REST];
+/** 로고 주사위를 번갈아 한 바퀴씩 굴리는 간격과 한 장면 길이(ms) */
+const TOSS_EVERY_MS = 1600;
+const TOSS_FRAME_MS = 90;
 
 export class TitleScreen {
   readonly el: HTMLElement;
@@ -343,6 +348,7 @@ export class TitleScreen {
   private shown = 0;
   private readonly loaded: Promise<void>;
   private done = false;
+  private readonly dice = LOGO_DICE.map((_, i) => logoDie(i ? 'right' : 'left'));
 
   /** 만들자마자 그림을 받기 시작한다(BI 를 보여 주는 동안) */
   constructor(art: Promise<boolean>) {
@@ -358,9 +364,9 @@ export class TitleScreen {
       el('div', { class: 'title-shade' }),
       el('h1', { class: 'title-logo', 'aria-label': GAME_TITLE },
         el('span', { class: 'logo-top' },
-          die([[30, 30], [70, 30], [50, 50], [30, 70], [70, 70]], 'left'),
+          this.dice[0],
           el('span', { class: 'logo-head', 'data-text': head }, head),
-          die([[30, 28], [70, 28], [30, 50], [70, 50], [30, 72], [70, 72]], 'right')),
+          this.dice[1]),
         sub ? el('span', { class: 'logo-sub' }, sub) : ''),
       this.loading,
       this.tap,
@@ -372,6 +378,7 @@ export class TitleScreen {
     this.loaded = art
       .then(async (ok) => {
         if (!ok) return;
+        this.showDice();
         await preloadArt((d, n) => { this.progress = n ? d / n : 1; });
         if (await this.scene.load()) {
           this.el.classList.add('art');
@@ -380,6 +387,28 @@ export class TitleScreen {
       })
       .catch(() => undefined)
       .then(() => { this.progress = 1; });
+  }
+
+  /** 로고 주사위 그림을 넣고 번갈아 한 바퀴씩 굴린다('동작 줄이기'면 가만히) */
+  private showDice(): void {
+    preloadDice();
+    const imgs = this.dice.map((box, i) => {
+      const img = el('img', { src: dieSrc(LOGO_DICE[i]), alt: '', draggable: 'false' });
+      img.onerror = () => box.replaceChildren();
+      box.replaceChildren(img);
+      return img;
+    });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let turn = 0;
+    const timer = setInterval(() => {
+      if (this.done) { clearInterval(timer); return; }
+      const i = turn++ % imgs.length;
+      if (!imgs[i].isConnected) return;
+      const start = DIE_CYCLE.indexOf(LOGO_DICE[i]) + 1;
+      this.dice[i].classList.add('toss');
+      DIE_CYCLE.forEach((_, k) => setTimeout(() => { imgs[i].src = dieSrc(DIE_CYCLE[(start + k) % DIE_CYCLE.length]); }, k * TOSS_FRAME_MS));
+      setTimeout(() => this.dice[i].classList.remove('toss'), DIE_CYCLE.length * TOSS_FRAME_MS);
+    }, TOSS_EVERY_MS);
   }
 
   /**
