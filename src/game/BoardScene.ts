@@ -21,8 +21,10 @@ import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
+import { FONT_STACK } from '../ui/font.ts';
 
-const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+/** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
+const FONT = FONT_STACK;
 const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, deco: -2.85e6, block: -2.82e6, arrow: -2.81e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
 const mix = mixColor;

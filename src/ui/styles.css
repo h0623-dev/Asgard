@@ -23,7 +23,9 @@
   --atk: #ff7a45;
   --def: #4f8cff;
   --star: #ffcc33;
-  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  /* 글씨체: 넥슨 배찌체(src/ui/font.ts 가 불러 등록). 한 굵기뿐이라 가짜 굵게 만들기는 끈다 */
+  font-family: "Bazzi", system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  font-synthesis-weight: none;
   color: var(--text);
   background: #1487fe;
   -webkit-tap-highlight-color: transparent;
@@ -855,3 +857,6 @@ a.btn { color: inherit; text-decoration: none; }
 /* 한 줄에 놓인 버튼은 글자가 세로로 꺾이지 않게(입력칸이 줄어든다) */
 .row > .btn { flex: none; white-space: nowrap; }
 .friend-input, .code-input { min-width: 0; }
+
+/* 필수 표기(고유번호·출처·저작권)는 또렷한 기본 글씨체로 */
+.legal, .source-notice { font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif; font-synthesis-weight: auto; }

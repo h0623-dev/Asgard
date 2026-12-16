@@ -332,7 +332,7 @@ export class MatchView {
     this.weatherEl = el('div', { class: 'm-weather' });
     // 다른 사람이 있는 온라인 판: 채팅 창(이모트 포함). 혼자 하는 연습: 이모트만
     const chatOn = !this.local && !this.watching && this.seats.some((x) => x.seat !== this.seat && !x.bot);
-    const emoteBtn = el('button', { type: 'button', class: 'btn small m-chatbtn' }, chatOn ? '채팅' : '이모트', el('i', { class: 'tab-badge' }));
+    const emoteBtn = el('button', { type: 'button', class: 'btn small m-chatbtn' }, chatOn ? '채팅' : '이모트', el('i', { class: 'tab-badge', hidden: '' }));
     if (chatOn) {
       this.chatBtn = emoteBtn;
       emoteBtn.addEventListener('click', () => this.toggleChat());

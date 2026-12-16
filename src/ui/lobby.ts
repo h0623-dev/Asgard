@@ -1038,6 +1038,7 @@ export class Lobby {
       el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
+        el('p', { class: 'muted' }, '글꼴: 넥슨 배찌체 (넥슨코리아 무료 서체)'),
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
   }
 

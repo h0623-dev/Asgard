@@ -12,6 +12,7 @@ import { CELL, dressedChar, frameAt, loadAtlas, loadKit, rand, type Anim, type A
 import { el } from './dom.ts';
 import { wearKey } from './dress.ts';
 import { hasArt } from './pics.ts';
+import { FONT_STACK } from './font.ts';
 
 const MAX_WALKERS = 6;
 /** 마당 높이(CSS px). 그림 1px = CSS 1px 로 그린다 */
@@ -292,7 +293,7 @@ export class LobbyYard {
   /** 내 닉네임(팀 맨 앞 캐릭터 머리 위, 늘 보인다). 마당 밖으로 나가지 않게 가로 위치를 당긴다 */
   private tag(w: Walker): void {
     const { ctx } = this;
-    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.font = `12px ${FONT_STACK}`;
     const h = 20;
     const bw = ctx.measureText(this.nick).width + 14;
     const x = Math.min(this.W - bw / 2 - 4, Math.max(bw / 2 + 4, w.x));

@@ -15,6 +15,7 @@ import Phaser from 'phaser';
 import { CHARACTERS, ITEMS, type CharId } from '../shared/data.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
+import { FONT_STACK } from '../ui/font.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
 import { FX_KEY, MAP_INFO_KEY, MAP_KEY, bombArt, cardKey, charMeta, diceReady, iconKey, kitKey, kitOrigin, plateArt, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
@@ -22,7 +23,8 @@ import type { Look } from '../shared/deco.ts';
 import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
-const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+/** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
+const FONT = FONT_STACK;
 const NAVY = 0x1b2238;
 const WHITE = 0xffffff;
 const roll6 = () => 1 + Math.floor(Math.random() * 6);
