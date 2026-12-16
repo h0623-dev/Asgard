@@ -3,8 +3,8 @@
  * 실서비스는 SQLite 파일(node:sqlite) 하나로 시작한다. 이용자가 많아지면 이 인터페이스만 바꿔 DB를 옮긴다.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
 
@@ -80,4 +80,26 @@ export class SqliteStore implements ProfileStore {
     this.db.prepare('UPDATE profiles SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(p), Date.now(), p.id);
   }
   close(): void { this.db.close(); }
+}
+
+/** 백업 파일 이름: game-20261216-040000.db (UTC) */
+const BACKUP_NAME = /^game-\d{8}-\d{6}\.db$/;
+
+/**
+ * DB 파일의 사본을 dir 에 만들고, 오래된 사본은 keep 개만 남긴다. 만든 파일 경로를 돌려준다.
+ * 게임 서버가 켜져 있어도 된다(VACUUM INTO 는 한 시점의 온전한 사본을 만든다).
+ */
+export function backupDatabase(file: string, dir: string, keep = 14, now = new Date()): string {
+  mkdirSync(dir, { recursive: true });
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const out = join(dir, `game-${stamp}.db`);
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare('VACUUM INTO ?').run(out);
+  } finally {
+    db.close();
+  }
+  const all = readdirSync(dir).filter((f) => BACKUP_NAME.test(f)).sort();
+  for (const f of all.slice(0, Math.max(0, all.length - Math.max(1, keep)))) rmSync(join(dir, f));
+  return out;
 }

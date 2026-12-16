@@ -33,6 +33,7 @@ npm run build      # 타입 검사 + 프로덕션 빌드(dist/)
 - 서버 없이도 로비의 **오프라인 연습**(AI 3명, 보상 없음)으로 판을 해 볼 수 있습니다.
 - 주소창 옵션(개발용): `?skipboot` 시작 화면 건너뛰기(개발 서버만), `?server=ws://...` 서버 바꾸기, `?offline` 서버에 붙지 않기, `?noart` 에셋 없는 화면 보기, `?debug` 콘솔에서 `__app`, `__game`.
 - 출시 빌드는 서버 주소를 넣어 빌드합니다: `VITE_SERVER_URL=wss://도메인/ws npm run build` (안드로이드는 `ws://`를 막습니다).
+- 서버 배포(VPS + Docker + HTTPS, 백업·복구): [docs/04_서버_배포.md](docs/04_서버_배포.md). DB 백업만: `npm run backup`.
 
 ### 안드로이드
 ```bash

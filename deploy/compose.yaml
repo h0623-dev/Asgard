@@ -1,0 +1,50 @@
+# 게임 서버 + HTTPS(Caddy). 자세한 순서: docs/04_서버_배포.md
+#   cp deploy/.env.example deploy/.env      # DOMAIN 을 내 도메인으로
+#   docker compose -f deploy/compose.yaml up -d --build
+name: bnb
+services:
+  game:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-slim}
+    init: true
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      DB_FILE: /data/game.db
+    volumes:
+      - game-data:/data          # game.db 와 backups/ (지우면 모든 손님 계정이 사라짐)
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "5"
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    restart: unless-stopped
+    depends_on:
+      - game
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?deploy/.env 에 DOMAIN 을 적으세요}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv:ro
+      - caddy-data:/data         # 인증서
+      - caddy-config:/config
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  game-data:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,8 @@
+# 서버 이미지(deploy/Dockerfile)에는 이것만 들어간다
+*
+!package.json
+!package-lock.json
+!server
+!src
+src/*
+!src/shared

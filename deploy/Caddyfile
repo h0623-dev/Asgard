@@ -1,0 +1,27 @@
+# 게임 서버 앞에서 HTTPS(wss://)를 맡는다. 인증서는 Caddy 가 Let's Encrypt 에서 자동으로 받고 갱신한다.
+# 접속 기록(access log)은 남기지 않는다(개인정보처리방침과 맞춤).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# 게임 접속(WebSocket)과 상태 확인
+	handle /ws {
+		reverse_proxy game:8787
+	}
+	handle /health {
+		reverse_proxy game:8787
+	}
+
+	# 개인정보처리방침 등 정적 페이지(deploy/site). /privacy → privacy.html
+	handle {
+		root * /srv
+		try_files {path} {path}.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

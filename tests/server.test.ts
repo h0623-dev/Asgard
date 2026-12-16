@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
-import { MemoryStore, SqliteStore } from '../server/store.ts';
+import { MemoryStore, SqliteStore, backupDatabase } from '../server/store.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
 import { waitingSeats } from '../src/shared/rules.ts';
 
@@ -215,5 +218,22 @@ describe('sqlite store', () => {
     expect(st.byId(p.id)?.coins).toBe(999);
     expect(st.byToken('nope')).toBeNull();
     st.close();
+  });
+
+  it('backs up a live database and keeps only the newest copies', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bnb-db-'));
+    const file = join(dir, 'game.db');
+    const st = new SqliteStore(file);
+    const [, p] = st.create(1);
+    st.save({ ...p, coins: 777 });
+    const days = ['2026-12-14T04:00:00Z', '2026-12-15T04:00:00Z', '2026-12-16T04:00:00Z'];
+    const made = days.map((d) => backupDatabase(file, join(dir, 'backups'), 2, new Date(d)));
+    st.close();
+    expect(made[2]).toMatch(/game-20261216-040000\.db$/);
+    expect(readdirSync(join(dir, 'backups')).sort()).toEqual(['game-20261215-040000.db', 'game-20261216-040000.db']);
+    const copy = new SqliteStore(made[2]);
+    expect(copy.byId(p.id)?.coins).toBe(777);
+    copy.close();
+    rmSync(dir, { recursive: true, force: true });
   });
 });

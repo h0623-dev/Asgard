@@ -15,6 +15,7 @@
     "assets": "bash scripts/boomhill/fetch.sh",
     "assets:app": "python3 -I scripts/boomhill/build_assets.py app-art public/boomhill android/app/src/art/res assets/store",
     "server": "node server/main.ts",
+    "backup": "node server/backup.ts",
     "dev:all": "node server/main.ts & vite"
   },
   "dependencies": {
