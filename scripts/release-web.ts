@@ -4,7 +4,7 @@
  * 웹 코드와 그림(dist/)을 zip 하나로 묶어 release/app/ 에 둔다.
  *   release/app/bundles/<빌드 번호>.zip   업데이트 묶음(지난 것도 남겨 둔다 → 되돌리기)
  *   release/app/latest.json              지금 내보낼 묶음 안내(앱과 게임 서버가 읽는다)
- * 이 폴더를 Cloudflare 업데이트 Worker 로 올리거나(--cloudflare) Node 서버의 deploy/site/app/ 에 올리면(--upload)
+ * 이것을 Cloudflare KV 에 넣거나(--cloudflare) Node 서버의 deploy/site/app/ 에 올리면(--upload)
  * 실행 중인 앱에는 "업데이트가 필요합니다"가 뜨고,
  * 다음에 켤 때 새 묶음을 받아 바뀐다. 자세한 것: docs/04_서버_배포.md '업데이트 올리기'
  *
@@ -12,10 +12,11 @@
  *   --min-native <versionCode>  이 번호보다 낮은 앱(APK)은 스토어 업데이트를 요구한다.
  *                               안드로이드 코드나 Capacitor 플러그인을 바꾼 버전을 낼 때만 올린다.
  *                               안 주면 지난번 값(처음이면 android/app/build.gradle 의 versionCode)
- *   --cloudflare                만든 뒤 Cloudflare 업데이트 Worker 로 올린다(wrangler deploy -c cloudflare/app.wrangler.jsonc).
- *                               CLOUDFLARE_API_TOKEN·CLOUDFLARE_ACCOUNT_ID 가 필요하다(docs/04 'Cloudflare')
+ *   --cloudflare                만든 뒤 Cloudflare KV(cloudflare/wrangler.jsonc 의 RELEASES)에 넣는다. 게임 Worker 는
+ *                               다시 올리지 않는다(진행 중인 판이 끝나지 않음). 지난번 안내(minNative)와 되돌릴 묶음도
+ *                               KV 에서 읽는다. CLOUDFLARE_API_TOKEN·CLOUDFLARE_ACCOUNT_ID 가 필요하다(docs/04 'A. Cloudflare')
  *   --upload                    만든 뒤 Node 서버에 올린다(ssh·scp). DEPLOY_SSH=user@host, DEPLOY_DIR=서버의 deploy/site/app 경로
- *   --rollback <빌드 번호>       새로 빌드하지 않고 release/app/bundles 에 있는 예전 묶음을 다시 내보낸다
+ *   --rollback <빌드 번호>       새로 빌드하지 않고 예전 묶음을 다시 내보낸다(release/app/bundles, --cloudflare 면 KV)
  *   --skip-build                dist/ 를 다시 빌드하지 않고 그대로 묶는다
  *   --allow-no-art              붐힐 에셋 없이 묶는 것을 허락(시험용. 출시에는 쓰지 않는다)
  */
@@ -124,8 +125,31 @@ function nativeVersionCode(): number {
   return m ? Number(m[1]) : 1;
 }
 
+function parseManifest(text: string | null): ReleaseManifest | null {
+  if (text === null) return null;
+  try { return JSON.parse(text) as ReleaseManifest; } catch { return null; }
+}
+
 function readManifest(file: string): ReleaseManifest | null {
-  try { return JSON.parse(readFileSync(file, 'utf8')) as ReleaseManifest; } catch { return null; }
+  try { return parseManifest(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+/** Cloudflare KV(RELEASES) — wrangler 로 읽고 쓴다 */
+const KV_ARGS = ['--binding', 'RELEASES', '--remote', '-c', 'cloudflare/wrangler.jsonc'];
+
+/** 키가 없으면 null. 그 밖의 오류는 멈춘다(지난 minNative 를 모른 채 내보내지 않게) */
+function kvGet(key: string): string | null {
+  const r = spawnSync('npx', ['wrangler', 'kv', 'key', 'get', key, ...KV_ARGS, '--text'], {
+    encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status === 0) return r.stdout;
+  if (/404: Not Found/.test(`${r.stderr}${r.stdout}`)) return null;
+  process.stderr.write(r.stderr ?? '');
+  fail(`KV 에서 ${key} 를 읽지 못했습니다(CLOUDFLARE_API_TOKEN·CLOUDFLARE_ACCOUNT_ID 를 확인하세요)`);
+}
+
+function kvPut(key: string, file: string): void {
+  run('npx', ['wrangler', 'kv', 'key', 'put', key, '--path', file, ...KV_ARGS]);
 }
 
 function upload(out: string, m: ReleaseManifest): void {
@@ -152,14 +176,20 @@ function main(): void {
     },
   });
   const out = opt.out!;
-  if (opt.cloudflare && out !== 'release/app') fail('--cloudflare 는 release/app 을 올립니다(cloudflare/app.wrangler.jsonc). --out 을 함께 쓰지 마세요');
+  if (opt.cloudflare && opt.upload) fail('--cloudflare 와 --upload 는 함께 쓰지 않습니다');
   const manifestFile = join(out, 'latest.json');
-  const previous = readManifest(manifestFile);
+  // Cloudflare 는 KV 에 있는 것이 기준(작업하는 컴퓨터의 release/ 는 지워졌을 수 있다)
+  const previous = opt.cloudflare ? parseManifest(kvGet('latest.json')) : readManifest(manifestFile);
   let version: string;
+  let checksum: string | undefined;
 
   if (opt.rollback) {
     version = opt.rollback;
-    if (!existsSync(join(out, 'bundles', `${version}.zip`))) fail(`${out}/bundles/${version}.zip 이 없습니다`);
+    if (opt.cloudflare) {
+      const old = parseManifest(kvGet(`manifests/${version}.json`));
+      if (!old?.checksum) fail(`KV 에 ${version} 묶음이 없습니다(manifests/${version}.json)`);
+      checksum = old.checksum;
+    } else if (!existsSync(join(out, 'bundles', `${version}.zip`))) fail(`${out}/bundles/${version}.zip 이 없습니다`);
   } else {
     // 앱이 서버·업데이트 주소를 모르는 묶음을 내보내면 그 뒤로는 업데이트를 받을 수 없다 → 막는다
     const env = loadEnv('production', process.cwd(), 'VITE_');
@@ -179,6 +209,7 @@ function main(): void {
   }
 
   const zipPath = join(out, 'bundles', `${version}.zip`);
+  checksum ??= sha256(readFileSync(zipPath));
   const native = nativeVersionCode();
   const minNative = opt['min-native'] ? Number(opt['min-native']) : previous?.minNative ?? native;
   if (!Number.isInteger(minNative) || minNative < 1) fail('--min-native 는 1 이상의 정수입니다');
@@ -186,23 +217,26 @@ function main(): void {
   const manifest: ReleaseManifest = {
     version,
     url: `bundles/${version}.zip`,
-    checksum: sha256(readFileSync(zipPath)),
+    checksum,
     minNative,
     released: new Date().toISOString(),
   };
+  mkdirSync(out, { recursive: true });
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  const mb = (statSync(zipPath).size / 1024 / 1024).toFixed(1);
-  console.log(`\n업데이트 묶음: ${zipPath} (${mb}MB)`);
+  const mb = existsSync(zipPath) ? `${(statSync(zipPath).size / 1024 / 1024).toFixed(1)}MB` : 'KV 에 있음';
+  console.log(`\n업데이트 묶음: ${zipPath} (${mb})`);
   console.log(`안내 파일:     ${manifestFile}  version=${version} minNative=${minNative}`);
   if (previous && previous.version === version && previous.minNative === minNative) console.log('※ 지난번과 같은 빌드입니다(올려도 앱은 업데이트하지 않습니다)');
   if (native > minNative) console.log(`※ 앱 versionCode 는 ${native} 입니다. 안드로이드 코드나 플러그인을 바꿨다면 스토어에 새 APK 를 올린 뒤 --min-native ${native} 로 다시 내보내세요`);
 
   if (opt.cloudflare) {
-    // 묶음과 안내 파일이 한 번에 바뀐다(Worker 정적 파일은 올릴 때 통째로 바뀜). 게임 방은 다시 시작하지 않고
-    // 30초 안에 새 latest.json 을 읽어 예전 앱에 업데이트를 요구한다(cloudflare/game-hub.ts)
-    run('npx', ['wrangler', 'deploy', '-c', 'cloudflare/app.wrangler.jsonc']);
-    console.log('\nCloudflare 에 올렸습니다. 실행 중인 앱에는 30초 안에 "업데이트가 필요합니다"가 뜹니다.');
+    // 묶음을 먼저, 안내 파일(latest.json)은 마지막에. 게임 방은 다시 시작하지 않고 KV 의 새 latest.json 을
+    // 1~2분 안에 읽어 예전 앱에 업데이트를 요구한다(cloudflare/game-hub.ts). manifests/ 는 되돌리기용 기록
+    if (!opt.rollback) kvPut(`bundles/${version}.zip`, zipPath);
+    kvPut(`manifests/${version}.json`, manifestFile);
+    kvPut('latest.json', manifestFile);
+    console.log('\nCloudflare 에 올렸습니다. 실행 중인 앱에는 1~2분 안에 "업데이트가 필요합니다"가 뜹니다.');
   } else if (opt.upload) {
     upload(out, manifest);
     console.log('\n올렸습니다. 실행 중인 앱에는 곧 "업데이트가 필요합니다"가 뜹니다.');

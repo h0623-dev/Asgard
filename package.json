@@ -18,7 +18,7 @@
     "server": "node server/main.ts",
     "backup": "node server/backup.ts",
     "dev:all": "node server/main.ts & vite",
-    "cf:dev": "wrangler dev -c cloudflare/wrangler.jsonc -c cloudflare/app.wrangler.jsonc",
+    "cf:dev": "wrangler dev -c cloudflare/wrangler.jsonc",
     "cf:deploy": "wrangler deploy -c cloudflare/wrangler.jsonc"
   },
   "dependencies": {

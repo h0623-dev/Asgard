@@ -3,8 +3,10 @@
  *
  * - 모든 접속(WebSocket /ws)이 이 한 곳으로 모인다 → 빠른 대전 줄·방·판이 Node 서버와 똑같이 한 메모리에 있다.
  * - 계정은 이 Durable Object 안의 SQLite 에 저장한다(server/store.ts 의 SqlStore, Node 서버와 같은 표).
- * - 자동 업데이트(절대 규칙, CLAUDE.md): 업데이트 Worker 의 latest.json 을 30초마다 읽어, 빌드 번호가 바뀌면
+ * - 자동 업데이트(절대 규칙, CLAUDE.md): KV(RELEASES)의 latest.json 을 30초마다 읽어, 빌드 번호가 바뀌면
  *   GameServer.setRelease → 접속 중인 예전 앱에 "업데이트가 필요합니다"를 보낸다(Node 서버의 release.ts 와 같은 일).
+ *   앱이 받는 /app/latest.json 도 여기서 읽어 둔 것을 내준다 → 업데이트를 요구한 빌드와 앱이 받는 빌드가 늘 같다
+ *   (KV 는 데이터센터마다 1분쯤 늦게 바뀔 수 있어서, 앱이 KV 를 따로 읽으면 잠깐 예전 안내를 받을 수 있다).
  * - 오래 쓰지 않은 계정 정리는 하루에 한 번 알람으로 한다.
  * - 접속이 하나라도 있는 동안 깨어 있다(판 진행 타이머가 돌아야 하므로 WebSocket Hibernation 을 쓰지 않는다).
  *   코드를 새로 올리거나 Cloudflare 가 옮기면 다시 시작되며, 그때 진행 중이던 판은 사라지고 앱은 다시 접속한다.
@@ -31,8 +33,13 @@ function doSql(sql: SqlStorage): SqlDb {
 export class GameHub extends DurableObject<Env> {
   private readonly game: GameServer;
   private readonly store: SqlStore;
+  /** 지금 내보낸 latest.json 원문(없으면 null) */
+  private manifest: string | null = null;
   /** 이 게임 방이 돌고 있는 Cloudflare 데이터센터(공항 코드, 예: NRT 도쿄). 개인정보처리방침의 국외 이전 칸에 적는다 */
   private colo = '';
+  /** colo 를 못 찾았을 때 그 까닭(/health 에 함께 보인다) */
+  private coloError = '';
+  private coloTriedAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -54,22 +61,32 @@ export class GameHub extends DurableObject<Env> {
     setInterval(() => void this.checkRelease(), RELEASE_EVERY_MS);
   }
 
-  /** 업데이트 Worker 의 latest.json → 빌드 번호. 아직 내보낸 것이 없으면(404) 확인하지 않는다 */
+  /** KV 의 latest.json → 빌드 번호. 아직 내보낸 것이 없으면 확인하지 않는다 */
   private async checkRelease(): Promise<void> {
     try {
-      const res = await this.env.APP.fetch('https://app.internal/latest.json', { cache: 'no-store' });
-      if (res.status === 404) { this.game.setRelease(null); return; }
-      if (!res.ok) return;
-      const v = releaseVersion(await res.text());
-      if (v !== undefined) this.game.setRelease(v);
+      const text = await this.env.RELEASES.get('latest.json', { cacheTtl: 30 });
+      if (text === null) { this.manifest = null; this.game.setRelease(null); return; }
+      const v = releaseVersion(text);
+      if (v === undefined) return; // 깨진 안내 파일: 지난 값을 그대로 둔다
+      this.manifest = text;
+      this.game.setRelease(v);
     } catch { /* 잠깐 못 읽으면 지난 값을 그대로 둔다 */ }
   }
 
+  /** 이 게임 방에서 Cloudflare 로 나가는 요청이 지나는 데이터센터 = 게임 방이 있는 곳 */
   private async findColo(): Promise<void> {
-    try {
-      const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(5000) });
-      this.colo = /^colo=(\w+)$/m.exec(await res.text())?.[1] ?? '';
-    } catch { /* 몰라도 된다 */ }
+    this.coloTriedAt = Date.now();
+    for (const url of ['https://www.cloudflare.com/cdn-cgi/trace', 'https://one.one.one.one/cdn-cgi/trace', 'https://speed.cloudflare.com/meta']) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        const text = await res.text();
+        const m = /^colo=(\w+)$/m.exec(text) ?? /"colo"\s*:\s*"(\w+)"/.exec(text);
+        if (m) { this.colo = m[1]!; this.coloError = ''; return; }
+        this.coloError = `${new URL(url).host} ${res.status}`;
+      } catch (e) {
+        this.coloError = `${new URL(url).host} ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+      }
+    }
   }
 
   /** 하루에 한 번: 오래 쓰지 않은 계정 정리(개인정보처리방침) */
@@ -84,7 +101,14 @@ export class GameHub extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === '/health') return Response.json({ ok: true, ...this.game.stats(), colo: this.colo });
+    if (url.pathname === '/health') {
+      if (!this.colo && Date.now() - this.coloTriedAt > 60_000) await this.findColo(); // 처음에 못 찾았으면 1분에 한 번 다시
+      return Response.json({ ok: true, ...this.game.stats(), colo: this.colo, ...(this.colo ? {} : { coloError: this.coloError }) });
+    }
+    if (url.pathname === '/app/latest.json') {
+      if (this.manifest === null) return new Response('Not found', { status: 404 });
+      return new Response(this.manifest, { headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+    }
     if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket 으로 접속하세요', { status: 426 });
     const pair = new WebSocketPair();
     const client = pair[0];
