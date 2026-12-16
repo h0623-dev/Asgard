@@ -15,13 +15,15 @@
  * - 광장 접속자 목록(이름·대표 캐릭터·상태)과 방으로 부르기(초대)
  * - 친구(src/shared/friends.ts): 이름(접속한 사람)이나 친구 코드로 신청 → 받은 사람이 수락하면 친구. 친구 목록은 저장소에 두고,
  *   친구의 지금 상태(로비·방·대전 중·접속 안 함)와 방 코드를 plazaMs 마다 바뀌었을 때 보낸다. 친구가 접속하면 알린다
+ * - 신고(src/shared/report.ts): 신고를 저장소에 남기고(신고된 사람의 최근 채팅 글을 함께), 채팅·닉네임 신고가 여럿 쌓이면
+ *   저절로 제재한다(채팅 막기·손님 이름으로 바꾸기). 운영자는 reportList(/admin/reports)로 본다
  */
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type BoardId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
-import { claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
+import { addMail, claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { setDeck, useDeck, deckOf } from '../src/shared/deck.ts';
 import { botLook, buyDeco, lookOf, wearDeco, type Look } from '../src/shared/deco.ts';
@@ -30,6 +32,10 @@ import {
   applyMatch, levelUp, rollSeason, setTeam, summon, teamOf, validName, type MatchKind, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import { seasonOf } from '../src/shared/ranking.ts';
+import {
+  AUTO_SANCTION, EVIDENCE_LINES, EVIDENCE_MS, MUTE_MS, REPORTER_MIN_GAMES, REPORTS_PER_DAY, REPORT_AGAIN_MS, REPORT_REASON_NAMES,
+  SANCTION_REPORTERS, SANCTION_WINDOW_MS, cleanReportText, isReportReason, kstTime, muteText, type ReportReason,
+} from '../src/shared/report.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
@@ -41,7 +47,10 @@ import {
   type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
 import type { GoogleVerifier } from './google.ts';
-import { googleKey, type ProfileStore } from './store.ts';
+import type { AdminAct, AdminReport } from './admin.ts';
+import { googleKey, guestName, publicId, type ProfileStore, type ReportRow } from './store.ts';
+
+export { publicId };
 
 export interface ServerOptions {
   store: ProfileStore;
@@ -82,8 +91,6 @@ const pointsOf = (p: Profile, season: string): number | undefined => (p.rank.sea
 interface FriendRec { id: string; uid: string; rel: FriendRel; at: number; name: string; lead: CharId; games: number; firsts: number; points?: number }
 const countRel = (list: { rel: FriendRel }[], rel: FriendRel) => list.filter((f) => f.rel === rel).length;
 
-/** 다른 사람에게 보이는 공개 번호(계정 번호로 만든 것. 거꾸로 계정 번호를 알 수 없다). 차단에 쓴다 */
-export const publicId = (profileId: string): string => createHash('sha256').update(`uid:${profileId}`).digest('base64url').slice(0, 12);
 
 /**
  * 접속 하나. Node 서버의 ws(attach)와 Cloudflare Durable Object 의 WebSocket(cloudflare/game-hub.ts)을 같은 모양으로 맞춘다
@@ -134,6 +141,7 @@ class Session {
   lastChat = 0;
   lastChatText = '';
   lastInvite = 0;
+  lastReport = 0;
   /** 내 친구 코드 */
   friendCode = '';
   friends: FriendRec[] = [];
@@ -222,6 +230,8 @@ export class GameServer {
   /** 광장의 최근 글(메모리에만, 서버가 다시 켜지면 사라진다) */
   private plazaHistory: ChatLine[] = [];
   private chatSeq = 0;
+  /** 프로필 id → 그 사람의 최근 채팅 글(신고에 붙인다. 메모리에만, EVIDENCE_MS 가 지나면 버린다) */
+  private recentChat = new Map<string, { at: number; ch: ChatChannel; text: string }[]>();
   /** 마지막으로 보낸 접속자 목록(바뀌었을 때만 다시 보낸다) */
   private lastUsers = '';
   /** 읽어 둔 랭킹(RANKING_CACHE_MS 동안 다시 쓴다) */
@@ -273,6 +283,7 @@ export class GameServer {
     if (this.heartbeat) return;
     this.plazaTimer = setInterval(() => { this.pushPlaza(); this.pushAllFriends(); }, this.plazaMs);
     this.heartbeat = setInterval(() => {
+      this.sweepChat(Date.now());
       for (const s of this.sessions) {
         s.budget = 20;
         if (!s.conn.ping) continue;
@@ -408,6 +419,7 @@ export class GameServer {
         return;
       case 'googleSwitch': this.googleSwitch(s); return;
       case 'chat': this.chat(s, msg.ch, msg.text); return;
+      case 'report': this.report(s, msg.uid, msg.reason, msg.text); return;
       case 'plaza': this.plaza(s, msg.open === true); return;
       case 'invite': this.invite(s, msg.uid); return;
       case 'friendAdd': this.friendAdd(s, msg.uid, msg.code); return;
@@ -551,6 +563,7 @@ export class GameServer {
     this.unwatch(s, false);
     const friends = s.friends.map((f) => f.id);
     this.store.delete(id);
+    this.recentChat.delete(id);
     if (this.online.get(id) === s) this.online.delete(id);
     this.refreshFriendsOf(friends);
     s.profile = null;
@@ -938,7 +951,11 @@ export class GameServer {
   }
 
   private seatInfo(m: Match): SeatInfo[] {
-    return m.seats.map((r, seat) => ({ seat, name: r.name, bot: r.bot, connected: r.bot || r.connected, team: r.team, ...(Object.keys(r.look).length ? { look: r.look } : {}) }));
+    return m.seats.map((r, seat) => ({
+      seat, name: r.name, bot: r.bot, connected: r.bot || r.connected, team: r.team,
+      ...(Object.keys(r.look).length ? { look: r.look } : {}),
+      ...(!r.bot && r.profileId ? { uid: publicId(r.profileId) } : {}),
+    }));
   }
 
   private timeLeft(m: Match): number {
@@ -1105,6 +1122,7 @@ export class GameServer {
     const err = (message: string) => this.send(s, { t: 'error', message });
     if (now - s.lastChat < CHAT_GAP_MS) { err('채팅은 1초에 한 번 보낼 수 있어요'); return; }
     if (text === s.lastChatText && now - s.lastChat < CHAT_REPEAT_MS) { err('같은 말을 잇달아 보낼 수 없어요'); return; }
+    if (s.profile!.mutedUntil > now) { err(muteText(s.profile!.mutedUntil)); return; }
     const line = this.chatLine(ch as ChatChannel, text, s);
     let to: Session[];
     if (ch === 'plaza') {
@@ -1125,8 +1143,128 @@ export class GameServer {
     }
     s.lastChat = now;
     s.lastChatText = text;
+    this.keepChat(s.profile!.id, ch as ChatChannel, text, now);
     for (const x of to) this.send(x, { t: 'chat', line });
     if (ch === 'plaza') this.quietProfile(s, track(s.profile!, 'chat', 1, now)); // 하루 미션 '광장에서 이야기하기'
+  }
+
+  /** 신고에 붙일 최근 채팅 글을 메모리에 둔다(EVIDENCE_LINES 줄, EVIDENCE_MS 동안) */
+  private keepChat(id: string, ch: ChatChannel, text: string, now: number): void {
+    const lines = (this.recentChat.get(id) ?? []).filter((l) => now - l.at < EVIDENCE_MS);
+    lines.push({ at: now, ch, text });
+    this.recentChat.set(id, lines.slice(-EVIDENCE_LINES));
+  }
+
+  /** 오래된 채팅 글 버리기(20초마다) */
+  private sweepChat(now: number): void {
+    for (const [id, lines] of this.recentChat) {
+      const keep = lines.filter((l) => now - l.at < EVIDENCE_MS);
+      if (!keep.length) this.recentChat.delete(id);
+      else if (keep.length !== lines.length) this.recentChat.set(id, keep);
+    }
+  }
+
+  // ── 신고 ──
+  /**
+   * 신고: 공개 번호(uid)의 사람을 사유와 함께 신고한다. 저장소에 남기고(그 사람의 최근 채팅 글을 함께),
+   * 채팅·닉네임 신고는 서로 다른 이용자 여럿이 하루 안에 하면 저절로 제재한다. 신고한 사람은 신고된 사람에게 알리지 않는다
+   */
+  private report(s: Session, uid: unknown, reason: unknown, raw: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (typeof uid !== 'string' || uid.length > 40 || !isReportReason(reason)) { err('신고 사유를 골라 주세요'); return; }
+    const now = Date.now();
+    if (now - s.lastReport < 3000) { err('잠시 뒤에 다시 신고해 주세요'); return; }
+    const me = s.profile!;
+    if (uid === s.uid) { err('나를 신고할 수 없어요'); return; }
+    const target = [...this.sessions].find((x) => x.profile && x.uid === uid)?.profile ?? this.store.byPublicId(uid);
+    if (!target) { err('신고할 사람을 찾지 못했어요(계정을 지웠을 수 있어요)'); return; }
+    const mine = this.store.reportsBy(me.id, now - REPORT_AGAIN_MS);
+    if (mine.some((r) => r.target === target.id)) { err('이 사람은 오늘 이미 신고했어요. 운영자가 확인할게요'); return; }
+    if (mine.length >= REPORTS_PER_DAY) { err(`신고는 하루에 ${REPORTS_PER_DAY}번까지 할 수 있어요`); return; }
+    s.lastReport = now;
+    const chat = (this.recentChat.get(target.id) ?? []).filter((l) => now - l.at < EVIDENCE_MS).slice(-EVIDENCE_LINES);
+    const context = JSON.stringify({ where: this.reportWhere(s, target.id), name: target.name, chat });
+    this.store.addReport({
+      at: now, reporter: me.id, target: target.id, reason, text: cleanReportText(raw), context, counted: me.stats.games >= REPORTER_MIN_GAMES,
+    });
+    this.log(`report ${reason}`);
+    this.send(s, { t: 'notice', message: '신고를 받았어요. 운영자가 확인할게요' });
+    if (AUTO_SANCTION.includes(reason) && this.store.reportersOf(target.id, reason, now - SANCTION_WINDOW_MS).length >= SANCTION_REPORTERS) {
+      this.punish(target.id, reason === 'chat' ? 'mute' : 'rename', now, 'reports');
+    }
+  }
+
+  /** 신고한 곳: 같은 판(하거나 관전하는) · 같은 방 · 광장 */
+  private reportWhere(s: Session, targetId: string): string {
+    const m = s.match ?? s.watching;
+    if (m && m.seats.some((r) => r.profileId === targetId)) return `판(${MODES[m.state.mode].name}, ${m.kind === 'rank' ? '랭크전' : m.kind === 'room' ? '친선전' : '연습'})`;
+    if (s.room && s.room.members.some((x) => x.s.profile?.id === targetId)) return '방';
+    return '광장·친구';
+  }
+
+  /**
+   * 제재: mute(채팅을 하루 막기) · rename(손님 이름으로 바꾸기) · unmute(채팅 막기 풀기).
+   * by: reports(신고가 쌓여 저절로) / operator(운영자, /admin/reports). 우편으로 까닭을 알린다
+   */
+  private punish(targetId: string, kind: 'mute' | 'rename' | 'unmute', now: number, by: 'reports' | 'operator'): Profile | null {
+    const online = this.online.get(targetId);
+    let p = online?.profile?.id === targetId ? online.profile : this.store.byId(targetId);
+    if (!p) return null;
+    const why = by === 'reports' ? '신고가 여러 번 들어와' : '운영 정책에 따라';
+    let note: string;
+    if (kind === 'mute') {
+      const until = Math.max(p.mutedUntil, now + MUTE_MS);
+      note = `${why} ${kstTime(until)}까지 채팅을 쓸 수 없어요`;
+      p = addMail({ ...p, mutedUntil: until }, { title: '채팅이 잠시 막혔어요', body: `${note}. 다른 사람을 배려하는 말을 써 주세요.`, coins: 0 }, now);
+      this.store.markHandled(targetId, 'chat');
+    } else if (kind === 'rename') {
+      const name = guestName();
+      note = `${why} 닉네임을 '${name}'(으)로 바꿨어요`;
+      p = addMail({ ...p, name }, { title: '닉네임이 바뀌었어요', body: `${note}. 정보 탭에서 다른 이름으로 바꿀 수 있어요.`, coins: 0 }, now);
+      this.store.markHandled(targetId, 'name');
+      const m = this.active.get(targetId);
+      if (m && !m.ended) {
+        for (const r of m.seats) if (r.profileId === targetId) r.name = name;
+        this.seatsChanged(m);
+      }
+    } else {
+      if (p.mutedUntil <= now) return p;
+      note = '채팅 막기가 풀렸어요';
+      p = addMail({ ...p, mutedUntil: 0 }, { title: '채팅 막기가 풀렸어요', body: '다시 채팅을 쓸 수 있어요.', coins: 0 }, now);
+    }
+    this.store.save(p);
+    this.log(`sanction ${kind} by ${by}`);
+    if (online?.profile?.id === targetId) {
+      online.profile = p;
+      this.send(online, { t: 'profile', profile: p, note });
+    }
+    return p;
+  }
+
+  /** 운영자 화면(/admin/reports): 최근 신고 */
+  reportList(limit = 200): AdminReport[] {
+    const now = Date.now();
+    const who = (id: string) => {
+      const p = this.online.get(id)?.profile ?? this.store.byId(id);
+      return p ? { uid: publicId(id), name: p.name, games: p.stats.games, mutedUntil: p.mutedUntil > now ? p.mutedUntil : 0 } : { uid: publicId(id), name: '(지운 계정)', games: 0, mutedUntil: 0 };
+    };
+    return this.store.reports(limit).map((r: ReportRow): AdminReport => {
+      let context: AdminReport['context'] = { where: '', name: '', chat: [] };
+      try { context = JSON.parse(r.context) as AdminReport['context']; } catch { /* 깨진 기록 */ }
+      return {
+        id: r.id, at: r.at, reason: r.reason, reasonName: REPORT_REASON_NAMES[r.reason as ReportReason] ?? r.reason, text: r.text,
+        counted: r.counted, handled: r.handled, context, reporter: who(r.reporter), target: who(r.target),
+      };
+    });
+  }
+
+  /** 운영자 처리(/admin/reports): uid 의 사람에게 mute·rename·unmute, done 은 그 사유의 신고를 처리함으로 표시 */
+  adminAct(uid: string, act: AdminAct, reason?: string): string {
+    const p = this.store.byPublicId(uid);
+    if (!p) return '그 계정을 찾지 못했어요';
+    if (act === 'done') { if (reason) this.store.markHandled(p.id, reason); return '처리함으로 표시했어요'; }
+    const r = this.punish(p.id, act, Date.now(), 'operator');
+    return r ? (act === 'mute' ? '채팅을 하루 막았어요' : act === 'rename' ? `이름을 '${r.name}'(으)로 바꿨어요` : '채팅 막기를 풀었어요') : '그 계정을 찾지 못했어요';
   }
 
   private stateOf(s: Session): UserState {

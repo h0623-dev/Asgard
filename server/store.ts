@@ -12,6 +12,12 @@ import { newProfile, repairProfile, type Profile } from '../src/shared/progressi
 /** 친구 관계 한 줄(owner 쪽에서 본 것). 친구가 되면 두 사람 모두에게 한 줄씩 있다 */
 export interface FriendLink { other: string; rel: FriendRel; at: number }
 
+/**
+ * 신고 한 줄(src/shared/report.ts). context: 신고한 곳과 신고된 사람의 최근 채팅 글(JSON).
+ * counted: 누적 제재에 세는 신고(판을 몇 판 한 이용자), handled: 이미 제재에 쓴 신고(다시 세지 않는다)
+ */
+export interface ReportRow { id: number; at: number; reporter: string; target: string; reason: string; text: string; context: string; counted: boolean; handled: boolean }
+
 export interface ProfileStore {
   byToken(token: string): Profile | null;
   byId(id: string): Profile | null;
@@ -48,6 +54,20 @@ export interface ProfileStore {
   ranking(season: string, limit: number): Profile[];
   /** 그 시즌에 points 보다 점수가 높은 계정 수 + 1(같은 점수는 같은 순위) */
   rankOf(season: string, points: number): number;
+  /** 공개 번호(publicId)로 계정 찾기(접속하지 않은 사람 신고) */
+  byPublicId(uid: string): Profile | null;
+  /** 신고 남기기 */
+  addReport(r: Omit<ReportRow, 'id' | 'handled'>): void;
+  /** 이 계정이 since 뒤에 보낸 신고(한도 확인) */
+  reportsBy(reporter: string, since: number): { target: string; at: number }[];
+  /** 이 계정이 since 뒤에 그 사유로 받은 신고 가운데 세는 것(아직 제재에 쓰지 않은 것)을 보낸 서로 다른 계정 */
+  reportersOf(target: string, reason: string, since: number): string[];
+  /** 제재에 쓴 신고는 다시 세지 않는다 */
+  markHandled(target: string, reason: string): void;
+  /** 최근 신고(새것부터, 운영자 보기) */
+  reports(limit: number): ReportRow[];
+  /** before 이전 신고를 지우고 지운 수를 돌려준다(보관 기간) */
+  purgeReports(before: number): number;
   close(): void;
 }
 
@@ -59,6 +79,8 @@ export const googleKey = (sub: string) => createHash('sha256').update(`google:${
 /** 한 계정에 Google 로그인으로 더 만든 토큰을 몇 개까지 둘지(오래된 것부터 지움) */
 export const MAX_TOKENS = 5;
 export const guestName = () => `손님${1000 + (randomBytes(2).readUInt16BE(0) % 9000)}`;
+/** 계정 번호 → 다른 이용자에게 보내는 공개 번호(12글자). 계정 번호를 거꾸로 알 수 없다 */
+export const publicId = (profileId: string): string => createHash('sha256').update(`uid:${profileId}`).digest('base64url').slice(0, 12);
 /** 계정 번호 → 친구 코드(8글자). 계정 번호를 거꾸로 알 수 없다 */
 export function makeFriendCode(id: string): string {
   const h = createHash('sha256').update(`friend:${id}`).digest();
@@ -74,6 +96,7 @@ export class MemoryStore implements ProfileStore {
   private google = new Map<string, string>();
   /** owner → (other → 관계) */
   private links = new Map<string, Map<string, { rel: FriendRel; at: number }>>();
+  private reportRows: ReportRow[] = [];
   byToken(token: string): Profile | null {
     const id = this.byHash.get(hashToken(token));
     const p = id ? this.profiles.get(id) : undefined;
@@ -114,6 +137,7 @@ export class MemoryStore implements ProfileStore {
     for (const [k, pid] of this.google) if (pid === id) this.google.delete(k);
     for (const other of this.links.get(id)?.keys() ?? []) this.links.get(other)?.delete(id);
     this.links.delete(id);
+    this.reportRows = this.reportRows.filter((r) => r.reporter !== id && r.target !== id);
   }
   purge(before: number): number {
     const old = [...this.used].filter(([, t]) => t < before).map(([id]) => id);
@@ -155,6 +179,30 @@ export class MemoryStore implements ProfileStore {
   }
   rankOf(season: string, points: number): number {
     return this.ranked(season).filter((p) => p.rank.points > points).length + 1;
+  }
+  byPublicId(uid: string): Profile | null {
+    for (const id of this.profiles.keys()) if (publicId(id) === uid) return this.byId(id);
+    return null;
+  }
+  addReport(r: Omit<ReportRow, 'id' | 'handled'>): void {
+    this.reportRows.push({ ...r, id: this.reportRows.length ? this.reportRows[this.reportRows.length - 1].id + 1 : 1, handled: false });
+  }
+  reportsBy(reporter: string, since: number): { target: string; at: number }[] {
+    return this.reportRows.filter((r) => r.reporter === reporter && r.at > since).map((r) => ({ target: r.target, at: r.at }));
+  }
+  reportersOf(target: string, reason: string, since: number): string[] {
+    return [...new Set(this.reportRows.filter((r) => r.target === target && r.reason === reason && r.at > since && r.counted && !r.handled).map((r) => r.reporter))];
+  }
+  markHandled(target: string, reason: string): void {
+    for (const r of this.reportRows) if (r.target === target && r.reason === reason) r.handled = true;
+  }
+  reports(limit: number): ReportRow[] {
+    return this.reportRows.slice(-limit).reverse().map((r) => ({ ...r }));
+  }
+  purgeReports(before: number): number {
+    const n = this.reportRows.length;
+    this.reportRows = this.reportRows.filter((r) => r.at >= before);
+    return n - this.reportRows.length;
   }
   close(): void {}
 }
@@ -209,6 +257,25 @@ export class SqlStore implements ProfileStore {
     if (!cols.some((c) => c.name === 'points')) db.run('ALTER TABLE profiles ADD COLUMN points INTEGER');
     if (!cols.some((c) => c.name === 'rank_games')) db.run('ALTER TABLE profiles ADD COLUMN rank_games INTEGER');
     db.run('CREATE INDEX IF NOT EXISTS profiles_rank ON profiles(season, points)');
+    // 신고: 접속하지 않은 사람도 찾게 공개 번호 칸(예전 계정은 여기서 채운다)과 신고 표
+    if (!cols.some((c) => c.name === 'public_id')) db.run('ALTER TABLE profiles ADD COLUMN public_id TEXT');
+    for (const r of db.all<{ id: string }>('SELECT id FROM profiles WHERE public_id IS NULL')) {
+      db.run('UPDATE profiles SET public_id = ? WHERE id = ?', publicId(r.id), r.id);
+    }
+    db.run('CREATE INDEX IF NOT EXISTS profiles_public_id ON profiles(public_id)');
+    db.run(`CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY,
+      at INTEGER NOT NULL,
+      reporter TEXT NOT NULL,
+      target TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      text TEXT NOT NULL,
+      context TEXT NOT NULL,
+      counted INTEGER NOT NULL,
+      handled INTEGER NOT NULL DEFAULT 0
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS reports_target ON reports(target, reason, at)');
+    db.run('CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter, at)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -241,7 +308,7 @@ export class SqlStore implements ProfileStore {
   create(now: number): [string, Profile] {
     const token = newToken();
     const p = newProfile(newId(), guestName(), now);
-    this.db.run('INSERT INTO profiles (id, token_hash, data, updated_at, friend_code) VALUES (?, ?, ?, ?, ?)', p.id, hashToken(token), JSON.stringify(p), now, makeFriendCode(p.id));
+    this.db.run('INSERT INTO profiles (id, token_hash, data, updated_at, friend_code, public_id) VALUES (?, ?, ?, ?, ?, ?)', p.id, hashToken(token), JSON.stringify(p), now, makeFriendCode(p.id), publicId(p.id));
     return [token, p];
   }
   save(p: Profile): void {
@@ -255,12 +322,14 @@ export class SqlStore implements ProfileStore {
   delete(id: string): void {
     this.db.run('DELETE FROM tokens WHERE profile_id = ?', id);
     this.db.run('DELETE FROM friends WHERE owner = ? OR other = ?', id, id);
+    this.db.run('DELETE FROM reports WHERE reporter = ? OR target = ?', id, id);
     this.db.run('DELETE FROM profiles WHERE id = ?', id);
   }
   purge(before: number): number {
     const n = this.db.all('DELETE FROM profiles WHERE updated_at < ? RETURNING id', before).length;
     this.db.run('DELETE FROM tokens WHERE profile_id NOT IN (SELECT id FROM profiles)');
     this.db.run('DELETE FROM friends WHERE owner NOT IN (SELECT id FROM profiles) OR other NOT IN (SELECT id FROM profiles)');
+    this.db.run('DELETE FROM reports WHERE reporter NOT IN (SELECT id FROM profiles) OR target NOT IN (SELECT id FROM profiles)');
     return n;
   }
   friendCode(id: string): string {
@@ -293,6 +362,30 @@ export class SqlStore implements ProfileStore {
   }
   rankOf(season: string, points: number): number {
     return (this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM profiles WHERE season = ? AND rank_games > 0 AND points > ?', season, points)?.n ?? 0) + 1;
+  }
+  byPublicId(uid: string): Profile | null {
+    return this.parse(this.db.get('SELECT data FROM profiles WHERE public_id = ? LIMIT 1', uid));
+  }
+  addReport(r: Omit<ReportRow, 'id' | 'handled'>): void {
+    this.db.run('INSERT INTO reports (at, reporter, target, reason, text, context, counted) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      r.at, r.reporter, r.target, r.reason, r.text, r.context, r.counted ? 1 : 0);
+  }
+  reportsBy(reporter: string, since: number): { target: string; at: number }[] {
+    return this.db.all('SELECT target, at FROM reports WHERE reporter = ? AND at > ?', reporter, since);
+  }
+  reportersOf(target: string, reason: string, since: number): string[] {
+    return this.db.all<{ reporter: string }>('SELECT DISTINCT reporter FROM reports WHERE target = ? AND reason = ? AND at > ? AND counted = 1 AND handled = 0', target, reason, since)
+      .map((r) => r.reporter);
+  }
+  markHandled(target: string, reason: string): void {
+    this.db.run('UPDATE reports SET handled = 1 WHERE target = ? AND reason = ?', target, reason);
+  }
+  reports(limit: number): ReportRow[] {
+    return this.db.all<Omit<ReportRow, 'counted' | 'handled'> & { counted: number; handled: number }>('SELECT * FROM reports ORDER BY id DESC LIMIT ?', limit)
+      .map((r) => ({ ...r, counted: r.counted === 1, handled: r.handled === 1 }));
+  }
+  purgeReports(before: number): number {
+    return this.db.all('DELETE FROM reports WHERE at < ? RETURNING id', before).length;
   }
   close(): void { this.db.close(); }
 }

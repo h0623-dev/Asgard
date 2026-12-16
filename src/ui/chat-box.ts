@@ -1,10 +1,11 @@
 /**
  * 채팅 창 하나(글 목록 + 입력 칸): 로비의 광장·방, 판 화면이 같이 쓴다.
  * 한 번 만들어 계속 쓴다(로비를 다시 그려도 쓰던 글과 입력 중인 글이 남는다).
- * 차단한 사람(blocks.ts)의 글은 보이지 않는다.
+ * 차단한 사람(blocks.ts)의 글은 보이지 않는다. 신고가 쌓여 채팅이 막힌 동안(mutedUntil)은 입력 칸을 막고 까닭을 보인다.
  */
 import { CHAT_MAX } from '../shared/chat.ts';
 import type { ChatChannel, ChatLine } from '../shared/protocol.ts';
+import { muteText } from '../shared/report.ts';
 import { isBlocked } from './blocks.ts';
 import { el } from './dom.ts';
 
@@ -23,6 +24,8 @@ export interface ChatBoxOptions {
   empty: string;
   /** 판 채팅: 보낸 자리의 색(CSS 색) */
   colorOf?(line: ChatLine): string | undefined;
+  /** 채팅이 막힌 때까지(신고 누적, 0 이면 안 막힘) */
+  mutedUntil?(): number;
 }
 
 const MAX_LINES = 120;
@@ -46,6 +49,9 @@ export class ChatBox {
   private ch: ChatChannel;
   private chBtns: HTMLButtonElement[] = [];
   private wait = 0;
+  private enabled = true;
+  private offNote = '';
+  private muteTimer = 0;
   /** 글 목록을 맨 아래로 내려 보고 있었다 / 위로 올려 읽던 자리(화면에서 떼었다 붙이면 스크롤이 처음으로 돌아간다) */
   private stuck = true;
   private savedTop = 0;
@@ -85,6 +91,7 @@ export class ChatBox {
     bar.append(this.input, this.sendBtn);
     this.el = el('div', { class: 'chat-box' }, this.log, this.note, bar);
     this.paint();
+    this.apply();
   }
 
   /** 새 글 한 줄. 차단한 사람이면 넣지 않는다. 보이는 줄이면 true */
@@ -120,10 +127,24 @@ export class ChatBox {
 
   /** 보낼 수 없을 때(오프라인 등) 입력을 막고 까닭을 보인다 */
   setEnabled(ok: boolean, note = ''): void {
-    this.input.disabled = !ok;
-    this.sendBtn.disabled = !ok;
-    this.note.hidden = ok || !note;
+    this.enabled = ok;
+    this.offNote = note;
+    this.apply();
+  }
+
+  /** 채팅 막힘(신고 누적)을 다시 본다(프로필이 바뀌었을 때) */
+  syncMute(): void { this.apply(); }
+
+  private apply(): void {
+    const until = this.opts.mutedUntil?.() ?? 0;
+    const muted = until > Date.now();
+    this.input.disabled = !this.enabled || muted;
+    this.sendBtn.disabled = !this.enabled || muted;
+    const note = !this.enabled ? this.offNote : muted ? muteText(until) : '';
+    this.note.hidden = !note;
     this.note.textContent = note;
+    if (this.muteTimer) { clearTimeout(this.muteTimer); this.muteTimer = 0; }
+    if (muted) this.muteTimer = window.setTimeout(() => { this.muteTimer = 0; this.apply(); }, Math.min(until - Date.now() + 500, 2 ** 31 - 1));
   }
 
   focus(): void { this.input.focus(); }

@@ -7,11 +7,14 @@
  *   GameServer.setRelease → 접속 중인 예전 앱에 "업데이트가 필요합니다"를 보낸다(Node 서버의 release.ts 와 같은 일).
  *   앱이 받는 /app/latest.json 도 여기서 읽어 둔 것을 내준다 → 업데이트를 요구한 빌드와 앱이 받는 빌드가 늘 같다
  *   (KV 는 데이터센터마다 1분쯤 늦게 바뀔 수 있어서, 앱이 KV 를 따로 읽으면 잠깐 예전 안내를 받을 수 있다).
- * - 오래 쓰지 않은 계정 정리는 하루에 한 번 알람으로 한다.
+ * - 오래 쓰지 않은 계정·오래된 신고 기록 정리는 하루에 한 번 알람으로 한다.
+ * - 운영자 화면(/admin/reports, server/admin.ts): 비밀 값 ADMIN_TOKEN 이 있을 때만 열린다.
  * - 접속이 하나라도 있는 동안 깨어 있다(판 진행 타이머가 돌아야 하므로 WebSocket Hibernation 을 쓰지 않는다).
  *   코드를 새로 올리거나 Cloudflare 가 옮기면 다시 시작되며, 그때 진행 중이던 판은 사라지고 앱은 다시 접속한다.
  */
 import { DurableObject } from 'cloudflare:workers';
+import { REPORT_KEEP_DAYS } from '../src/shared/report.ts';
+import { AdminGuard, adminFetch } from '../server/admin.ts';
 import { GameServer } from '../server/game-server.ts';
 import { googleClientId, googleVerifier } from '../server/google.ts';
 import { releaseVersion } from '../server/manifest.ts';
@@ -40,6 +43,7 @@ export class GameHub extends DurableObject<Env> {
   /** colo 를 못 찾았을 때 그 까닭(/health 에 함께 보인다) */
   private coloError = '';
   private coloTriedAt = 0;
+  private readonly adminGuard = new AdminGuard();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -89,13 +93,15 @@ export class GameHub extends DurableObject<Env> {
     }
   }
 
-  /** 하루에 한 번: 오래 쓰지 않은 계정 정리(개인정보처리방침) */
+  /** 하루에 한 번: 오래 쓰지 않은 계정, 보관 기간이 지난 신고 기록 정리(개인정보처리방침) */
   async alarm(): Promise<void> {
     const days = Number(this.env.INACTIVE_DAYS ?? 365);
     if (days > 0) {
       const n = this.store.purge(Date.now() - days * DAY);
       if (n) console.log(`purged ${n} accounts unused for ${days} days`);
     }
+    const r = this.store.purgeReports(Date.now() - REPORT_KEEP_DAYS * DAY);
+    if (r) console.log(`purged ${r} reports older than ${REPORT_KEEP_DAYS} days`);
     await this.ctx.storage.setAlarm(Date.now() + DAY);
   }
 
@@ -105,6 +111,7 @@ export class GameHub extends DurableObject<Env> {
       if (!this.colo && Date.now() - this.coloTriedAt > 60_000) await this.findColo(); // 처음에 못 찾았으면 1분에 한 번 다시
       return Response.json({ ok: true, ...this.game.stats(), colo: this.colo, ...(this.colo ? {} : { coloError: this.coloError }) });
     }
+    if (url.pathname.startsWith('/admin/')) return adminFetch(req, this.game, this.env.ADMIN_TOKEN, this.adminGuard);
     if (url.pathname === '/app/latest.json') {
       if (this.manifest === null) return new Response('Not found', { status: 404 });
       return new Response(this.manifest, { headers: { 'Content-Type': 'application/json; charset=utf-8' } });

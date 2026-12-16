@@ -179,7 +179,8 @@ export function claimMail(p: Profile, id: number | undefined, now: number): Prof
   return {
     ok: true,
     profile: { ...p, coins: p.coins + coins, mail: live.filter((m) => !taken.has(m.id)) },
-    note: take.length === 1 ? `${coins}코인을 받았어요` : `우편 ${take.length}통에서 ${coins}코인을 받았어요`,
+    note: !coins ? (take.length === 1 ? '우편을 읽었어요' : `우편 ${take.length}통을 읽었어요`)
+      : take.length === 1 ? `${coins}코인을 받았어요` : `우편 ${take.length}통에서 ${coins}코인을 받았어요`,
   };
 }
 

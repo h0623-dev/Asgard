@@ -33,6 +33,7 @@ import { DecoEditor } from './deco-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { showModal, toast } from './modal.ts';
+import { openReport } from './report-ui.ts';
 import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, icon, plateName, portrait } from './pics.ts';
@@ -170,15 +171,18 @@ export class Lobby {
     }
     root.append(this.head, this.body, this.nav);
     const myUid = () => this.host.state.uid;
+    const mutedUntil = () => this.host.state.profile?.mutedUntil ?? 0;
     this.plazaBox = new ChatBox({
       placeholder: '광장에 이야기하기', channels: [{ id: 'plaza', label: '광장' }], myUid, empty: '아직 아무도 말하지 않았어요. 먼저 인사해 보세요!',
       onSend: (text) => this.host.send({ t: 'chat', ch: 'plaza', text }),
       onName: (l) => this.showPerson(this.personOf(l)),
+      mutedUntil,
     });
     this.roomBox = new ChatBox({
       placeholder: '방 사람들에게 이야기하기', channels: [{ id: 'room', label: '방' }], myUid, empty: '방 사람들끼리만 보이는 채팅입니다',
       onSend: (text) => this.host.send({ t: 'chat', ch: 'room', text }),
       onName: (l) => this.showPerson(this.personOf(l)),
+      mutedUntil,
     });
   }
 
@@ -199,6 +203,7 @@ export class Lobby {
 
   render(): void {
     this.syncPlaza();
+    for (const box of [this.plazaBox, this.roomBox]) box.syncMute(); // 채팅 막힘(신고 누적)이 바뀌었을 수 있다
     if (this.root.hidden) return;
     const scroll = this.body.scrollTop;
     // 입력 중인 칸(채팅·방 코드)은 다시 그린 뒤에도 그대로 이어 쓰게 한다
@@ -632,6 +637,7 @@ export class Lobby {
     }
     if (blocked) add('차단 풀기', '', () => { unblock(u.uid); this.blocksChanged(); toast(`${u.name}님 차단을 풀었습니다`); });
     else add('차단', 'danger', () => this.confirmBlock(u));
+    if (this.online) add('신고', '', () => openReport(u, (m) => this.host.send(m), { onBlock: () => { this.blocksChanged(); toast(`${u.name}님을 차단했습니다`); } }));
   }
 
   private confirmUnfriend(f: { uid: string; name: string }): void {

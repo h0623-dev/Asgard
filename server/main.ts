@@ -8,11 +8,14 @@
  *   RELEASE_MANIFEST  자동 업데이트 안내 파일(npm run release:web 이 만든 latest.json, compose 에서는 /release/latest.json).
  *                     빌드 번호가 다른 앱에는 "업데이트가 필요합니다"를 보낸다. 없으면 확인하지 않는다(개발용)
  *   GOOGLE_WEB_CLIENT_ID  Google 로그인(server/google.ts). Google Cloud 콘솔의 웹 OAuth 클라이언트 ID. 없으면 손님 계정만 쓴다
+ *   ADMIN_TOKEN  운영자 신고 보기 /admin/reports(server/admin.ts)의 비밀 값(16자 이상). 없으면 그 화면이 없다
  *
  * GET /health 로 상태를 확인할 수 있다. 게임은 같은 주소의 WebSocket(/ws)으로 접속한다.
  */
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { WebSocketServer } from 'ws';
+import { REPORT_KEEP_DAYS } from '../src/shared/report.ts';
+import { AdminGuard, adminFetch } from './admin.ts';
 import { GameServer } from './game-server.ts';
 import { googleClientId, googleVerifier } from './google.ts';
 import { watchRelease } from './release.ts';
@@ -28,7 +31,26 @@ const game = new GameServer({
 });
 console.log(`Google 로그인: ${googleId ? '켜짐' : '꺼짐(GOOGLE_WEB_CLIENT_ID 없음)'}`);
 
+/** 운영자 화면: Node 요청을 웹 표준 Request 로 바꿔 server/admin.ts 에 넘긴다 */
+const adminGuard = new AdminGuard();
+async function admin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 4096) { res.writeHead(413).end(); return; }
+    chunks.push(c as Buffer);
+  }
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+  const method = req.method ?? 'GET';
+  const out = await adminFetch(new Request(`http://localhost${req.url}`, { method, headers, body: method === 'GET' || method === 'HEAD' ? undefined : Buffer.concat(chunks) }), game, process.env.ADMIN_TOKEN, adminGuard);
+  res.writeHead(out.status, Object.fromEntries(out.headers));
+  res.end(Buffer.from(await out.arrayBuffer()));
+}
+
 const http = createServer((req, res) => {
+  if (req.url?.startsWith('/admin/')) { admin(req, res).catch(() => res.writeHead(500).end()); return; }
   if (req.url === '/health') {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ ok: true, ...game.stats() }));
@@ -48,8 +70,14 @@ const purge = () => {
   const n = store.purge(Date.now() - inactiveDays * DAY);
   if (n) console.log(new Date().toISOString(), `purged ${n} accounts unused for ${inactiveDays} days`);
 };
+// 보관 기간이 지난 신고 기록 정리
+const purgeReports = () => {
+  const n = store.purgeReports(Date.now() - REPORT_KEEP_DAYS * DAY);
+  if (n) console.log(new Date().toISOString(), `purged ${n} reports older than ${REPORT_KEEP_DAYS} days`);
+};
 purge();
-const purgeTimer = setInterval(purge, DAY);
+purgeReports();
+const purgeTimer = setInterval(() => { purge(); purgeReports(); }, DAY);
 
 // 자동 업데이트: 새 묶음을 내보내면(latest.json 이 바뀌면) 예전 앱에 업데이트를 요구한다
 const releaseFile = process.env.RELEASE_MANIFEST;

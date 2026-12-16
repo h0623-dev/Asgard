@@ -25,6 +25,8 @@ import {
 } from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
 import { showModal, toast, type ModalAction } from './modal.ts';
+import { openReport } from './report-ui.ts';
+import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
 import { cardIcon, hasArt, icon, plateName, portrait } from './pics.ts';
@@ -41,6 +43,8 @@ export interface MatchHost {
   tutorialNote?(): string;
   /** 그 사람과 나의 친구 사이(없으면 null) */
   friendRel(uid: string): FriendRel | null;
+  /** 채팅이 막힌 때까지(신고 누적) */
+  mutedUntil?(): number;
 }
 
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
@@ -287,12 +291,14 @@ export class MatchView {
       empty: team ? '이 판의 사람들끼리 이야기합니다. 우리 편만 보게 하려면 \'우리 편\'을 고르세요.' : '이 판의 사람들끼리 이야기합니다.',
       onSend: (text, ch) => this.host.send({ t: 'chat', ch, text }),
       colorOf: (l) => (l.seat !== undefined ? SEAT_CSS[this.tint[l.seat] ?? l.seat] : undefined),
+      mutedUntil: () => this.host.mutedUntil?.() ?? 0,
       onName: (l) => {
         if (l.uid === this.host.myUid() || !l.uid) return;
         const rel = this.host.friendRel(l.uid);
         const actions: ModalAction[] = [
           { label: '닫기', back: true },
           { label: '차단', danger: true, onClick: () => { block(l.uid, l.name); this.chat?.refresh(); toast(`${l.name}님을 차단했습니다`); } },
+          { label: '신고', onClick: () => this.report(l, 'chat') },
         ];
         if (!rel) actions.push({ label: '친구 신청', primary: true, onClick: () => this.host.send({ t: 'friendAdd', uid: l.uid }) });
         if (rel === 'got') actions.push({ label: '친구 수락', primary: true, onClick: () => this.host.send({ t: 'friendAccept', uid: l.uid }) });
@@ -1022,8 +1028,19 @@ export class MatchView {
     }
     list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 덱 남은 ${p.pile}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
     const title = this.team ? `${s.name} · ${SIDE_NAMES[p.side]}${p.side === this.tint[this.seat] ? '(우리 편)' : ''}` : s.name;
-    showModal(title, list, [{ label: '닫기' }], { dismissable: true });
+    const actions: ModalAction[] = [{ label: '닫기', back: true }];
+    // 다른 사람(봇이 아닌)의 칸: 신고(관전 중에도)
+    if (!this.local && s.uid && s.uid !== this.host.myUid()) actions.push({ label: '신고', onClick: () => this.report({ uid: s.uid!, name: s.name }, 'play') });
+    showModal(title, list, actions, { dismissable: true });
   }
+
+  /** 판에서 신고 창 열기 */
+  private report(who: { uid: string; name: string }, hint: ReportReason): void {
+    openReport(who, (m) => this.host.send(m), { hint, onBlock: () => { this.chat?.refresh(); toast(`${who.name}님을 차단했습니다`); } });
+  }
+
+  /** 프로필이 바뀌었을 때(채팅 막힘) */
+  syncMute(): void { this.chat?.syncMute(); }
 
   private openEmotes(): void {
     const box = el('div', { class: 'emote-grid' });

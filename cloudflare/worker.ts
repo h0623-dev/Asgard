@@ -4,6 +4,7 @@
  *   /app/latest.json      → 게임 방이 읽어 둔 안내 파일(게임 방이 업데이트를 요구하는 빌드와 늘 같다)
  *   /app/bundles/<…>.zip  → 업데이트 묶음(KV). 자동 업데이트(절대 규칙, CLAUDE.md)
  *   /, /privacy, /delete-account → 정적 페이지(deploy/site/*.html, 이 코드 안에 들어 있다)
+ *   /admin/reports        → 운영자 신고 보기(게임 방, server/admin.ts). 비밀 값 ADMIN_TOKEN 이 없으면 404
  * 접속 기록(로그)은 켜지 않는다(개인정보처리방침과 맞춤, wrangler.jsonc observability).
  */
 import deletePage from '../deploy/site/delete-account.html';
@@ -71,7 +72,7 @@ function page(req: Request, html: string): Response {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname === '/ws' || url.pathname === '/health') return hub(env).fetch(req);
+    if (url.pathname === '/ws' || url.pathname === '/health' || url.pathname.startsWith('/admin/')) return hub(env).fetch(req);
     if (url.pathname.startsWith('/app/')) return appFile(req, env, url.pathname.slice(4));
     const html = PAGES[url.pathname];
     if (html !== undefined) return page(req, html);

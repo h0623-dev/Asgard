@@ -10,6 +10,10 @@
 	handle /health {
 		reverse_proxy game:8787
 	}
+	# 운영자 신고 보기(server/admin.ts). deploy/.env 에 ADMIN_TOKEN 이 없으면 게임 서버가 404 를 낸다
+	handle /admin/* {
+		reverse_proxy game:8787
+	}
 
 	# 자동 업데이트(절대 규칙, CLAUDE.md): npm run release:web 이 deploy/site/app/ 에 올린 것을 /app/ 으로 내준다
 	#  latest.json — 늘 새로 읽게(캐시 금지). 앱(https://localhost)이 읽으므로 다른 출처에서도 읽게 허용

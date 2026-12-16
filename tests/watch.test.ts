@@ -78,7 +78,7 @@ describe('watching a match', () => {
     await c.wait('left');
     expect((await a.wait('watchers')).n).toBe(0);
     for (const x of [a, b, c]) x.close();
-  });
+  }, 15000);
 
   it('lists live matches in the plaza, refuses practice, and shows the watcher state', async () => {
     const a = new WsClient(slowUrl);

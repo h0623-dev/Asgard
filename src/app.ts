@@ -243,6 +243,8 @@ export class App implements LobbyHost, MatchHost {
   /** 내 공개 번호(판 채팅에서 내 글 표시) */
   myUid(): string { return this.state.uid; }
   friendRel(uid: string): FriendRel | null { return this.state.friends.find((f) => f.uid === uid)?.rel ?? null; }
+  /** 채팅이 막힌 때까지(신고 누적) */
+  mutedUntil(): number { return this.state.profile?.mutedUntil ?? 0; }
 
   /** 판 화면을 닫고 로비로 */
   endMatch(): void {
@@ -307,6 +309,7 @@ export class App implements LobbyHost, MatchHost {
         break;
       case 'profile':
         this.setProfile(m.profile);
+        this.match?.syncMute();
         if (m.summoned) this.lobby.showSummon(m.summoned);
         else { if (m.note) toast(m.note); this.lobby.render(); }
         break;

@@ -18,6 +18,8 @@ services:
       RELEASE_MANIFEST: /release/latest.json
       # Google 로그인(docs/03). deploy/.env 에 적으면 켜지고, 비워 두면 손님 계정만 쓴다
       GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      # 운영자 신고 보기 /admin/reports 의 비밀 값(16자 이상). 비워 두면 그 화면이 없다
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     volumes:
       - game-data:/data          # game.db 와 backups/ (지우면 모든 손님 계정이 사라짐)
       - ./site/app:/release:ro   # npm run release:web 이 올리는 업데이트 묶음(Caddy 가 /app/ 으로 내줌)

@@ -6,6 +6,7 @@ import type { BoardId, CharId, DeckCards, ModeId } from './data.ts';
 import type { DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
+import type { ReportReason } from './report.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
@@ -16,7 +17,7 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate, 튜토리얼 보상 tutorialDone 을 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -25,7 +26,8 @@ export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
 /** look: 그 자리의 꾸미기(팀 캐릭터 장식·물풍선·이름표, src/shared/deco.ts) */
-export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[]; look?: Look }
+/** uid: 사람 자리의 공개 번호(차단·친구 신청·신고에 쓴다, AI·튜토리얼은 없음) */
+export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[]; look?: Look; uid?: string }
 /** 방에서 고르는 판: 판 id 또는 무작위 */
 export type BoardPick = BoardId | 'random';
 /** 채팅하는 곳: 광장(판 밖의 모두) / 방 / 판(모두) / 판(우리 편만, 팀전) */
@@ -125,7 +127,9 @@ export type ClientMsg =
   /** 꾸미기 입히기·떼기(id null). 장식(머리·등·손)은 char 가 있어야 한다 */
   | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId }
   /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */
-  | { t: 'tutorialDone' };
+  | { t: 'tutorialDone' }
+  /** 다른 이용자 신고(uid: 공개 번호, text: 적은 글 100자까지). 서버가 notice 로 받았다고 알린다 */
+  | { t: 'report'; uid: string; reason: ReportReason; text?: string };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
