@@ -80,12 +80,33 @@ ICONS = {
     'tile_curse': '050_item/Item__BlackDevil',
     'tile_arena': '050_item/Item__Punch',
     'tile_joker': '050_item/Item__RandomBox',
+    # 속성 깃발(1:1 대결, src/game/BoardScene.ts): 결과 화면의 깃발. 빨강 그대로가 자리 0, FLAG_TINTS 로 파랑·회색을 만든다
+    'tile_flag': '010_ui/Game__Result_CaptainFlag',
     # 이모티콘(src/shared/protocol.ts EMOTES)
     'emote_hi': '010_ui/Emoticon__ShoutSticker_Dao01',
     'emote_gg': '010_ui/Emoticon__ShoutSticker_Bazzi01',
     'emote_wow': '010_ui/Emoticon__ShoutSticker_Uni01',
     'emote_sorry': '010_ui/Emoticon__ShoutSticker_Soo01',
 }
+
+# 속성 깃발 색 바꾸기: 원본 깃발(tile_flag, 빨강)의 빨간 천만 이 색으로(금색 장식·흰 무늬·검은 테두리는 그대로)
+FLAG_TINTS = {'tile_flag_1': (40, 110, 255), 'tile_flag_n': (150, 156, 170)}
+
+
+def recolor_red(img, tint):
+    """빨간 천(초록·파랑이 둘 다 낮고 비슷한 빨강)만 tint 로. 밝기와 옅은 정도는 그대로 둔다"""
+    out = img.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, a = px[x, y]
+            if not a or r < 90 or g > 0.45 * r or abs(g - b) > 0.2 * r:
+                continue
+            v = r / 255
+            light = min(g, b) / r
+            px[x, y] = tuple(round(min(255, c * v * (1 - light) + 255 * v * light)) for c in tint) + (a,)
+    return out
+
 
 # 주사위: 풍선 장식(BombDeco 611)에서 풍선 위로 굴러가는 빨간 주사위만 오려 쓴다(22x22, 그림은 손대지 않음).
 #  이름 -> 원본 프레임 번호. die: 멈춘 모습, die_roll1~3: 구르는 모습
@@ -832,6 +853,9 @@ def build(hub_dir, bnb_dir, out_dir):
         fr = next(fr for fr in atlas['frames'] if fr.get('w'))
         img = Image.open(base + '.png').convert('RGBA').crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
         img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
+        if name == 'tile_flag':
+            for other, tint in FLAG_TINTS.items():
+                recolor_red(img, tint).save(os.path.join(out_dir, 'kit', 'icons', f'{other}.png'), optimize=True)
     # 1-4) 주사위(아이콘과 같은 폴더)
     for name, img in cut_dice(bnb_dir, Image).items():
         img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
@@ -848,7 +872,7 @@ def build(hub_dir, bnb_dir, out_dir):
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *DICE],
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *FLAG_TINTS, *DICE],
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},

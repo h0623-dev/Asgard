@@ -10,7 +10,7 @@ import { playBotGame, setups, team } from './helpers/sim.ts';
 const find = <K extends GameEvent['e']>(ev: GameEvent[], e: K) => ev.find((x) => x.e === e) as Extract<GameEvent, { e: K }> | undefined;
 const ok = (r: ReturnType<typeof act>) => { if (!r.ok) throw new Error(r.error); return r.events; };
 const teams = (n: number) => Array.from({ length: n }, (_, i) => team([0, 1, 2].map((k) => CHAR_IDS[(i * 3 + k) % CHAR_IDS.length])));
-const game = (mode: ModeId, board = 'village') => {
+const game = (mode: ModeId, board = MODES[mode].ring ? 'stadium' : 'village') => {
   const s = createGame(setups(teams(MODES[mode].seats)), 5, board, mode);
   for (const p of s.players) p.hand = [];
   return s;
@@ -32,7 +32,7 @@ const rigMove = (s: GameState, n: number) => rig(s, (r) => 1 + randomInt(r, 6) =
 const clearOthers = (s: GameState, keep: number[]) => s.players.forEach((p) => { if (!keep.includes(p.seat)) place(s, p.seat, BOARDS[s.board].start); });
 
 describe('every board', () => {
-  for (const id of BOARD_IDS) {
+  for (const id of BOARD_IDS.filter((x) => !BOARDS[x].ring)) {
     const b = BOARDS[id];
     it(`${id}: tiles link to grid neighbours, never overlap, and every tile reaches the goal`, () => {
       expect(b.id).toBe(id);
@@ -205,7 +205,7 @@ describe('team modes', () => {
 
   it('bot games end on every board in every mode', () => {
     for (const id of BOARD_IDS) {
-      for (const mode of MODE_IDS) {
+      for (const mode of MODE_IDS.filter((m) => MODES[m].ring === !!BOARDS[id].ring)) {
         for (let seed = 1; seed <= 4; seed++) {
           const { state, events } = playBotGame(seed * 97, teams(MODES[mode].seats), id, mode);
           const end = find(events, 'end')!;

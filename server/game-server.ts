@@ -21,7 +21,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
-import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type BoardId, type CharId, type ModeId } from '../src/shared/data.ts';
+import { CHAR_IDS, MODES, boardFits, boardFor, isBoardId, isModeId, type BoardId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { addMail, claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
@@ -43,7 +43,7 @@ import {
   type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
-  act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
+  act, createGame, eventFor, isTeamMode, isVersus, resultPlace, viewFor, waitingSeats,
   type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
 import type { GoogleVerifier } from './google.ts';
@@ -718,11 +718,13 @@ export class GameServer {
         room.mode = mode;
         // 편을 다시 번갈아 나눈다
         room.members.forEach((m, i) => { m.side = i % 2; });
+        // 이 판 방식에서 못 쓰는 판(1:1 대결 ↔ 다른 판)이면 무작위로
+        if (room.board !== 'random' && !boardFits(mode, room.board)) room.board = 'random';
       }
     }
     if (board !== undefined) {
       const b = boardPick(board);
-      if (b) room.board = b;
+      if (b && (b === 'random' || boardFits(room.mode, b))) room.board = b;
     }
     this.roomStatus(room);
   }
@@ -790,9 +792,9 @@ export class GameServer {
     this.send(s, { t: 'left' });
   }
 
-  /** 랭크전을 도중에 나감: 꼴찌(팀전은 진 편)로 랭크 점수와 전적을 남긴다. 코인은 없다 */
+  /** 랭크전을 도중에 나감: 꼴찌(팀전·1:1 대결은 진 쪽)로 랭크 점수와 전적을 남긴다. 코인은 없다 */
   private forfeit(m: Match, s: Session): void {
-    const team = isTeamMode(m.state);
+    const team = isVersus(m.state);
     const st = m.state.players[s.seat].stats;
     const { profile, ended } = applyMatch(s.profile!, {
       place: team ? 2 : m.state.players.length, wins: st.wins, kos: st.kos, team, left: true,
@@ -838,7 +840,7 @@ export class GameServer {
       const team = botTeam(level, rand, leads);
       return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team, look: botLook(rand, team.map((t) => t.id)) };
     });
-    const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
+    const boardId = boardFor(mode, board, rand);
     // 카드 덱: 사람은 고른 덱, AI 는 정해 둔 덱 가운데 하나
     const decks = order.map((h) => (h ? deckOf(h.profile!) : botDeck(rand)));
     const state = createGame(seats.map((r, i) => ({ name: r.name, bot: r.bot, team: r.team, deck: decks[i] })), randomInt(0, 2 ** 31), boardId, mode);
@@ -1061,7 +1063,7 @@ export class GameServer {
       const st = m.state.players[seat].stats;
       const now = Date.now();
       const done = applyMatch(base, {
-        place, wins: st.wins, kos: st.kos, team: isTeamMode(m.state),
+        place, wins: st.wins, kos: st.kos, team: isVersus(m.state),
         kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId, at: now, otherHumans: m.humans - 1,
       });
       const { coins, delta, ended } = done;

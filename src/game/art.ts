@@ -44,6 +44,12 @@ export const kitKey = (name: string) => `kit-${name}`;
 const teamMaskKey = (char: string) => `kit-team-${char}`;
 /** 보드에서 쓰는 아이콘(kit/icons/). 키: `icon-${이름}` */
 export const BOARD_ICONS = ['tile_item', 'tile_curse', 'tile_arena', 'tile_joker'] as const;
+/**
+ * 속성 깃발(1:1 대결, kit/icons/tile_flag*.png): 원본 빨강(자리 0), 파랑(자리 1), 회색(아무도 없음).
+ * 예전 에셋에는 없다(없으면 도형으로 그린다)
+ */
+export const FLAG_ICONS = ['tile_flag', 'tile_flag_1', 'tile_flag_n'] as const;
+export const FLAG_ICON = (side: number | null): (typeof FLAG_ICONS)[number] => (side === null ? 'tile_flag_n' : side === 1 ? 'tile_flag_1' : 'tile_flag');
 /** 붐힐 주사위(kit/icons/die*.png, 멈춘 모습과 구르는 모습): 운명의 주사위 칸, 전투 주사위. 예전 에셋에는 없다 */
 export const DIE_ICONS = DIE_CYCLE;
 export const iconKey = (name: string) => `icon-${name}`;
@@ -68,7 +74,7 @@ export const decoKey = (id: DecoId) => `deco-${id}`;
 /** 물풍선 장식: 그림 키 kitKey(bombName(id)), 애니메이션 `${bombName(id)}:idle` */
 export const bombName = (id: DecoId) => `bomb~${id}`;
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey)]);
 export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
 
 /**
@@ -144,7 +150,7 @@ export function queueArt(scene: Phaser.Scene): void {
   // 같은 게임에서 판을 다시 시작할 때는 이미 받은 것을 다시 받지 않는다
   if (scene.cache.json.exists('bh-kit')) return;
   load.setPath(ART_BASE);
-  for (const name of [...BOARD_ICONS, ...DIE_ICONS]) load.image(iconKey(name), `kit/icons/${name}.png`);
+  for (const name of [...BOARD_ICONS, ...DIE_ICONS, ...FLAG_ICONS]) load.image(iconKey(name), `kit/icons/${name}.png`);
   for (const id of ITEM_IDS) load.image(cardKey(id), `kit/icons/card_${id}.png`);
   load.atlas(FX_KEY, 'fx.png', 'fx.json');
   load.json(FX_INFO_KEY, 'fx.json');

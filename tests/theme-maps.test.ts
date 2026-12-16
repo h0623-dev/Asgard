@@ -19,6 +19,7 @@ const SIGNATURE: Record<string, string[]> = {
   factory: ['machine_big', 'belt_r', 'truck_red', 'pool', 'plate0'],
   desert: ['oasis', 'tent_red', 'cactus', 'palm', 'sand0'],
   ice: ['cabin', 'pine', 'snowman_blue', 'icewater', 'ice0'],
+  stadium: ['well', 'fence_white', 'lamp', 'ship_blue', 'grass0', 'sea'],
 };
 
 describe.each(BOARD_IDS)('%s map layout', (id) => {

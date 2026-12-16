@@ -134,6 +134,7 @@ a.btn { color: inherit; text-decoration: none; }
 .board-pick.b-factory { --g: #8d97a8; }
 .board-pick.b-desert { --g: #e2b867; }
 .board-pick.b-ice { --g: #9fd9f2; }
+.board-pick.b-stadium { --g: #3fa6e0; }
 .board-pick:not(.b-random) { border-bottom: 4px solid var(--g); }
 .char-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .char-cell { border: 2px solid transparent; background: var(--bg); border-radius: 10px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; font-weight: 800; }
@@ -368,6 +369,7 @@ a.btn { color: inherit; text-decoration: none; }
 .rr-place { width: 34px; font-size: 14px; }
 .rr-name { flex: 1; font-weight: 800; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rr-info { font-size: 12px; color: var(--muted); }
+.result-list .duel-note { text-align: center; font-size: 12px; margin: 4px 0 0; }
 .rr-side { font-size: 13px; font-weight: 900; color: var(--c); margin-top: 4px; }
 .rr-place:empty { display: none; }
 .reward { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; }

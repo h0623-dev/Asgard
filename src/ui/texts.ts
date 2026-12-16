@@ -1,10 +1,10 @@
 /** 화면 문구(게임 방법, 칸 설명, 이모트)와 칸 모양 */
-import { BANANA_STEPS, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
+import { BANANA_STEPS, DUEL_ROUNDS, FLAG_HEAL, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
 import { ELEMENT_NAMES, ELEMENT_RIVAL, HAND_MAX, HAND_START, POSITIONS, WEATHER_NAMES, type Element, type TileType } from '../shared/data.ts';
 import type { EmoteId } from '../shared/protocol.ts';
 
 export const TILE_HELP: Record<TileType, string> = {
-  start: '모두 여기서 출발합니다',
+  start: '모두 여기서 출발합니다. 1:1 대결에서는 한 바퀴 돌아 내 출발 칸에 닿을 때마다 카드 1장',
   goal: '가장 먼저 닿으면 승리! 남은 칸 수와 딱 맞지 않아도 됩니다',
   plain: '아무 일도 없는 길입니다',
   item: '아이템 카드를 1장 얻습니다',
@@ -20,11 +20,13 @@ export const TILE_HELP: Record<TileType, string> = {
   weather: `날씨가 바뀝니다. 싸우는 캐릭터가 날씨와 같은 속성이면 +${WEATHER_BONUS}, 약한 속성이면 -${WEATHER_BONUS}`,
   arena: '결투장. 여기 선 팀은 길을 막아, 지나가는 팀과 반드시 전투합니다',
   joker: '깜짝 칸. 밟을 때마다 다른 칸으로 변신합니다',
+  flag: `속성 깃발(1:1 대결). 멈추면 내 깃발이 됩니다(상대 깃발이면 빼앗기). 4개를 모두 차지하면 승리! 내 깃발에 멈추면 체력 +${FLAG_HEAL}`,
 };
 
 export const HOW_TO_PLAY: string[] = [
   '2~4팀이 차례로 주사위를 굴려 길을 따라가고, 골에 가장 먼저 닿으면 승리합니다. 판은 붐힐마을·포레스트·해적선·팩토리·베거이 사막·아이스리온 랜드 여섯 곳입니다.',
   '팀전(2:2, 3:3)은 빨강 편과 파랑 편이 번갈아 굴립니다. 우리 편 하나라도 골에 닿으면 우리 편 승리이고, 우리 편끼리는 싸우지 않으며 우리 편 물풍선 함정에도 걸리지 않습니다.',
+  `1:1 대결은 골 없는 둥근 경기장(버블돔 스타디움)에서 둘이 맞은편부터 돕니다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고 4개를 모두 차지하거나 상대를 탈락시키면 승리, ${DUEL_ROUNDS}라운드가 지나면 깃발이 많은 쪽이 이깁니다.`,
   `팀은 3명입니다. ${POSITIONS[0]} 자리는 덤빌 때 굴리는 공격 주사위 수와 공격력, ${POSITIONS[1]} 자리는 막을 때 굴리는 방어 주사위 수, ${POSITIONS[2]} 자리는 전투 합계에 더하는 작전 보너스를 맡습니다.`,
   '다른 팀이 있는 칸에 멈추면 전투! 움직인 팀이 덤빈 팀, 서 있던 팀이 막는 팀입니다.',
   '지나가는 길에 다른 팀이 있으면 덤빌지 고릅니다. 결투장에 선 팀은 피해 갈 수 없습니다.',
@@ -58,6 +60,7 @@ export const TILE_LOOK: Record<TileType, { color: number; glyph: string }> = {
   weather: { color: 0x18b9a0, glyph: '날' },
   arena: { color: 0xd8443c, glyph: 'VS' },
   joker: { color: 0x2aa36b, glyph: '?' },
+  flag: { color: 0xd8443c, glyph: '깃' },
 };
 
 export const ELEMENT_COLOR: Record<Element, number> = { water: 0x2f8cff, fire: 0xff5a3c, wind: 0x37c98a, earth: 0xb07a3a };

@@ -6,7 +6,7 @@ import { botAction, fallbackAction } from '../shared/ai.ts';
 import { deckOf } from '../shared/deck.ts';
 import { botLook, lookOf, type Look } from '../shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../shared/match.ts';
-import { BOARD_IDS, MODES, type ModeId } from '../shared/data.ts';
+import { MODES, boardFor, type ModeId } from '../shared/data.ts';
 import { BATTLE_SECONDS, TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
 import { act, createGame, eventFor, resultPlace, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
@@ -41,7 +41,7 @@ export class LocalMatch {
       return { seat, name: botName(team, used), bot: true, connected: true, team, ...withLook(botLook(rand, team.map((t) => t.id))) };
     });
     this.seat = order.indexOf(true);
-    const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
+    const boardId = boardFor(mode, board, rand);
     // 카드 덱: 나는 고른 덱, AI 는 정해 둔 덱 가운데 하나
     this.state = createGame(this.seats.map((s, i) => ({ name: s.name, bot: s.bot, team: s.team, deck: i === this.seat ? deckOf(profile) : botDeck(rand) })), rand(2 ** 31), boardId, mode);
     this.schedule(0);

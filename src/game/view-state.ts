@@ -3,7 +3,7 @@
  * 애니메이션에 맞춰 바꾸는 데 쓴다. 이벤트 묶음이 끝나면 서버가 보낸 상태로 덮어쓴다.
  */
 import { DECK_SIZE, type ItemId } from '../shared/data.ts';
-import { GAUGE_MAX, GAUGE_PER_STEP, MAX_ROUNDS, PEACE_TURNS, type GameEvent, type GameView } from '../shared/rules.ts';
+import { GAUGE_MAX, GAUGE_PER_STEP, PEACE_TURNS, roundsOf, type GameEvent, type GameView } from '../shared/rules.ts';
 
 function removeCard(v: GameView, seat: number, item: ItemId | null | undefined): void {
   const hand = v.players[seat].hand;
@@ -166,9 +166,15 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'finish':
       v.players[e.seat].finished = true;
       break;
+    case 'flag': {
+      const f = (v.flags ?? []).find((x) => x.tile === e.tile);
+      if (f) f.side = v.players[e.seat].side;
+      heal(v, e.seat, e.heal);
+      break;
+    }
     case 'end':
       // 라운드가 다 차서 끝나면 서버는 다음 라운드 첫 자리로 넘긴 뒤 끝낸다
-      if (e.reason === 'rounds') { v.turn = 0; v.round = MAX_ROUNDS + 1; }
+      if (e.reason === 'rounds') { v.turn = 0; v.round = roundsOf(v) + 1; }
       v.phase = 'ended';
       v.ranking = [...e.ranking];
       v.winner = e.winner;

@@ -275,6 +275,69 @@ describe('game server', () => {
     for (const x of xs) x.close();
   }, 15000);
 
+  it('1:1 duel quick match: two players race around the stadium and win or lose rank points', async () => {
+    const a = new Client();
+    const b = new Client();
+    await a.hello();
+    await b.hello();
+    a.send({ t: 'quick', mode: 'duel' });
+    b.send({ t: 'quick', mode: 'duel' });
+    const [sa, sb] = await Promise.all([a.wait('start'), b.wait('start')]);
+    expect(sa.matchId).toBe(sb.matchId);
+    expect(sa.state.mode).toBe('duel');
+    expect(sa.state.board).toBe('stadium');
+    expect(sa.seats).toHaveLength(2);
+    expect(sa.seats.every((x) => !x.bot)).toBe(true);
+    expect(sa.state.flags).toHaveLength(4);
+    expect(sa.state.players.map((p) => p.tile).sort((x, y) => x - y)).toEqual([0, 14]);
+    const [ra, rb] = await Promise.all([a.wait('result', () => true, 30000), b.wait('result', () => true, 30000)]);
+    expect(ra.place + rb.place).toBe(3);
+    const [win, lose] = ra.place === 1 ? [ra, rb] : [rb, ra];
+    expect(win.delta).toBe(16);
+    expect(lose.delta).toBe(-12);
+    expect(win.profile.recent[0]).toMatchObject({ mode: 'duel', board: 'stadium', place: 1, kind: 'rank' });
+    expect(win.profile.stats.modes.duel).toEqual({ games: 1, wins: 1 });
+    a.close(); b.close();
+  }, 40000);
+
+  it('1:1 duel: practice uses the stadium, and rooms keep boards that fit the mode', async () => {
+    const a = new Client();
+    await a.hello();
+    a.send({ t: 'practice', mode: 'duel', board: 'village' });
+    const start = await a.wait('start');
+    expect(start.state.board).toBe('stadium');
+    expect(start.seats.filter((s) => s.bot)).toHaveLength(1);
+    a.send({ t: 'leave' });
+    await a.wait('left');
+    a.send({ t: 'practice', mode: 'solo', board: 'stadium' });
+    const solo = await a.wait('start');
+    expect(solo.state.board).not.toBe('stadium');
+    a.send({ t: 'leave' });
+    await a.wait('left');
+
+    const xs = [a, new Client(), new Client()];
+    await Promise.all(xs.slice(1).map((x) => x.hello()));
+    a.send({ t: 'createRoom', mode: 'solo' });
+    const room = await a.wait('room');
+    a.send({ t: 'roomSet', board: 'pirate' });
+    await a.wait('room', (m) => m.board === 'pirate');
+    // 1:1 대결로 바꾸면 못 쓰는 판은 무작위로, 고리 판이 아닌 판은 고를 수 없다
+    a.send({ t: 'roomSet', mode: 'duel' });
+    expect(await a.wait('room', (m) => m.mode === 'duel')).toMatchObject({ board: 'random' });
+    a.send({ t: 'roomSet', board: 'village' });
+    a.send({ t: 'roomSet', board: 'stadium' });
+    expect((await a.wait('room', (m) => m.board !== 'random')).board).toBe('stadium');
+    xs[1].send({ t: 'joinRoom', code: room.code });
+    await a.wait('room', (m) => m.members.length === 2);
+    xs[2].send({ t: 'joinRoom', code: room.code });
+    expect((await xs[2].wait('error')).message).toMatch(/가득/);
+    a.send({ t: 'startRoom' });
+    const [s0, s1] = await Promise.all([a.wait('start'), xs[1].wait('start')]);
+    expect(s0.state.mode).toBe('duel');
+    expect(s1.state.board).toBe('stadium');
+    for (const x of xs) x.close();
+  }, 20000);
+
   it('returns a disconnected player to the same match seat', async () => {
     const slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 50, turnSeconds: 5, queueSeconds: 1 });
     const h = createServer();

@@ -12,11 +12,11 @@
  */
 import Phaser from 'phaser';
 import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile } from '../shared/data.ts';
-import type { GameView, Trap } from '../shared/rules.ts';
+import type { FlagState, GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
-import { MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
+import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
 import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
@@ -99,6 +99,8 @@ export class BoardScene extends Phaser.Scene {
   private statics: Phaser.GameObjects.GameObject[] = [];
   private tokens: Token[] = [];
   private traps = new Map<number, Phaser.GameObjects.Container>();
+  /** 속성 깃발(1:1 대결): 칸 → 깃발 그림(차지한 편의 색) */
+  private flagMarks = new Map<number, Phaser.GameObjects.Container>();
   private hl: Phaser.GameObjects.Graphics | null = null;
   private hlTiles: number[] = [];
   private marker!: Phaser.GameObjects.Graphics;
@@ -313,6 +315,9 @@ export class BoardScene extends Phaser.Scene {
     // 칸 표시
     const mg = this.keep(this.add.graphics().setDepth(D.mark));
     for (const t of this.board.tiles) this.drawMark(mg, t);
+    for (const c of this.flagMarks.values()) c.destroy();
+    this.flagMarks.clear();
+    this.syncFlags(this.view.flags ?? []);
   }
 
   /** 판 지도(붐힐마을 village-map.ts, 다른 판 theme-maps.ts): 바닥·길 → 장식(발판·칸 표시와 말 아래) */
@@ -433,22 +438,33 @@ export class BoardScene extends Phaser.Scene {
     }
   }
 
-  /** 이어진 칸 사이 가운데의 작은 화살표(갈림길에서는 노랗게) */
+  /**
+   * 이어진 칸 사이 가운데의 작은 화살표(갈림길에서는 노랗게).
+   * 둥근 판(1:1 대결)은 두 사람이 반대로 돌므로 자리 색 화살표 두 개를 길 양옆에 나란히 그린다
+   */
   private buildArrows(): void {
     const { cell } = this;
     const g = this.keep(this.add.graphics().setDepth(D.arrow));
+    const arrow = (from: Tile, to: Tile, color: number, side: number) => {
+      const a = Phaser.Math.DegToRad(ANGLE[dirOf(from, to)]);
+      const mx = (this.cx(from) + this.cx(to)) / 2 - Math.sin(a) * side * cell * 0.16;
+      const my = (this.cy(from) + this.cy(to)) / 2 + Math.cos(a) * side * cell * 0.16;
+      const r = cell * (side ? 0.09 : 0.11);
+      const pt = (dx: number, dy: number): [number, number] => [mx + dx * Math.cos(a) - dy * Math.sin(a), my + dx * Math.sin(a) + dy * Math.cos(a)];
+      const [p1, p2, p3] = [pt(r, 0), pt(-r, -r), pt(-r, r)];
+      g.fillStyle(color, 1).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+      g.lineStyle(Math.max(1, cell * 0.03), 0x1b2238, 0.85).strokeTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+    };
+    const dirs = this.board.ring ? this.board.dirs ?? [1] : null;
     for (const t of this.board.tiles) {
       for (const n of t.next) {
-        const u = this.tile(n);
-        const mx = (this.cx(t) + this.cx(u)) / 2;
-        const my = (this.cy(t) + this.cy(u)) / 2;
-        const a = Phaser.Math.DegToRad(ANGLE[dirOf(t, u)]);
-        const r = cell * 0.11;
-        const pt = (dx: number, dy: number): [number, number] => [mx + dx * Math.cos(a) - dy * Math.sin(a), my + dx * Math.sin(a) + dy * Math.cos(a)];
-        const [p1, p2, p3] = [pt(r, 0), pt(-r, -r), pt(-r, r)];
-        const fork = t.next.length > 1;
-        g.fillStyle(fork ? 0xffe14d : 0xffffff, 1).fillTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
-        g.lineStyle(Math.max(1, cell * 0.03), 0x1b2238, 0.85).strokeTriangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]);
+        if (!dirs) { arrow(t, this.tile(n), t.next.length > 1 ? 0xffe14d : 0xffffff, 0); continue; }
+        // 둥근 판: 앞으로 도는 자리(번호가 커지는 쪽)와 거꾸로 도는 자리
+        dirs.forEach((d, seat) => {
+          const color = SEAT_COLORS[this.tintOf(seat)];
+          if (d > 0) arrow(t, this.tile(n), color, 1);
+          else arrow(this.tile(n), t, color, 1);
+        });
       }
     }
   }
@@ -483,7 +499,11 @@ export class BoardScene extends Phaser.Scene {
     };
     switch (t.type) {
       case 'start': {
-        g.fillStyle(look.color).fillRoundedRect(x - cell * 0.4, y - cell * 0.2, cell * 0.8, cell * 0.4, cell * 0.1);
+        // 둥근 판은 자리마다 출발 칸이 달라 그 자리 색으로 칠한다
+        const seat = this.board.starts?.indexOf(t.id) ?? -1;
+        const color = this.board.ring && seat >= 0 ? SEAT_COLORS[this.tintOf(seat)] : look.color;
+        g.fillStyle(color).fillRoundedRect(x - cell * 0.4, y - cell * 0.2, cell * 0.8, cell * 0.4, cell * 0.1);
+        g.lineStyle(Math.max(1, cell * 0.03), 0xffffff, 0.9).strokeRoundedRect(x - cell * 0.4, y - cell * 0.2, cell * 0.8, cell * 0.4, cell * 0.1);
         this.keep(this.text(x, y, '출발', 0.26).setDepth(D.mark + 1));
         break;
       }
@@ -515,6 +535,11 @@ export class BoardScene extends Phaser.Scene {
       }
       case 'boost': {
         g.fillStyle(look.color).fillRoundedRect(x - cell * 0.34, y - cell * 0.24, cell * 0.68, cell * 0.48, cell * 0.12);
+        if (this.board.ring) {
+          // 둥근 판은 두 사람이 반대로 도니 화살표 없이 '앞으로 +n'
+          this.keep(this.text(x, y, `+${t.n ?? 3}`, 0.3, '#e6fbff').setDepth(D.mark + 1));
+          break;
+        }
         const next = this.tile(t.next[0]);
         this.keep(this.text(x, y - cell * 0.04, '>>', 0.3).setAngle(ANGLE[dirOf(t, next)]).setDepth(D.mark + 1));
         this.keep(this.text(x + cell * 0.2, y + cell * 0.2, `+${t.n ?? 3}`, 0.2, '#e6fbff').setDepth(D.mark + 2));
@@ -590,9 +615,64 @@ export class BoardScene extends Phaser.Scene {
         badge(look.color, '?', 0.38);
         break;
       }
+      case 'flag': {
+        // 바닥: 속성 색 판(깃발 그림은 syncFlags 가 위에 올린다)
+        const c = ELEMENT_COLOR[t.el ?? 'water'];
+        g.fillStyle(c, 0.4).fillRoundedRect(x - cell * 0.4, y - cell * 0.4, cell * 0.8, cell * 0.8, cell * 0.14);
+        g.lineStyle(Math.max(1, cell * 0.04), c, 1).strokeRoundedRect(x - cell * 0.4, y - cell * 0.4, cell * 0.8, cell * 0.8, cell * 0.14);
+        break;
+      }
       default:
         break;
     }
+  }
+
+  // ── 속성 깃발(1:1 대결) ─────────────────────────────────
+  private syncFlags(flags: FlagState[]): void {
+    for (const f of flags) {
+      const have = this.flagMarks.get(f.tile);
+      if (have && have.getData('side') === f.side) continue;
+      this.drawFlag(f);
+    }
+  }
+
+  /** 깃발 한 개: 붐힐 깃발 그림(차지한 편의 색, 아무도 없으면 회색) + 속성 글자 */
+  private drawFlag(f: FlagState, pop = false): Phaser.GameObjects.Container {
+    this.flagMarks.get(f.tile)?.destroy();
+    const t = this.tile(f.tile);
+    const { cell } = this;
+    const x = this.cx(t);
+    const y = this.cy(t);
+    const c = this.add.container(x, y - cell * 0.06).setDepth(D.mark + 3).setData('side', f.side);
+    const color = f.side === null ? 0xb8bcc8 : SEAT_COLORS[f.side];
+    const key = iconKey(FLAG_ICON(f.side));
+    if (this.art && this.textures.exists(key)) {
+      const img = this.add.image(0, 0, key);
+      img.setScale((cell * 0.6) / Math.max(img.width, img.height));
+      c.add(img);
+    } else {
+      // 그림이 없는 예전 에셋: 깃대와 삼각 깃발
+      const g = this.add.graphics();
+      g.lineStyle(Math.max(2, cell * 0.05), 0x5a4630).lineBetween(-cell * 0.16, -cell * 0.26, -cell * 0.16, cell * 0.26);
+      g.fillStyle(color).fillTriangle(-cell * 0.14, -cell * 0.26, cell * 0.24, -cell * 0.12, -cell * 0.14, cell * 0.02);
+      g.lineStyle(Math.max(1, cell * 0.03), 0xffffff, 0.9).strokeTriangle(-cell * 0.14, -cell * 0.26, cell * 0.24, -cell * 0.12, -cell * 0.14, cell * 0.02);
+      c.add(g);
+    }
+    const el = t.el ?? 'water';
+    const r = cell * 0.15;
+    c.add(this.add.circle(cell * 0.24, cell * 0.22, r, ELEMENT_COLOR[el]).setStrokeStyle(Math.max(1, cell * 0.03), 0xffffff));
+    c.add(this.text(cell * 0.24, cell * 0.22, ELEMENT_NAMES[el], ELEMENT_NAMES[el].length > 1 ? 0.13 : 0.18));
+    this.flagMarks.set(f.tile, c);
+    if (pop) this.tweens.add({ targets: c, scale: { from: 1.6, to: 1 }, duration: 380, ease: 'Back.easeOut' });
+    return c;
+  }
+
+  /** 깃발을 차지함(연출) */
+  setFlag(tile: number, side: number): void {
+    const f = (this.view.flags ?? []).find((x) => x.tile === tile);
+    if (!f) return;
+    f.side = side;
+    this.drawFlag(f, true);
   }
 
   private drawMarker(): void {
@@ -753,6 +833,7 @@ export class BoardScene extends Phaser.Scene {
     this.placeTokens();
     this.syncStatus();
     this.syncTraps(view.traps);
+    this.syncFlags(this.view.flags ?? []);
     this.setWeather(view.weather);
     this.turnSeat = view.phase === 'ended' ? -1 : view.turn;
     // 연출이 끝나면 차례인 말을 따라간다(다시 접속했을 때도)

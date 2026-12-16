@@ -11,6 +11,10 @@
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
+ * 1:1 대결: 골 없는 둥근 판을 둘이 맞은편에서 출발해 서로 반대 방향으로 돈다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고(상대 것이면 빼앗고),
+ *   내 깃발에 멈추면 체력을 조금 회복한다. 깃발 4개를 모두 차지하거나 상대를 탈락시키면 승리.
+ *   DUEL_ROUNDS 라운드가 지나면 깃발이 많은 쪽, 같으면 남은 체력 비율이 높은 쪽이 이긴다.
+ *   한 바퀴 돌아 내 출발 칸에 닿을 때마다 카드 1장.
  */
 import {
   BOARDS, CHARACTERS, DEFAULT_DECK, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, MODES, charStats, deckError, deckList, sideOf,
@@ -34,6 +38,12 @@ export const WEATHER_BONUS = 2;
 export const KO_TO_WIN = 2;
 export const HEAL_GINSENG = 10;
 export const BANANA_STEPS = 3;
+/** 1:1 대결 라운드 수 */
+export const DUEL_ROUNDS = 20;
+/** 내 깃발 칸에 멈추면 회복하는 체력 */
+export const FLAG_HEAL = 5;
+/** 둥근 판에서 기억하는 지나온 길(뒤로 밀릴 때 쓰는 만큼) */
+export const TRAIL_KEEP = 16;
 
 export interface TeamMember { id: CharId; level: number }
 /** deck: 카드 덱(DECK_SIZE 장). 없거나 규칙에 맞지 않으면 기본 덱 */
@@ -76,6 +86,8 @@ export interface PlayerState {
 
 export type Phase = 'act' | 'branch' | 'challenge' | 'battle' | 'ended';
 export interface Trap { tile: number; owner: number; turns: number }
+/** 속성 깃발(1:1 대결): side = 차지한 편(아직 아무도 없으면 null) */
+export interface FlagState { tile: number; el: Element; side: number | null }
 
 export type Pick = { k: 'none' } | { k: 'card'; slot: number } | { k: 'skill'; idx: number };
 
@@ -120,6 +132,8 @@ export interface GameState {
   battleSeq: number;
   weather: Element | null;
   traps: Trap[];
+  /** 속성 깃발(둥근 판만, 다른 판은 빈 목록) */
+  flags: FlagState[];
   players: PlayerState[];
   /** 탈락한 순서(자리 번호) */
   outs: number[];
@@ -188,8 +202,15 @@ export type GameEvent =
   | { e: 'steal'; from: number; to: number; items: (ItemId | undefined)[] }
   | { e: 'out'; seat: number; by: number }
   | { e: 'finish'; seat: number }
+  /** 속성 깃발 칸: from = 전에 차지했던 편(from 이 내 편이면 이미 내 깃발 → heal 만큼 회복) */
+  | { e: 'flag'; seat: number; tile: number; el: Element; from: number | null; heal: number }
+  /** 한 바퀴 돌아 내 출발 칸에 닿음(카드 1장은 뒤따르는 draw) */
+  | { e: 'lap'; seat: number }
   /** side: 이긴 편(개인전은 이긴 자리) */
-  | { e: 'end'; ranking: number[]; reason: 'goal' | 'ko' | 'rounds'; winner: number; side: number };
+  | { e: 'end'; ranking: number[]; reason: EndReason; winner: number; side: number };
+
+/** 판이 끝난 까닭: 골, 상대 탈락, 깃발 4개, 라운드 끝 */
+export type EndReason = 'goal' | 'ko' | 'flags' | 'rounds';
 
 // ── 보기(숨긴 정보 가리기) ──
 /** 다른 팀의 카드는 장수만. 더미는 남은 장수만, 덱은 내 것만(다른 자리·관전은 빈 목록) */
@@ -220,26 +241,51 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
   }
   const b = BOARDS[board];
   if (!b) throw new Error('없는 판입니다');
+  if (!!b.ring !== def.ring) throw new Error(`${def.name}에서 쓸 수 없는 판입니다`);
   const players: PlayerState[] = setups.map((su, seat) => {
     if (su.team.length !== 3) throw new Error('팀은 3명입니다');
     const maxHp = teamMaxHp(su.team);
+    const start = b.starts?.[seat] ?? b.start;
     return {
       seat, side: sideOf(mode, seat), name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
-      hp: maxHp, maxHp, tile: b.start, trail: [b.start], hand: [], deck: setupDeck(su.deck), pile: [], gauge: 0, skip: 0, jail: 0,
+      hp: maxHp, maxHp, tile: start, trail: [start], hand: [], deck: setupDeck(su.deck), pile: [], gauge: 0, skip: 0, jail: 0,
       luck: null, peace: 0, out: false, finished: false, stats: { wins: 0, kos: 0, battles: 0 },
     };
   });
   const s: GameState = {
     v: 3, board, mode, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
     turnDice: 0, turnSteps: 0, boosted: false, move: null, pending: null, challenge: null, battle: null,
-    battleSeq: 0, weather: null, traps: [], players, outs: [], winner: null, ranking: null,
+    battleSeq: 0, weather: null, traps: [], flags: b.tiles.filter((t) => t.type === 'flag').map((t) => ({ tile: t.id, el: t.el ?? 'water', side: null })),
+    players, outs: [], winner: null, ranking: null,
   };
   for (const p of players) {
-    // 늦게 굴리는 자리 보정: 자리 번호만큼 앞에서 출발
-    for (let i = 0; i < HEAD_START[p.seat]; i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
+    // 늦게 굴리는 자리 보정: 자리 번호만큼 앞에서 출발(둥근 판은 맞은편에서 출발하니 보정하지 않는다)
+    if (!b.ring) for (let i = 0; i < HEAD_START[p.seat]; i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
     for (let i = 0; i < HAND_START; i++) p.hand.push(nextCard(s, p));
   }
   return s;
+}
+
+/** 이 판의 마지막 라운드 */
+export const roundsOf = (s: { mode?: ModeId }): number => ((s.mode ?? 'solo') === 'duel' ? DUEL_ROUNDS : MAX_ROUNDS);
+/** 자리의 출발 칸(둥근 판은 자리마다 다르다) */
+export function startOf(s: AnyState, seat: number): number {
+  const b = boardOf(s);
+  return b.starts?.[seat] ?? b.start;
+}
+/** 자리가 도는 방향(둥근 판만 -1 이 있다) */
+export function moveDir(s: AnyState, seat: number): number {
+  return boardOf(s).dirs?.[seat] ?? 1;
+}
+/** 이 자리가 t 칸에서 갈 수 있는 다음 칸(둥근 판을 거꾸로 도는 자리는 번호가 하나 작은 칸) */
+export function nextOf(s: AnyState, seat: number, t: Tile): number[] {
+  const b = boardOf(s);
+  if (b.ring && moveDir(s, seat) < 0) return [(t.id - 1 + b.tiles.length) % b.tiles.length];
+  return t.next;
+}
+/** 그 편이 차지한 속성 깃발 수 */
+export function flagCount(s: AnyState, side: number): number {
+  return (s.flags ?? []).filter((f) => f.side === side).length;
 }
 
 /** 지금 행동해야 하는 자리들. 전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 */
@@ -255,7 +301,9 @@ export function waitingSeats(s: AnyState): number[] {
 const alive = (p: AnyPlayer) => !p.out && !p.finished;
 
 /** 팀전인지(같은 편이 있는지) */
-export const isTeamMode = (s: { mode?: ModeId }): boolean => (s.mode ?? 'solo') !== 'solo';
+export const isTeamMode = (s: { mode?: ModeId }): boolean => MODES[s.mode ?? 'solo'].sideSize > 1;
+/** 승패로 끝나는 판인지(팀전·1:1 대결): 결과가 이김 1 · 짐 2 */
+export const isVersus = (s: { mode?: ModeId }): boolean => MODES[s.mode ?? 'solo'].versus;
 /** 두 자리가 서로 상대인지(같은 편이 아닌지) */
 export function areFoes(s: AnyState, a: number, b: number): boolean {
   return a !== b && s.players[a].side !== s.players[b].side;
@@ -474,17 +522,17 @@ function advance(s: GameState, ev: GameEvent[]): void {
   let path: number[] = [];
   const flush = () => { if (path.length) { ev.push({ e: 'move', seat: p.seat, path }); path = []; } };
   while (mv.steps > 0) {
-    const here = tileOf(s, p.tile);
-    if (here.next.length === 0) { mv.steps = 0; break; }
+    const next = nextOf(s, p.seat, tileOf(s, p.tile));
+    if (next.length === 0) { mv.steps = 0; break; }
     let nxt: number;
     if (mv.choice !== undefined) { nxt = mv.choice; mv.choice = undefined; }
-    else if (here.next.length > 1) {
+    else if (next.length > 1) {
       flush();
       s.phase = 'branch';
-      s.pending = { steps: mv.steps, options: [...here.next] };
-      ev.push({ e: 'branch', seat: p.seat, options: [...here.next], steps: mv.steps });
+      s.pending = { steps: mv.steps, options: [...next] };
+      ev.push({ e: 'branch', seat: p.seat, options: [...next], steps: mv.steps });
       return;
-    } else nxt = here.next[0];
+    } else nxt = next[0];
     p.tile = nxt;
     p.trail.push(nxt);
     path.push(nxt);
@@ -492,6 +540,11 @@ function advance(s: GameState, ev: GameEvent[]): void {
     p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_PER_STEP);
     const t = tileOf(s, nxt);
     if (t.type === 'goal') { flush(); s.move = null; finish(s, p, ev); return; }
+    if (boardOf(s).ring) {
+      if (p.trail.length > TRAIL_KEEP) p.trail.splice(0, p.trail.length - TRAIL_KEEP);
+      // 한 바퀴: 내 출발 칸에 닿으면 카드 1장
+      if (nxt === startOf(s, p.seat)) { flush(); ev.push({ e: 'lap', seat: p.seat }); drawCard(s, p, ev); }
+    }
     const trap = trapFor(s, p, nxt);
     if (trap) {
       flush();
@@ -574,7 +627,7 @@ function tileEffect(s: GameState, p: PlayerState, kind: TileType, t: Tile, ev: G
       else if (result === 'back3') pushBack(p, 3, 'fate', ev);
       else if (result === 'back6') pushBack(p, 6, 'fate', ev);
       else {
-        const start = boardOf(s).start;
+        const start = startOf(s, p.seat);
         p.tile = start;
         p.trail = [start];
         ev.push({ e: 'jump', seat: p.seat, to: start, reason: 'fate' });
@@ -604,6 +657,16 @@ function tileEffect(s: GameState, p: PlayerState, kind: TileType, t: Tile, ev: G
       ev.push({ e: 'joker', seat: p.seat, tile: t.id, as });
       tileEffect(s, p, as, t, ev);
       return;
+    }
+    case 'flag': {
+      const f = s.flags.find((x) => x.tile === t.id);
+      if (!f) { ev.push(base); break; }
+      if (f.side === p.side) { ev.push({ e: 'flag', seat: p.seat, tile: t.id, el: f.el, from: f.side, heal: heal(p, FLAG_HEAL) }); break; }
+      const from = f.side;
+      f.side = p.side;
+      ev.push({ e: 'flag', seat: p.seat, tile: t.id, el: f.el, from, heal: 0 });
+      if (s.flags.every((x) => x.side === p.side)) { endGame(s, 'flags', p.seat, ev); return; }
+      break;
     }
     default:
       break;
@@ -710,13 +773,14 @@ function soloStandings(s: AnyState): number[] {
     || Number(y.finished) - Number(x.finished)
     || Number(x.out) - Number(y.out)
     || (x.out && y.out ? outAt(y.seat) - outAt(x.seat) : 0)
+    || flagCount(s, y.side) - flagCount(s, x.side)
     || b.dist[x.tile] - b.dist[y.tile]
     || y.hp / y.maxHp - x.hp / x.maxHp
     || x.seat - y.seat,
   ).map((p) => p.seat);
 }
 
-function endGame(s: GameState, reason: 'goal' | 'ko' | 'rounds', winner: number | null, ev: GameEvent[]): void {
+function endGame(s: GameState, reason: EndReason, winner: number | null, ev: GameEvent[]): void {
   s.phase = 'ended';
   s.move = null;
   s.pending = null;
@@ -741,7 +805,7 @@ function endTurn(s: GameState, ev: GameEvent[]): void {
     s.turn = (s.turn + 1) % n;
     if (s.turn === 0) {
       s.round++;
-      if (s.round > MAX_ROUNDS) { endGame(s, 'rounds', null, ev); return; }
+      if (s.round > roundsOf(s)) { endGame(s, 'rounds', null, ev); return; }
     }
     // 함정은 놓은 사람의 다음 턴이 오면 사라진다
     s.traps = s.traps.filter((t) => t.owner !== s.turn);

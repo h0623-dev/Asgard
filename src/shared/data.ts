@@ -195,7 +195,7 @@ export function deckList(cards: DeckCards): ItemId[] {
 // ── 발판 ──
 export type TileType =
   | 'start' | 'goal' | 'plain' | 'item' | 'bless' | 'curse' | 'boost' | 'jail' | 'warp'
-  | 'fate' | 'gauge' | 'lucky' | 'unlucky' | 'weather' | 'arena' | 'joker';
+  | 'fate' | 'gauge' | 'lucky' | 'unlucky' | 'weather' | 'arena' | 'joker' | 'flag';
 
 export interface Tile {
   id: number;
@@ -209,7 +209,7 @@ export interface Tile {
   /** warp: 이어진 칸, 같은 짝 표시(A, B…) */
   pair?: number;
   label?: string;
-  /** weather: 바꾸는 날씨 */
+  /** weather: 바꾸는 날씨 · flag: 깃발의 속성 */
   el?: Element;
 }
 export interface Board {
@@ -221,9 +221,17 @@ export interface Board {
   rows: number;
   tiles: Tile[];
   start: number;
+  /** 골 칸(둥근 판은 골이 없어 -1) */
   goal: number;
-  /** 칸별 골까지 최소 칸 수 */
+  /** 칸별 골까지 최소 칸 수(둥근 판은 모두 0) */
   dist: number[];
+  /**
+   * 둥근 판(1:1 대결): 골 없이 한 바퀴로 이어진 길(칸 번호가 길 순서, 마지막 칸 다음이 0번).
+   * 자리마다 출발 칸(starts)과 도는 방향(dirs: 1 = 번호가 커지는 쪽, -1 = 반대쪽)이 다르다
+   */
+  ring?: boolean;
+  starts?: number[];
+  dirs?: number[];
   /** 칸별 출발점에서 그 칸까지의 길(출발점 포함). 순간이동한 뒤 '지나온 길'로 쓴다 */
   route: number[][];
 }
@@ -231,7 +239,7 @@ export interface Board {
 export const TILE_NAMES: Record<TileType, string> = {
   start: '출발', goal: '골', plain: '길', item: '선물 상자', bless: '요정의 축복', curse: '심술 칸',
   boost: '물살', jail: '물풍선 감옥', warp: '비밀 통로', fate: '운명의 주사위', gauge: '별가루',
-  lucky: '행운', unlucky: '먹구름', weather: '날씨', arena: '결투장', joker: '깜짝 칸',
+  lucky: '행운', unlucky: '먹구름', weather: '날씨', arena: '결투장', joker: '깜짝 칸', flag: '속성 깃발',
 };
 
 /** 깜짝 칸이 흉내 내는 발판 */
@@ -470,17 +478,77 @@ const ICE: BoardDef = {
   ],
 };
 
-/** 판(지도). 첫 판(붐힐마을)이 기본 */
-export const BOARD_IDS = ['village', 'forest', 'pirate', 'factory', 'desert', 'ice'] as const;
+
+interface RingDef {
+  id: string;
+  name: string;
+  desc: string;
+  cols: number;
+  rows: number;
+  start: [number, number];
+  /** 길이 지나가는 방향들. 마지막 방향이 처음 칸으로 돌아온다 */
+  moves: string;
+  /** 자리별 출발 칸 번호와 도는 방향 */
+  starts: number[];
+  dirs: number[];
+  special: Record<number, Spec>;
+}
+
+/** 둥근 판: 마지막 칸 다음이 처음 칸. 출발 칸은 자리마다 따로 */
+function buildRing(d: RingDef): Board {
+  const coords: [number, number][] = [d.start];
+  for (const m of d.moves) {
+    const [x, y] = coords[coords.length - 1];
+    coords.push([x + STEP[m][0], y + STEP[m][1]]);
+  }
+  const [lx, ly] = coords.pop()!;
+  if (lx !== d.start[0] || ly !== d.start[1]) throw new Error(`${d.id}: 길이 처음 칸으로 돌아오지 않습니다`);
+  const n = coords.length;
+  const tiles: Tile[] = coords.map(([x, y], id) => {
+    const spec = d.special[id];
+    const [type, extra] = typeof spec === 'string' ? [spec, {}] : spec ? spec : ['plain' as TileType, {}];
+    return { id, x, y, type, next: [(id + 1) % n], ...extra };
+  });
+  for (const s of d.starts) tiles[s].type = 'start';
+  const route = tiles.map((_, id) => Array.from({ length: id + 1 }, (_, i) => i));
+  return {
+    id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start: d.starts[0], goal: -1,
+    dist: tiles.map(() => 0), route, ring: true, starts: [...d.starts], dirs: [...d.dirs],
+  };
+}
+
+/**
+ * 버블돔 스타디움: 붐힐 항구의 바닷가 경기장(세계관 lore/20_places.md #harbor). 1:1 대결 전용 둥근 길 28칸.
+ * 두 사람은 맞은편 모서리(0번·14번)에서 출발해 서로 반대 방향으로 돈다(한 바퀴에 두 번 마주친다).
+ * 발판은 0번·14번을 잇는 대각선을 따라 거울처럼 놓여, 두 사람이 만나는 칸의 차례가 똑같다.
+ * 속성 깃발(물·불·바람·흙)은 4·10·18·24번.
+ */
+const STADIUM: RingDef = {
+  id: 'stadium', name: '버블돔 스타디움', desc: '바닷가 경기장을 서로 반대로 빙글빙글. 속성 깃발 4개를 두고 겨룬다(1:1 대결)',
+  cols: 9, rows: 13, start: [1, 10], moves: 'RRRRRR' + 'UUUUUUUU' + 'LLLLLL' + 'DDDDDDDD',
+  starts: [0, 14], dirs: [1, -1],
+  special: {
+    1: 'item', 2: 'lucky', 3: 'gauge', 4: ['flag', { el: 'water' }], 5: 'unlucky', 6: ['weather', { el: 'fire' }],
+    7: 'arena',
+    8: ['weather', { el: 'fire' }], 9: 'unlucky', 10: ['flag', { el: 'fire' }], 11: 'gauge', 12: 'lucky', 13: 'item',
+    15: 'bless', 16: 'item', 17: 'joker', 18: ['flag', { el: 'wind' }], 19: ['boost', { n: 2 }], 20: 'item',
+    21: 'arena',
+    22: 'item', 23: ['boost', { n: 2 }], 24: ['flag', { el: 'earth' }], 25: 'joker', 26: 'item', 27: 'bless',
+  },
+};
+
+/** 판(지도). 첫 판(붐힐마을)이 기본. 둥근 판(스타디움)은 1:1 대결에서만 쓴다 */
+export const BOARD_IDS = ['village', 'forest', 'pirate', 'factory', 'desert', 'ice', 'stadium'] as const;
 export type BoardId = (typeof BOARD_IDS)[number];
-export const BOARDS: Record<string, Board> = Object.fromEntries(
-  [VILLAGE, FOREST, PIRATE, FACTORY, DESERT, ICE].map((d) => [d.id, buildBoard(d)]),
-);
+export const BOARDS: Record<string, Board> = Object.fromEntries([
+  ...[VILLAGE, FOREST, PIRATE, FACTORY, DESERT, ICE].map((d) => [d.id, buildBoard(d)] as const),
+  [STADIUM.id, buildRing(STADIUM)] as const,
+]);
 export const isBoardId = (x: unknown): x is BoardId => typeof x === 'string' && (BOARD_IDS as readonly string[]).includes(x);
 
 
-// ── 판 방식(개인전·팀전) ──
-export const MODE_IDS = ['solo', 'duo', 'trio'] as const;
+// ── 판 방식(개인전·팀전·1:1 대결) ──
+export const MODE_IDS = ['solo', 'duo', 'trio', 'duel'] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export interface ModeDef {
   id: ModeId;
@@ -489,12 +557,20 @@ export interface ModeDef {
   seats: number;
   /** 한 편의 사람 수(개인전 1) */
   sideSize: number;
+  /** 승패로 끝나는 판(팀전·1:1 대결): 결과가 등수가 아니라 이김·짐 */
+  versus: boolean;
+  /** 둥근 판(골 없음)에서 하는지 */
+  ring: boolean;
   desc: string;
 }
 export const MODES: Record<ModeId, ModeDef> = {
-  solo: { id: 'solo', name: '개인전', seats: 4, sideSize: 1, desc: '4명이 각자 겨룬다. 골에 먼저 닿거나 상대 2명을 탈락시키면 승리' },
-  duo: { id: 'duo', name: '2:2 팀전', seats: 4, sideSize: 2, desc: '둘씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
-  trio: { id: 'trio', name: '3:3 팀전', seats: 6, sideSize: 3, desc: '셋씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+  solo: { id: 'solo', name: '개인전', seats: 4, sideSize: 1, versus: false, ring: false, desc: '4명이 각자 겨룬다. 골에 먼저 닿거나 상대 2명을 탈락시키면 승리' },
+  duo: { id: 'duo', name: '2:2 팀전', seats: 4, sideSize: 2, versus: true, ring: false, desc: '둘씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+  trio: { id: 'trio', name: '3:3 팀전', seats: 6, sideSize: 3, versus: true, ring: false, desc: '셋씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+  duel: {
+    id: 'duel', name: '1:1 대결', seats: 2, sideSize: 1, versus: true, ring: true,
+    desc: '둘이 둥근 경기장을 돈다. 속성 깃발 4개를 모두 차지하거나 상대 체력을 0으로 만들면 승리. 20라운드가 지나면 깃발이 많은 쪽이 승리',
+  },
 };
 export const isModeId = (x: unknown): x is ModeId => typeof x === 'string' && (MODE_IDS as readonly string[]).includes(x);
 /**
@@ -502,6 +578,18 @@ export const isModeId = (x: unknown): x is ModeId => typeof x === 'string' && (M
  * → 차례도 두 편이 번갈아 온다. 같은 편끼리는 싸우지 않는다.
  */
 export function sideOf(mode: ModeId, seat: number): number {
-  return mode === 'solo' ? seat : seat % 2;
+  return MODES[mode].sideSize > 1 ? seat % 2 : seat;
+}
+
+/** 이 판 방식에서 쓸 수 있는 판(1:1 대결은 둥근 판만, 나머지는 골이 있는 판만) */
+export function boardsFor(mode: ModeId): BoardId[] {
+  return BOARD_IDS.filter((id) => !!BOARDS[id].ring === MODES[mode].ring);
+}
+export const boardFits = (mode: ModeId, board: string): board is BoardId => isBoardId(board) && boardsFor(mode).includes(board);
+/** 고른 판('random' 이나 맞지 않는 판이면 이 판 방식의 판 가운데 하나) */
+export function boardFor(mode: ModeId, pick: string, randInt: (n: number) => number): BoardId {
+  if (boardFits(mode, pick)) return pick;
+  const fit = boardsFor(mode);
+  return fit[randInt(fit.length)];
 }
 export const SIDE_NAMES = ['빨강 편', '파랑 편'] as const;

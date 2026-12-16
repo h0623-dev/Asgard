@@ -1,5 +1,5 @@
 /**
- * 붐힐마을 말고 다른 판들의 지형: 포레스트 · 해적선 · 팩토리 · 베거이 사막 · 아이스리온 랜드.
+ * 붐힐마을 말고 다른 판들의 지형: 포레스트 · 해적선 · 팩토리 · 베거이 사막 · 아이스리온 랜드 · 버블돔 스타디움(1:1 대결).
  * village-map.ts 처럼 Phaser 없이 '어느 칸에 무엇을 그릴지'만 정하고, 그리는 순서와 규칙도 같다
  * (바닥 → 길 → 장식 → 발판·칸 표시 → 말, 장식은 길 칸을 밟지 않는다 — tests/theme-maps.test.ts).
  *
@@ -233,7 +233,48 @@ const ice: Theme = {
   },
 };
 
-const THEMES: Record<string, Theme> = { forest, pirate, factory, desert, ice };
+// ── 버블돔 스타디움(1:1 대결): 항구 옆 둥근 경기장. 가운데 잔디 경기장과 물웅덩이, 아래는 부두와 바다 ──
+/** 고리 길 안쪽 경기장(칸) */
+const stadiumField = (x: number, y: number) => x >= 2 && x <= 6 && y >= 3 && y <= 9;
+const STADIUM_QUAY = 11;
+const STADIUM_SHORE = 12;
+const stadium: Theme = {
+  ground: (x, y, r) => {
+    if (y >= STADIUM_SHORE) return y === STADIUM_SHORE ? 'sea_edge' : 'sea';
+    if (y === STADIUM_QUAY) return (x & 1) ? 'deck1' : 'deck0';
+    if (stadiumField(x, y)) return (y & 1) ? 'grass0' : 'grass1';
+    return r < 0.06 ? 'meadow0' : r < 0.1 ? 'meadow1' : pick(['lawn0', 'lawn0', 'lawn2', 'lawn3'], (r - 0.1) / 0.9);
+  },
+  road: (_t, dir) => (dir === 'h' ? 'road_h' : dir === 'v' ? 'road_v' : 'road_x'),
+  big: [
+    ['well', 4.5, 6.97, 2.8],
+    ['roundtree', -1.6, 0.97, 1.7],
+    ['bigtree', 10.4, 0.97, 1.7, true],
+    ['bigtree2', -1.8, 6.97, 1.7],
+    ['roundtree', 10.6, 6.97, 1.7, true],
+    ['ship_blue', 1.6, 13.97, 1.7],
+    ['ship_red', 7.4, 14.6, 1.7, true],
+  ],
+  rows: {
+    // 경기장 둘레 울타리(위)와 불빛
+    1: [[-1, 'lamp'], [0, 'fence_white'], [1, 'fence_white'], [2, 'fence_white'], [3, 'flower_red'], [4, 'lamp'], [5, 'flower_yellow'],
+      [6, 'fence_white'], [7, 'fence_white'], [8, 'fence_white'], [9, 'lamp']],
+    3: [[2, 'lamp'], [6, 'lamp']],
+    4: [[0, 'hedge'], [8, 'hedge2']],
+    5: [[2, 'flower_red'], [6, 'flower_yellow']],
+    9: [[2, 'lamp'], [3, 'flower_yellow'], [5, 'flower_red'], [6, 'lamp']],
+    8: [[0, 'hedge2'], [8, 'hedge']],
+    // 부두
+    11: [[-2, 'cargo'], [-1, 'barrel'], [0, 'bollard'], [2, 'crate'], [4, 'bollard'], [6, 'barrel_water'], [8, 'bollard'], [9, 'cargo_gold'], [10, 'chest_red']],
+  },
+  scatter: (x, y, r, tallOk, edge) => {
+    if (y >= STADIUM_SHORE || y === STADIUM_QUAY || stadiumField(x, y)) return null;
+    if (edge) return chance(r, [[tallOk ? 0.3 : 0, 'tree'], [0.1, 'hedge'], [0.06, 'flower_red'], [0.06, 'flower_yellow'], [0.06, 'plant0']]);
+    return chance(r, [[tallOk ? 0.08 : 0, 'tree'], [0.06, 'flower_red'], [0.05, 'flower_yellow'], [0.04, 'plant1']]);
+  },
+};
+
+const THEMES: Record<string, Theme> = { forest, pirate, factory, desert, ice, stadium };
 
 /** 이어진 칸들로 본 길 방향 */
 function dirOf(t: Tile, links: Tile[]): Dir {
@@ -343,5 +384,11 @@ export const BACKDROPS: Record<string, Backdrop> = {
     right: ['pine', 'snowman_blue', 'pine', 'ice_block', 'snowman_orange', 'pine', 'logs', 'snowman_green', 'pine'],
     left: ['pine', 'snowman_gray', 'pine', 'ice_block2', 'snowman_green', 'pine', 'stump_snow', 'snowman_blue', 'pine'],
     floor: ['ice0', 'ice1'], sky: [0x6fb6f0, 0xeaf7ff],
+  },
+  stadium: {
+    center: 'well',
+    right: ['lamp', 'roundtree', 'flower_red', 'ship_blue', 'lamp', 'bigtree', 'hedge', 'ship_red', 'lamp'],
+    left: ['lamp', 'bigtree2', 'flower_yellow', 'ship_red', 'lamp', 'roundtree', 'hedge2', 'ship_blue', 'lamp'],
+    floor: ['grass0', 'grass1'], fence: 'fence_white', sky: [0x3a96f4, 0xd2f0ff],
   },
 };

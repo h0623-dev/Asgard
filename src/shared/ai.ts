@@ -4,7 +4,7 @@
  */
 import { BOARDS, CHARACTERS, ITEMS, type TileType } from './data.ts';
 import {
-  areFoes, battleBase, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, teamPower,
+  areFoes, battleBase, itemBlockReason, leaderFoe, moveDir, pickBlockReason, skillBlockReason, teamPower,
   type Action, type AnyState, type GameState, type Pick,
 } from './rules.ts';
 
@@ -69,9 +69,17 @@ function battlePick(s: GameState, seat: number): Pick {
   return { k: 'none' };
 }
 
+/** 둥근 판에서 from 칸에서 앞으로 몇 칸 가야 to 칸인지(칸 번호가 길 순서) */
+function ringGap(n: number, from: number, to: number): number {
+  return (((to - from) % n) + n) % n;
+}
+
 export function botAction(s: GameState, seat: number): Action {
   const p = s.players[seat];
   const b = BOARDS[s.board];
+  const ring = !!b.ring;
+  /** 앞으로 갈 길이 넉넉한지(골이 가까우면 이동 카드·기술을 아낀다. 둥근 판은 늘 넉넉) */
+  const longWay = (n: number) => ring || b.dist[p.tile] > n;
 
   if (s.phase === 'battle' && s.battle) return { t: 'battle', pick: battlePick(s, seat) };
 
@@ -86,7 +94,7 @@ export function botAction(s: GameState, seat: number): Action {
     const odds = battleOdds(s, seat, foe.seat);
     const safe = p.hp > teamPower(foe) * 1.5;
     // 앞선 상대일수록 덤빌 가치가 크다
-    const ahead = b.dist[foe.tile] <= b.dist[p.tile] + 2;
+    const ahead = ring || b.dist[foe.tile] <= b.dist[p.tile] + 2;
     return { t: 'challenge', fight: odds >= 0.6 && safe && (ahead || odds >= 0.75) };
   }
 
@@ -101,10 +109,14 @@ export function botAction(s: GameState, seat: number): Action {
     if (pick('turtle') && leadGap >= 0 && lead !== null && s.players[lead].luck !== 'lo') return { t: 'item', slot: pick('turtle')!.slot };
     if (pick('owl') && p.hp <= p.maxHp * 0.4) return { t: 'item', slot: pick('owl')!.slot };
     if (pick('balloon')) {
-      const chasers = s.players.filter((o) => areFoes(s, seat, o.seat) && !o.out && !o.finished && b.dist[o.tile] > b.dist[p.tile] && b.dist[o.tile] - b.dist[p.tile] <= 6);
+      // 둥근 판: 그 상대가 자기 방향으로 몇 칸 가면 내 칸에 닿는지
+      const behind = (o: { seat: number; tile: number }) => (ring
+        ? (moveDir(s, o.seat) > 0 ? ringGap(b.tiles.length, o.tile, p.tile) : ringGap(b.tiles.length, p.tile, o.tile))
+        : b.dist[o.tile] - b.dist[p.tile]);
+      const chasers = s.players.filter((o) => areFoes(s, seat, o.seat) && !o.out && !o.finished && behind(o) > 0 && behind(o) <= 6);
       if (chasers.length) return { t: 'item', slot: pick('balloon')!.slot };
     }
-    if (pick('shoe') && b.dist[p.tile] > 4) return { t: 'item', slot: pick('shoe')!.slot };
+    if (pick('shoe') && longWay(4)) return { t: 'item', slot: pick('shoe')!.slot };
   }
   if (!s.usedSkill) {
     for (const [idx, m] of p.team.entries()) {
@@ -113,7 +125,7 @@ export function botAction(s: GameState, seat: number): Action {
       // 전투 기술이 있는 팀은 게이지를 아낀다
       const saver = p.team.some((o) => CHARACTERS[o.id].skill.when === 'battle');
       if ((m.id === 'uni' || m.id === 'sue') && p.hp <= p.maxHp - 8) return { t: 'skill', idx };
-      if ((m.id === 'bazzi' || m.id === 'mos') && b.dist[p.tile] > 5 && (!saver || p.gauge >= sk.cost + 50)) return { t: 'skill', idx };
+      if ((m.id === 'bazzi' || m.id === 'mos') && longWay(5) && (!saver || p.gauge >= sk.cost + 50)) return { t: 'skill', idx };
     }
   }
   return { t: 'roll' };

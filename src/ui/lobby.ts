@@ -8,7 +8,7 @@ import {
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
 import {
-  BOARDS, BOARD_IDS, CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, MODES, MODE_IDS, POSITIONS, SIDE_NAMES, TILE_NAMES,
+  BOARDS, CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, MODES, MODE_IDS, POSITIONS, SIDE_NAMES, TILE_NAMES, boardFits, boardsFor,
   charStats, isBoardId, isModeId, levelGain, type CharId, type ModeId, type TileType,
 } from '../shared/data.ts';
 import {
@@ -78,7 +78,15 @@ function loadPrefs(): { mode: ModeId; board: BoardPick } {
 }
 
 const boardName = (b: BoardPick) => (b === 'random' ? '무작위' : BOARDS[b].name);
-const boardDesc = (b: BoardPick) => (b === 'random' ? '여섯 판 가운데 하나를 무작위로 고릅니다' : BOARDS[b].desc);
+const boardDesc = (mode: ModeId, b: BoardPick) => (b === 'random' ? `${boardsFor(mode).length}개 판 가운데 하나를 무작위로 고릅니다` : BOARDS[b].desc);
+/** 판 방식에서 고를 수 있는 판들(하나뿐이면 무작위 없이 그 판만) */
+const boardChoices = (mode: ModeId): BoardPick[] => { const list = boardsFor(mode); return list.length > 1 ? ['random', ...list] : list; };
+/** 고른 판을 이 판 방식에 맞게: 맞지 않으면 무작위, 판이 하나뿐이면 그 판(1:1 대결은 경기장뿐) */
+const boardIn = (mode: ModeId, b: BoardPick): BoardPick => {
+  if (b !== 'random' && boardFits(mode, b)) return b;
+  const list = boardsFor(mode);
+  return list.length === 1 ? list[0] : 'random';
+};
 
 type Tab = 'play' | 'plaza' | 'friends' | 'rank' | 'chars' | 'summon' | 'info';
 const TABS: [Tab, string][] = [['play', '대전'], ['plaza', '광장'], ['friends', '친구'], ['rank', '랭킹'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
@@ -89,13 +97,13 @@ const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', q
 const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, watch: 4, off: 5 };
 /** 사람 보기에 쓰는 것(접속자 목록 또는 채팅 줄에서) */
 type Person = { uid: string; name: string } & Partial<OnlineUser>;
-const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal'];
+const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal', 'flag'];
 const pct = (r: number) => `${(r * 100).toFixed(r * 100 < 10 ? 1 : 0)}%`;
 const two = (n: number) => String(n).padStart(2, '0');
 /** 12/16 21:05 */
 const when = (at: number) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-/** 한 판의 결과 글: 개인전 'N등', 팀전 '승리'·'패배', 도중에 나갔으면 '나감' */
-const placeText = (r: MatchRecord) => (r.left ? '나감' : MODES[r.mode].sideSize > 1 ? (r.place === 1 ? '승리' : '패배') : `${r.place}등`);
+/** 한 판의 결과 글: 개인전 'N등', 팀전·1:1 대결 '승리'·'패배', 도중에 나갔으면 '나감' */
+const placeText = (r: MatchRecord) => (r.left ? '나감' : MODES[r.mode].versus ? (r.place === 1 ? '승리' : '패배') : `${r.place}등`);
 
 export class Lobby {
   private readonly root: HTMLElement;
@@ -350,7 +358,7 @@ export class Lobby {
       const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
       retry.addEventListener('click', () => this.host.reconnect());
       const practice = el('button', { type: 'button', class: 'btn primary big' }, '오프라인 연습', el('small', {}, `${mode.name} · AI ${ais}명과 · 보상 없음`));
-      practice.addEventListener('click', () => this.host.practice(this.mode, this.board));
+      practice.addEventListener('click', () => this.host.practice(this.mode, boardIn(this.mode, this.board)));
       box.append(el('section', { class: 'card' },
         el('p', { class: 'notice' }, st.net === 'connecting' ? '서버에 연결하는 중…' : '서버에 연결할 수 없습니다. 온라인 대전은 연결된 뒤에 할 수 있습니다.'),
         el('div', { class: 'row' }, retry)), this.modeCard(), this.boardCard('연습할 판'), practice);
@@ -376,15 +384,15 @@ export class Lobby {
         if (this.roomCode.length !== 4) { toast('방 코드 4글자를 넣어 주세요'); return; }
         this.host.send({ t: 'joinRoom', code: this.roomCode });
       });
-      const practice = el('button', { type: 'button', class: 'btn big' }, `연습 · ${boardName(this.board)}`, el('small', {}, `${mode.name} · AI ${ais}명과 바로 시작 · 보상 절반`));
-      practice.addEventListener('click', () => this.host.practice(this.mode, this.board));
+      const practice = el('button', { type: 'button', class: 'btn big' }, `연습 · ${boardName(boardIn(this.mode, this.board))}`, el('small', {}, `${mode.name} · AI ${ais}명과 바로 시작 · 보상 절반`));
+      practice.addEventListener('click', () => this.host.practice(this.mode, boardIn(this.mode, this.board)));
       box.append(this.modeCard(), quick,
         el('section', { class: 'card' }, el('h3', {}, '친선전 · 친구와 방에서'), el('div', { class: 'row' }, create, el('div', { class: 'grow' }), code, join),
           el('p', { class: 'muted' }, '방에서 하는 판은 랭크 점수가 바뀌지 않아요')),
         this.boardCard('연습할 판'), practice);
     }
     box.append(el('section', { class: 'card' }, el('h3', {}, '보상'),
-      el('p', { class: 'muted' }, `개인전 순위별 코인 ${PLACE_COINS.join(' / ')} · 팀전 이긴 편 ${TEAM_COINS.win} / 진 편 ${TEAM_COINS.lose}`),
+      el('p', { class: 'muted' }, `개인전 순위별 코인 ${PLACE_COINS.join(' / ')} · 팀전·1:1 대결 이긴 쪽 ${TEAM_COINS.win} / 진 쪽 ${TEAM_COINS.lose}`),
       el('p', { class: 'muted' }, `전투에서 이길 때마다 +${WIN_COINS} · 상대 팀을 탈락시키면 +${KO_COINS} · 연습은 절반`),
       el('p', { class: 'muted' }, '랭크전은 순위에 따라 랭크 점수도 오르내립니다(랭킹 탭)')));
     return box;
@@ -419,10 +427,11 @@ export class Lobby {
     return el('section', { class: 'card' }, el('h3', {}, '판 방식'), row, el('p', { class: 'muted' }, MODES[current].desc));
   }
 
-  /** 판(지도) 고르기. onPick 이 있으면 방장이 방의 판을 바꾼다 */
-  private boardCard(title: string, current: BoardPick = this.board, onPick?: (b: BoardPick) => void): HTMLElement {
+  /** 판(지도) 고르기: 판 방식에 맞는 판만. onPick 이 있으면 방장이 방의 판을 바꾼다 */
+  private boardCard(title: string, mode: ModeId = this.mode, pick: BoardPick = this.board, onPick?: (b: BoardPick) => void): HTMLElement {
     const grid = el('div', { class: 'board-grid' });
-    for (const id of ['random', ...BOARD_IDS] as BoardPick[]) {
+    const current = boardIn(mode, pick);
+    for (const id of boardChoices(mode)) {
       const b = el('button', { type: 'button', class: `board-pick b-${id}${id === current ? ' on' : ''}` }, el('b', {}, boardName(id)));
       b.addEventListener('click', () => {
         if (onPick) { onPick(id); return; }
@@ -432,7 +441,7 @@ export class Lobby {
       });
       grid.append(b);
     }
-    return el('section', { class: 'card' }, el('h3', {}, title), grid, el('p', { class: 'muted' }, boardDesc(current)));
+    return el('section', { class: 'card' }, el('h3', {}, title), grid, el('p', { class: 'muted' }, boardDesc(mode, current)));
   }
 
   private queueText(): string {
@@ -496,7 +505,7 @@ export class Lobby {
     const card = el('section', { class: 'card room' },
       el('p', { class: 'muted' }, '방 코드를 알려 주거나 친구·광장의 사람을 불러 보세요'),
       el('div', { class: 'room-code' }, room.code),
-      el('p', { class: 'room-rule' }, `${mode.name} · ${boardName(room.board)}`), list, actions,
+      el('p', { class: 'room-rule' }, `${mode.name} · ${boardName(boardIn(room.mode, room.board))}`), list, actions,
       room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'),
       el('div', { class: 'row' }, el('div', { class: 'grow' }), callFriend, invite));
     this.roomBox.setEnabled(true);
@@ -505,7 +514,7 @@ export class Lobby {
     // 방장: 판 방식과 판을 바꿀 수 있다
     return el('div', { class: 'room-box' }, card, chat,
       this.modeCard(room.mode, (m) => this.host.send({ t: 'roomSet', mode: m })),
-      this.boardCard('판', room.board, (b) => this.host.send({ t: 'roomSet', board: b })));
+      this.boardCard('판', room.mode, room.board, (b) => this.host.send({ t: 'roomSet', board: b })));
   }
 
   private teamCard(): HTMLElement {
@@ -803,7 +812,7 @@ export class Lobby {
           el('small', {}, r.games ? `이번 시즌 ${r.games}판 · 1등·승리 ${r.wins}번 · 최고 ${r.best}점` : '이번 시즌 랭크전을 아직 하지 않았어요'),
           el('small', {}, next ? `${next.name}까지 ${next.min - r.points}점` : '가장 높은 등급이에요!'))),
       tiers,
-      el('p', { class: 'muted' }, `랭크전(빠른 대전)만 점수가 바뀝니다. 개인전 1~4등 ${RANK_PLACE.map(signed).join(' / ')} · 팀전 이김 ${signed(RANK_TEAM.win)} / 짐 ${signed(RANK_TEAM.lose)}`),
+      el('p', { class: 'muted' }, `랭크전(빠른 대전)만 점수가 바뀝니다. 개인전 1~4등 ${RANK_PLACE.map(signed).join(' / ')} · 팀전·1:1 대결 이김 ${signed(RANK_TEAM.win)} / 짐 ${signed(RANK_TEAM.lose)}`),
       el('p', { class: 'muted' }, 'AI 하고만 한 판은 절반만 바뀌고, 도중에 나가면 꼴찌로 기록됩니다. 친선전(방)과 연습은 점수가 그대로예요.'),
       el('p', { class: 'muted' }, `시즌은 매달 1일 0시(한국 시간)에 바뀝니다. 지난 시즌 등급만큼 코인을 받고, 새 시즌 점수는 ${RANK_START}점 쪽으로 절반 돌아갑니다.`)));
 
@@ -832,7 +841,7 @@ export class Lobby {
       const ms = p?.stats.modes[id];
       const g = ms?.games ?? 0;
       modes.append(el('div', {}, el('b', {}, MODES[id].name), el('span', {}, `${g}판`),
-        el('small', {}, `${MODES[id].sideSize > 1 ? '승리' : '1등'} ${ms?.wins ?? 0}번${g ? ` · ${Math.round(((ms?.wins ?? 0) / g) * 100)}%` : ''}`)));
+        el('small', {}, `${MODES[id].versus ? '승리' : '1등'} ${ms?.wins ?? 0}번${g ? ` · ${Math.round(((ms?.wins ?? 0) / g) * 100)}%` : ''}`)));
     }
     box.append(el('section', { class: 'card' }, el('h3', {}, '내 전적'),
       el('p', {}, `모두 ${p?.stats.games ?? 0}판 · 1등·승리 ${p?.stats.firsts ?? 0}번`), modes,
