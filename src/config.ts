@@ -68,3 +68,20 @@ export function serverUrl(): string {
   const secure = location.protocol === 'https:';
   return `${secure ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8787/ws`;
 }
+
+/**
+ * 개인정보처리방침 주소(Play 정책상 앱 안에서도 열 수 있어야 한다).
+ * 게임 서버(deploy/, Caddy)가 같은 도메인의 /privacy 로 보여 주므로 wss://도메인/ws 면 https://도메인/privacy.
+ * 다른 곳에 올렸다면 VITE_PRIVACY_URL 로 정한다. 개발 서버(ws://)에서는 없음
+ */
+export function privacyUrl(): string | null {
+  const env = import.meta.env.VITE_PRIVACY_URL as string | undefined;
+  if (env) return env;
+  const ws = serverUrl();
+  if (!ws.startsWith('wss://')) return null;
+  try {
+    return new URL('/privacy', ws.replace(/^wss:/, 'https:')).href;
+  } catch {
+    return null;
+  }
+}

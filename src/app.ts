@@ -170,6 +170,19 @@ export class App implements LobbyHost, MatchHost {
         if (!fromLocal) this.setProfile(m.profile);
         this.match?.onResult(m);
         break;
+      case 'deleted':
+        // 서버에서 지웠다: 기기의 열쇠와 프로필도 지우고, 바로 새 계정을 만들지 않게 연결을 멈춘다
+        storage.remove(STORAGE_KEYS.token);
+        storage.remove(STORAGE_KEYS.profile);
+        this.state.profile = null;
+        this.kicked = true;
+        this.conn.stop();
+        this.lobby.render();
+        showModal('계정을 지웠습니다', '서버와 이 기기에서 내 정보를 모두 지웠습니다. 다시 접속하면 새 손님 계정으로 시작합니다.', [
+          { label: '닫기', back: true },
+          { label: '새로 시작', primary: true, onClick: () => this.reconnect() },
+        ]);
+        break;
       case 'left':
         if (this.match) this.endMatch();
         else { this.state.room = null; this.state.queue = null; this.lobby.render(); }

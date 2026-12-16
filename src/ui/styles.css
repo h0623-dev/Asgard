@@ -48,6 +48,8 @@ p { margin: 6px 0; font-size: 13px; line-height: 1.5; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .btn.danger { background: #4a1f22; border-color: var(--danger); color: #ffb1ad; }
 .btn.ghost { background: transparent; }
+a.btn { color: inherit; text-decoration: none; }
+.account-row { margin-top: 10px; }
 .btn.small { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
 .btn.big { width: 100%; padding: 14px; font-size: 17px; border-radius: 14px; }
 .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }

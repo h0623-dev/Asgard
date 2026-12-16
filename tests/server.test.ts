@@ -209,6 +209,39 @@ describe('game server', () => {
   }, 15000);
 });
 
+describe('account deletion', () => {
+  it('deletes the profile so the old token no longer finds it', async () => {
+    const a = new Client();
+    const w = await a.hello();
+    a.send({ t: 'rename', name: '지울계정' });
+    await a.wait('profile');
+    a.send({ t: 'deleteAccount' });
+    await a.wait('deleted');
+    a.send({ t: 'quick' });
+    expect((await a.wait('error')).message).toContain('hello');
+    a.close();
+    const b = new Client();
+    const again = await b.hello(w.token);
+    expect(again.profile.id).not.toBe(w.profile.id);
+    expect(again.token).not.toBe(w.token);
+    b.close();
+  });
+
+  it('refuses while a match is running', async () => {
+    const a = new Client();
+    await a.hello();
+    a.send({ t: 'practice' });
+    await a.wait('start');
+    a.send({ t: 'deleteAccount' });
+    expect((await a.wait('error')).message).toContain('판이 끝난 뒤');
+    a.send({ t: 'leave' });
+    await a.wait('left');
+    a.send({ t: 'deleteAccount' });
+    await a.wait('deleted');
+    a.close();
+  });
+});
+
 describe('sqlite store', () => {
   it('saves and loads profiles by token and id', () => {
     const st = new SqliteStore(':memory:');
@@ -217,6 +250,21 @@ describe('sqlite store', () => {
     st.save({ ...p, coins: 999 });
     expect(st.byId(p.id)?.coins).toBe(999);
     expect(st.byToken('nope')).toBeNull();
+    st.close();
+  });
+
+  it('deletes accounts and purges ones unused since a cutoff', () => {
+    const st = new SqliteStore(':memory:');
+    const [t1, a] = st.create(1000);
+    const [, b] = st.create(1000);
+    const [, c] = st.create(1000);
+    st.touch(b.id, 5000);
+    st.delete(c.id);
+    expect(st.byId(c.id)).toBeNull();
+    expect(st.purge(3000)).toBe(1);
+    expect(st.byToken(t1)).toBeNull();
+    expect(st.byId(a.id)).toBeNull();
+    expect(st.byId(b.id)?.id).toBe(b.id);
     st.close();
   });
 

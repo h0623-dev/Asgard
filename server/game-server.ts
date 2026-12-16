@@ -203,6 +203,7 @@ export class GameServer {
       case 'leave': this.leave(s); return;
       case 'act': this.humanAct(s, msg.a); return;
       case 'emote': this.emote(s, msg.id); return;
+      case 'deleteAccount': this.deleteAccount(s); return;
       default: return;
     }
   }
@@ -212,7 +213,8 @@ export class GameServer {
     if (s.profile) return;
     let token = typeof msg.token === 'string' && msg.token.length < 100 ? msg.token : '';
     let profile = token ? this.store.byToken(token) : null;
-    if (!profile) [token, profile] = this.store.create(Date.now());
+    if (profile) this.store.touch(profile.id, Date.now());
+    else [token, profile] = this.store.create(Date.now());
     // 같은 계정의 예전 연결은 끊는다
     for (const o of this.sessions) {
       if (o !== s && o.profile?.id === profile.id) {
@@ -225,6 +227,19 @@ export class GameServer {
     this.send(s, { t: 'welcome', token, profile });
     const m = this.active.get(profile.id);
     if (m && !m.ended) this.resume(s, m);
+  }
+
+  /** 이용자가 앱에서 계정을 지운다. 판 도중이면 끝난 뒤에 */
+  private deleteAccount(s: Session): void {
+    const id = s.profile!.id;
+    const m = this.active.get(id);
+    if ((m && !m.ended) || (s.match && !s.match.ended)) { this.send(s, { t: 'error', message: '판이 끝난 뒤에 지울 수 있습니다' }); return; }
+    this.leaveQueue(s);
+    this.leaveRoom(s);
+    this.store.delete(id);
+    s.profile = null;
+    this.log('account deleted');
+    this.send(s, { t: 'deleted' });
   }
 
   private applyProfile(s: Session, r: ProfileResult): void {

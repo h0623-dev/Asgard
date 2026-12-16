@@ -4,6 +4,7 @@
  * 환경 변수
  *   PORT      기본 8787
  *   DB_FILE   기본 ./data/game.db (SQLite 파일)
+ *   INACTIVE_DAYS  기본 365. 이 기간 동안 접속하지 않은 손님 계정은 지운다(개인정보처리방침과 맞춤)
  *
  * GET /health 로 상태를 확인할 수 있다. 게임은 같은 주소의 WebSocket(/ws)으로 접속한다.
  */
@@ -28,6 +29,17 @@ const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 4096 })
 game.attach(wss);
 http.listen(port, () => console.log(`game server on :${port} (ws path /ws)`));
 
-const shutdown = () => { game.close(); wss.close(); http.close(); store.close(); process.exit(0); };
+// 오래 쓰지 않은 계정 정리: 켤 때와 하루에 한 번
+const DAY = 24 * 60 * 60 * 1000;
+const inactiveDays = Number(process.env.INACTIVE_DAYS ?? 365);
+const purge = () => {
+  if (!(inactiveDays > 0)) return;
+  const n = store.purge(Date.now() - inactiveDays * DAY);
+  if (n) console.log(new Date().toISOString(), `purged ${n} accounts unused for ${inactiveDays} days`);
+};
+purge();
+const purgeTimer = setInterval(purge, DAY);
+
+const shutdown = () => { clearInterval(purgeTimer); game.close(); wss.close(); http.close(); store.close(); process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

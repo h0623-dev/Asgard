@@ -3,7 +3,7 @@
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
 import {
-  CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, GAME_VERSION, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, serverUrl,
+  CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, GAME_VERSION, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, privacyUrl, serverUrl,
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
 import { CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, POSITIONS, TILE_NAMES, charStats, levelGain, type CharId, type TileType } from '../shared/data.ts';
@@ -317,6 +317,12 @@ export class Lobby {
     const p = this.p;
     const rename = el('button', { type: 'button', class: 'btn small' }, '이름 바꾸기');
     rename.addEventListener('click', () => this.rename());
+    const remove = el('button', { type: 'button', class: 'btn small danger' }, '계정 지우기');
+    remove.addEventListener('click', () => this.deleteAccount());
+    const privacy = privacyUrl();
+    const privacyLink = privacy
+      ? el('a', { class: 'btn small', href: privacy, target: '_blank', rel: 'noopener' }, '개인정보처리방침')
+      : el('span', { class: 'muted' }, '개인정보처리방침은 출시 빌드에서 열립니다');
     const tiles = el('div', { class: 'legend' });
     for (const t of TILE_ORDER) tiles.append(el('div', { class: 'legend-row' }, el('span', { class: `tile-chip t-${t}`, style: `--t:${hex(TILE_LOOK[t].color)}` }, TILE_LOOK[t].glyph === '골' ? '' : TILE_LOOK[t].glyph), el('b', {}, TILE_NAMES[t]), el('span', {}, TILE_HELP[t])));
     const items = el('div', { class: 'legend' });
@@ -324,7 +330,8 @@ export class Lobby {
     return el('div', { class: 'tab-info' },
       el('section', { class: 'card' }, el('div', { class: 'row' }, el('h3', {}, '내 정보'), el('div', { class: 'grow' }), rename),
         el('p', {}, `${p?.name ?? '손님'} · ${p?.stats.games ?? 0}판 · 1등 ${p?.stats.firsts ?? 0}번`),
-        el('p', { class: 'muted' }, '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 앱을 지우면 다시 찾을 수 없습니다.')),
+        el('p', { class: 'muted' }, '손님 계정입니다. 기록은 이 기기에 저장된 열쇠로 서버에 보관됩니다. 앱을 지우면 다시 찾을 수 없고, 1년 동안 접속하지 않으면 서버에서 지워집니다.'),
+        el('div', { class: 'row account-row' }, privacyLink, el('div', { class: 'grow' }), remove)),
       el('section', { class: 'card' }, el('h3', {}, '소리'), soundToggles(),
         el('p', { class: 'muted' }, '배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.')),
       el('section', { class: 'card' }, el('h3', {}, '게임 방법'), el('ol', { class: 'howto' }, ...HOW_TO_PLAY.map((t) => el('li', {}, t)))),
@@ -334,6 +341,16 @@ export class Lobby {
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
         el('p', { class: 'muted' }, `버전 ${GAME_VERSION} · 서버 ${serverUrl()}`)));
+  }
+
+  /** 계정 지우기(서버의 프로필 삭제). 되돌릴 수 없어 한 번 더 묻는다 */
+  private deleteAccount(): void {
+    if (!this.online || !this.p) { toast('서버에 연결된 뒤에 지울 수 있습니다'); return; }
+    showModal('계정을 지울까요?',
+      `'${this.p.name}' 계정의 닉네임, 캐릭터, 코인, 전적이 서버에서 바로 지워지고 되돌릴 수 없습니다.`, [
+        { label: '취소', primary: true, back: true },
+        { label: '지우기', danger: true, onClick: () => { this.host.send({ t: 'deleteAccount' }); } },
+      ]);
   }
 
   private rename(): void {

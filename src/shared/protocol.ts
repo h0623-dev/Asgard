@@ -27,7 +27,9 @@ export type ClientMsg =
   | { t: 'startRoom' }
   | { t: 'leave' }
   | { t: 'act'; a: Action }
-  | { t: 'emote'; id: EmoteId };
+  | { t: 'emote'; id: EmoteId }
+  /** 내 계정(손님 프로필)을 서버에서 지운다. 판 도중에는 안 됨 */
+  | { t: 'deleteAccount' };
 
 export type ServerMsg =
   | { t: 'welcome'; token: string; profile: Profile }
@@ -40,7 +42,9 @@ export type ServerMsg =
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }
   | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile }
-  | { t: 'left' };
+  | { t: 'left' }
+  /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */
+  | { t: 'deleted' };
 
 /** 행동 제한 시간(초) */
 export const TURN_SECONDS = 15;
