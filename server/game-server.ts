@@ -9,7 +9,7 @@
  * - 판 진행: 모든 주사위·규칙은 서버가 처리, 행동 제한 시간이 지나면 봇이 대신 둔다
  *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
- * - Google Play 게임즈 로그인(google.ts): 손님 계정을 Google 에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
+ * - Google 로그인(google.ts): 손님 계정을 Google 계정에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket, WebSocketServer } from 'ws';
@@ -40,7 +40,7 @@ export interface ServerOptions {
   /** 봇이 생각하는 척하는 시간(ms) */
   botThinkMs?: number;
   log?: (msg: string) => void;
-  /** Google Play 게임즈 로그인 확인(google.ts). 없으면 Google 로그인을 받지 않는다 */
+  /** Google 로그인 확인(google.ts). 없으면 Google 로그인을 받지 않는다 */
   google?: GoogleVerifier | null;
 }
 
@@ -259,7 +259,7 @@ export class GameServer {
       case 'emote': this.emote(s, msg.id); return;
       case 'deleteAccount': this.deleteAccount(s); return;
       case 'google':
-        this.google(s, msg.code, msg.auto === true).catch((err) => {
+        this.google(s, msg.idToken, msg.auto === true).catch((err) => {
           s.googleBusy = false;
           this.log(`google error: ${(err as Error).message ?? err}`);
           this.send(s, { t: 'google', state: 'failed', message: 'Google 로그인을 확인하지 못했습니다. 잠시 뒤에 다시 해 주세요' });
@@ -303,25 +303,25 @@ export class GameServer {
     if (m && !m.ended) this.resume(s, m);
   }
 
-  // ── Google Play 게임즈 로그인 ──
+  // ── Google 로그인 ──
   /**
-   * 앱이 보낸 인증 코드를 Google 에 확인한다.
+   * 앱이 보낸 Google ID 토큰을 확인한다.
    * - 그 Google 계정을 쓰는 기록이 없으면: 지금 계정에 연결
    * - 지금 계정이 이미 그 Google 계정이면: 연결됨
    * - 다른 기록에 연결되어 있으면: 이 연결이 방금 만든 빈 손님 계정이면 묻지 않고 그 기록으로 바꾸고(앱을 다시 설치한 경우),
    *   아니면 그 기록을 보여 주고 바꿀지 묻는다(googleSwitch)
    */
-  private async google(s: Session, code: unknown, auto: boolean): Promise<void> {
+  private async google(s: Session, idToken: unknown, auto: boolean): Promise<void> {
     const fail = (message: string) => this.send(s, { t: 'google', state: 'failed', message });
     if (!this.verifyGoogle) { fail('아직 Google 로그인을 쓸 수 없습니다'); return; }
-    if (typeof code !== 'string' || !code || code.length > 512) { fail('잘못된 로그인 정보입니다'); return; }
+    if (typeof idToken !== 'string' || !idToken || idToken.length > 4000) { fail('잘못된 로그인 정보입니다'); return; }
     if (s.googleBusy) return;
     s.googleBusy = true;
-    let playerId: string | null;
-    try { playerId = await this.verifyGoogle(code); } finally { s.googleBusy = false; }
+    let sub: string | null;
+    try { sub = await this.verifyGoogle(idToken); } finally { s.googleBusy = false; }
     if (!this.sessions.has(s) || !s.profile) return; // 확인하는 동안 연결이 끊겼다
-    if (!playerId) { fail('Google 로그인을 확인하지 못했습니다'); return; }
-    const key = googleKey(playerId);
+    if (!sub) { fail('Google 로그인을 확인하지 못했습니다'); return; }
+    const key = googleKey(sub);
     const owner = this.store.byGoogle(key);
     const me = s.profile;
     if (owner?.id === me.id) { this.send(s, { t: 'google', state: 'linked' }); return; }

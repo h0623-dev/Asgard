@@ -52,6 +52,12 @@ a.btn { color: inherit; text-decoration: none; }
 .account-row { margin-top: 10px; }
 .account-kind { display: inline-block; margin: 2px 0 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; }
 .account-kind.linked { background: rgba(72, 199, 116, .16); color: #8be3a8; border: 1px solid rgba(72, 199, 116, .45); }
+/* Google 로그인 버튼: Google Identity 브랜드 가이드(어두운 테마)대로. 색·크기·마크를 바꾸지 않는다 */
+.gsi-button { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 20px; border: 1px solid #8E918F; background: #131314; color: #E3E3E3; font: 500 14px/20px Roboto, 'Noto Sans KR', system-ui, sans-serif; letter-spacing: .25px; cursor: pointer; }
+.gsi-button:disabled { opacity: .6; cursor: default; }
+.gsi-button:not(:disabled):active { background: #2a2a2c; }
+.gsi-mark { display: inline-flex; width: 20px; height: 20px; }
+.gsi-text { white-space: nowrap; }
 .record-card { padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .06); }
 .btn.small { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
 .btn.big { width: 100%; padding: 14px; font-size: 17px; border-radius: 14px; }

@@ -1,7 +1,7 @@
 /**
  * 프로필 저장소. 손님 계정: 기기가 처음 접속하면 서버가 토큰을 발급하고, 토큰의 해시로 프로필을 찾는다.
- * Google Play 게임즈에 연결한 계정은 플레이어 ID의 해시(googleKey)로도 찾는다 → 다른 기기·다시 설치한 앱에서
- * Google 로 로그인하면 그 기기용 토큰을 하나 더 발급한다(addToken). 토큰도 플레이어 ID도 원래 값은 저장하지 않는다.
+ * Google 계정에 연결한 계정은 Google 계정 번호(sub)의 해시(googleKey)로도 찾는다 → 다른 기기·다시 설치한 앱에서
+ * Google 로 로그인하면 그 기기용 토큰을 하나 더 발급한다(addToken). 토큰도 Google 계정 번호도 원래 값은 저장하지 않는다.
  * 실서비스는 SQLite 파일(node:sqlite) 하나로 시작한다. 이용자가 많아지면 이 인터페이스만 바꿔 DB를 옮긴다.
  */
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,7 +17,7 @@ export interface ProfileStore {
   create(now: number): [string, Profile];
   /** 이 계정에 쓸 토큰을 하나 더 만든다(Google 로 다른 기기에서 로그인). 한 계정의 추가 토큰은 MAX_TOKENS 개까지 */
   addToken(id: string, now: number): string;
-  /** Google Play 게임즈 연결: googleKey(플레이어 ID) 로 계정 찾기 */
+  /** Google 연결: googleKey(Google 계정 번호) 로 계정 찾기 */
   byGoogle(key: string): Profile | null;
   /** 이 계정이 Google 에 연결되어 있나 */
   googleLinked(id: string): boolean;
@@ -36,8 +36,8 @@ export interface ProfileStore {
 export const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 export const newToken = () => randomBytes(24).toString('base64url');
 const newId = () => randomBytes(9).toString('base64url');
-/** Google Play 게임즈 플레이어 ID → 저장하는 값(해시). 원래 ID 는 저장하지 않는다 */
-export const googleKey = (playerId: string) => createHash('sha256').update(`pgs:${playerId}`).digest('hex');
+/** Google 계정 번호(ID 토큰의 sub) → 저장하는 값(해시). 원래 번호는 저장하지 않는다 */
+export const googleKey = (sub: string) => createHash('sha256').update(`google:${sub}`).digest('hex');
 /** 한 계정에 Google 로그인으로 더 만든 토큰을 몇 개까지 둘지(오래된 것부터 지움) */
 export const MAX_TOKENS = 5;
 export const guestName = () => `손님${1000 + (randomBytes(2).readUInt16BE(0) % 9000)}`;

@@ -1,6 +1,6 @@
 /**
  * 저장소 추상화. 지금은 localStorage(안드로이드 WebView에서도 유지됨)를 쓰고,
- * 클라우드 저장/구글 Play 게임즈 저장이 필요해지면 이 파일만 교체한다.
+ * 클라우드 저장이 필요해지면 이 파일만 교체한다.
  */
 export interface SaveStorage {
   load(key: string): string | null;

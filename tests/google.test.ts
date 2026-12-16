@@ -5,13 +5,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
-import { playGamesConfig, playGamesVerifier, type GoogleVerifier } from '../server/google.ts';
+import { GOOGLE_CERTS_URL, googleClientId, googleVerifier, type GoogleVerifier } from '../server/google.ts';
 import { MAX_TOKENS, MemoryStore, SqliteStore, googleKey, hashToken, type ProfileStore } from '../server/store.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
 
-/** 가짜 Google: code-<이름> → player-<이름>, bad → 확인 실패, boom → 오류 */
+/** 가짜 Google 확인: 토큰 code-<이름> → 계정 player-<이름>, bad → 확인 실패, boom → 오류 */
 const fakeGoogle: GoogleVerifier = async (code) => {
   if (code === 'boom') throw new Error('network down');
   const m = /^code-(\w+)$/.exec(code);
@@ -59,7 +60,7 @@ async function serve(store: ProfileStore, google: GoogleVerifier | null): Promis
   return { url: `ws://127.0.0.1:${(http.address() as AddressInfo).port}/ws`, close: () => { game.close(); http.close(); } };
 }
 
-describe('Google Play Games sign-in', () => {
+describe('Google sign-in', () => {
   const store = new MemoryStore();
   let srv: { url: string; close: () => void };
   beforeAll(async () => { srv = await serve(store, fakeGoogle); });
@@ -71,7 +72,7 @@ describe('Google Play Games sign-in', () => {
     expect(wa.google).toBe(false);
     a.send({ t: 'rename', name: '구글러' });
     await a.wait('profile');
-    a.send({ t: 'google', code: 'code-A' });
+    a.send({ t: 'google', idToken: 'code-A' });
     expect((await a.wait('google')).state).toBe('linked');
     a.close();
 
@@ -79,7 +80,7 @@ describe('Google Play Games sign-in', () => {
     const b = new Client(srv.url);
     const fresh = await b.hello();
     expect(fresh.profile.id).not.toBe(wa.profile.id);
-    b.send({ t: 'google', code: 'code-A', auto: true });
+    b.send({ t: 'google', idToken: 'code-A', auto: true });
     const back = await b.wait('welcome');
     expect(back.profile.id).toBe(wa.profile.id);
     expect(back.profile.name).toBe('구글러');
@@ -99,7 +100,7 @@ describe('Google Play Games sign-in', () => {
     const wc = await c.hello();
     c.send({ t: 'rename', name: '본계정' });
     await c.wait('profile');
-    c.send({ t: 'google', code: 'code-B' });
+    c.send({ t: 'google', idToken: 'code-B' });
     await c.wait('google', (m) => m.state === 'linked');
 
     // 이미 쓰던 손님 계정(새로 만든 것이 아님)
@@ -108,7 +109,7 @@ describe('Google Play Games sign-in', () => {
     d0.close();
     const d = new Client(srv.url);
     await d.hello(wd.token);
-    d.send({ t: 'google', code: 'code-B' });
+    d.send({ t: 'google', idToken: 'code-B' });
     const other = await d.wait('google', (m) => m.state === 'other');
     expect(other.state === 'other' && other.other.name).toBe('본계정');
     expect(d.msgs.some((m) => m.t === 'welcome')).toBe(false);
@@ -126,9 +127,9 @@ describe('Google Play Games sign-in', () => {
     // 다른 Google 계정(E)에 연결된 기록에서 바꾸면 그 기록은 남는다(E 로 다시 찾을 수 있다)
     const e = new Client(srv.url);
     const we = await e.hello();
-    e.send({ t: 'google', code: 'code-E' });
+    e.send({ t: 'google', idToken: 'code-E' });
     await e.wait('google', (m) => m.state === 'linked');
-    e.send({ t: 'google', code: 'code-B' });
+    e.send({ t: 'google', idToken: 'code-B' });
     await e.wait('google', (m) => m.state === 'other');
     e.send({ t: 'googleSwitch' });
     expect((await e.wait('welcome')).profile.id).toBe(wc.profile.id);
@@ -141,7 +142,7 @@ describe('Google Play Games sign-in', () => {
   it('does not switch during play and reports failures without changing anything', async () => {
     const owner = new Client(srv.url);
     await owner.hello();
-    owner.send({ t: 'google', code: 'code-P' });
+    owner.send({ t: 'google', idToken: 'code-P' });
     await owner.wait('google', (m) => m.state === 'linked');
     owner.close();
 
@@ -149,24 +150,24 @@ describe('Google Play Games sign-in', () => {
     const wf = await f.hello();
     f.send({ t: 'practice' });
     await f.wait('start');
-    f.send({ t: 'google', code: 'code-P', auto: true });
+    f.send({ t: 'google', idToken: 'code-P', auto: true });
     await f.wait('google', (m) => m.state === 'other'); // 판 도중이라 묻지 않고 바꾸지 않는다
     f.send({ t: 'googleSwitch' });
     expect((await f.wait('error')).message).toContain('대전이 끝난 뒤');
     f.send({ t: 'leave' });
     await f.wait('left');
 
-    f.send({ t: 'google', code: 'bad' });
+    f.send({ t: 'google', idToken: 'bad' });
     expect((await f.wait('google', (m) => m.state === 'failed')).state).toBe('failed');
-    f.send({ t: 'google', code: 'boom' });
+    f.send({ t: 'google', idToken: 'boom' });
     const boom = await f.wait('google', (m) => m.state === 'failed');
     expect(boom.state === 'failed' && boom.message).toContain('잠시 뒤');
-    f.send({ t: 'google', code: '' });
+    f.send({ t: 'google', idToken: '' });
     await f.wait('google', (m) => m.state === 'failed');
     // 이 계정을 X 에 연결한 뒤 다른 Google 계정(Y, 아직 아무 기록도 없음)으로는 연결을 바꾸지 않는다
-    f.send({ t: 'google', code: 'code-X' });
+    f.send({ t: 'google', idToken: 'code-X' });
     await f.wait('google', (m) => m.state === 'linked');
-    f.send({ t: 'google', code: 'code-Y' });
+    f.send({ t: 'google', idToken: 'code-Y' });
     const y = await f.wait('google', (m) => m.state === 'failed');
     expect(y.state === 'failed' && y.message).toContain('다른 Google 계정');
     expect(store.byGoogle(googleKey('player-X'))?.id).toBe(wf.profile.id);
@@ -177,7 +178,7 @@ describe('Google Play Games sign-in', () => {
   it('deleting the account removes the Google link too', async () => {
     const g = new Client(srv.url);
     const wg = await g.hello();
-    g.send({ t: 'google', code: 'code-G' });
+    g.send({ t: 'google', idToken: 'code-G' });
     await g.wait('google', (m) => m.state === 'linked');
     g.send({ t: 'deleteAccount' });
     await g.wait('deleted');
@@ -185,7 +186,7 @@ describe('Google Play Games sign-in', () => {
     expect(store.byGoogle(googleKey('player-G'))).toBeNull();
     const h = new Client(srv.url);
     const wh = await h.hello();
-    h.send({ t: 'google', code: 'code-G' });
+    h.send({ t: 'google', idToken: 'code-G' });
     await h.wait('google', (m) => m.state === 'linked');
     expect(wh.profile.id).not.toBe(wg.profile.id);
     h.close();
@@ -195,7 +196,7 @@ describe('Google Play Games sign-in', () => {
     const off = await serve(new MemoryStore(), null);
     const a = new Client(off.url);
     expect((await a.hello()).google).toBe(false);
-    a.send({ t: 'google', code: 'code-A' });
+    a.send({ t: 'google', idToken: 'code-A' });
     const r = await a.wait('google');
     expect(r.state === 'failed' && r.message).toContain('아직');
     a.close();
@@ -266,46 +267,73 @@ describe('store: Google keys and extra tokens', () => {
   });
 });
 
-describe('playGamesVerifier', () => {
-  const cfg = { appId: '123456789012', clientId: 'cid.apps.googleusercontent.com', clientSecret: 'shh' };
-  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-
-  it('needs all three settings', () => {
-    expect(playGamesConfig({})).toBeNull();
-    expect(playGamesConfig({ PLAY_GAMES_APP_ID: '123456789012', GOOGLE_OAUTH_CLIENT_ID: 'x' })).toBeNull();
-    expect(playGamesConfig({ PLAY_GAMES_APP_ID: 'abc', GOOGLE_OAUTH_CLIENT_ID: 'x', GOOGLE_OAUTH_CLIENT_SECRET: 'y' })).toBeNull();
-    expect(playGamesConfig({ PLAY_GAMES_APP_ID: ' 123456789012 ', GOOGLE_OAUTH_CLIENT_ID: 'x', GOOGLE_OAUTH_CLIENT_SECRET: 'y' })?.appId).toBe('123456789012');
-  });
-
-  it('exchanges the code, verifies it is for this game and returns the player id', async () => {
-    const calls: { url: string; init?: RequestInit }[] = [];
-    const fetchFake = (async (url: string | URL, init?: RequestInit) => {
-      calls.push({ url: String(url), init });
-      if (String(url).startsWith('https://oauth2.googleapis.com/token')) return json(200, { access_token: 'at-1', token_type: 'Bearer' });
-      return json(200, { kind: 'games#applicationVerifyResponse', player_id: 'g0123456789' });
+describe('googleVerifier (ID token)', () => {
+  const CLIENT = '1234-web.apps.googleusercontent.com';
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' };
+  const NOW = 1_800_000_000;
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  function token(claims: Record<string, unknown>, opts: { kid?: string; key?: typeof privateKey; alg?: string } = {}) {
+    const head = b64({ alg: opts.alg ?? 'RS256', kid: opts.kid ?? 'k1', typ: 'JWT' });
+    const body = b64({ iss: 'https://accounts.google.com', aud: CLIENT, sub: '109876543210', iat: NOW - 10, exp: NOW + 3600, email: 'x@example.com', name: '누군가', ...claims });
+    const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(opts.key ?? privateKey).toString('base64url');
+    return `${head}.${body}.${sig}`;
+  }
+  function certs() {
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=20000' } });
     }) as typeof fetch;
-    expect(await playGamesVerifier(cfg, fetchFake)('4/0AXcode')).toBe('g0123456789');
-    expect(calls).toHaveLength(2);
-    const form = new URLSearchParams(String(calls[0].init?.body));
-    expect(calls[0].init?.method).toBe('POST');
-    expect(form.get('code')).toBe('4/0AXcode');
-    expect(form.get('client_id')).toBe(cfg.clientId);
-    expect(form.get('client_secret')).toBe('shh');
-    expect(form.get('grant_type')).toBe('authorization_code');
-    expect(calls[1].url).toBe('https://games.googleapis.com/games/v1/applications/123456789012/verify');
-    expect((calls[1].init?.headers as Record<string, string>).authorization).toBe('Bearer at-1');
+    return { calls, fetchImpl };
+  }
+
+  it('reads the client id from the environment', () => {
+    expect(googleClientId({})).toBeNull();
+    expect(googleClientId({ GOOGLE_WEB_CLIENT_ID: 'nope' })).toBeNull();
+    expect(googleClientId({ GOOGLE_WEB_CLIENT_ID: ` ${CLIENT} ` })).toBe(CLIENT);
   });
 
-  it('returns null when Google refuses the code or the token is for another game', async () => {
-    const refuse = (async () => json(400, { error: 'invalid_grant' })) as typeof fetch;
-    expect(await playGamesVerifier(cfg, refuse)('x')).toBeNull();
-    const otherGame = (async (url: string | URL) => (String(url).includes('oauth2') ? json(200, { access_token: 'a' }) : json(403, { error: 'forbidden' }))) as typeof fetch;
-    expect(await playGamesVerifier(cfg, otherGame)('x')).toBeNull();
-    const weird = (async (url: string | URL) => (String(url).includes('oauth2') ? json(200, { access_token: 'a' }) : json(200, { player_id: '../../x' }))) as typeof fetch;
-    expect(await playGamesVerifier(cfg, weird)('x')).toBeNull();
-    let called = false;
-    const never = (async () => { called = true; return json(200, {}); }) as typeof fetch;
-    expect(await playGamesVerifier(cfg, never)('y'.repeat(600))).toBeNull();
-    expect(called).toBe(false);
+  it('accepts a token signed by Google for this client and returns only the account number', async () => {
+    const { calls, fetchImpl } = certs();
+    const v = googleVerifier(CLIENT, { fetchImpl, now: () => NOW });
+    expect(await v(token({}))).toBe('109876543210');
+    expect(await v(token({ iss: 'accounts.google.com' }))).toBe('109876543210');
+    expect(calls).toEqual([GOOGLE_CERTS_URL]); // 공개 키는 한 번만 받는다
+  });
+
+  it('refuses tokens for another app, expired, forged, or oddly shaped', async () => {
+    const { fetchImpl } = certs();
+    const v = googleVerifier(CLIENT, { fetchImpl, now: () => NOW });
+    expect(await v(token({ aud: 'other.apps.googleusercontent.com' }))).toBeNull();
+    expect(await v(token({ exp: NOW - 3600 }))).toBeNull();
+    expect(await v(token({ iat: NOW + 3600 }))).toBeNull();
+    expect(await v(token({ iss: 'https://evil.example.com' }))).toBeNull();
+    expect(await v(token({}, { key: other.privateKey }))).toBeNull(); // 다른 키로 서명
+    expect(await v(token({}, { alg: 'none' }))).toBeNull();
+    expect(await v(token({ sub: '../x' }))).toBeNull();
+    const t = token({});
+    const [h, , sig] = t.split('.');
+    expect(await v(`${h}.${b64({ iss: 'https://accounts.google.com', aud: CLIENT, sub: '1', exp: NOW + 99 })}.${sig}`)).toBeNull(); // 내용을 바꿈
+    expect(await v('a.b')).toBeNull();
+    expect(await v('x'.repeat(5000))).toBeNull();
+  });
+
+  it('fetches the keys again for an unknown key id, but not on every request', async () => {
+    const { calls, fetchImpl } = certs();
+    let t = NOW;
+    const v = googleVerifier(CLIENT, { fetchImpl, now: () => t });
+    expect(await v(token({}))).not.toBeNull();
+    expect(await v(token({}, { kid: 'k9' }))).toBeNull();
+    expect(calls).toHaveLength(1); // 방금 받았으니 다시 받지 않는다
+    t += 60;
+    expect(await v(token({}, { kid: 'k9' }))).toBeNull();
+    expect(calls).toHaveLength(2); // 시간이 지나면 모르는 키로 한 번 다시 받는다
+  });
+
+  it('returns null when Google cannot be reached', async () => {
+    const down = (async () => new Response('no', { status: 503 })) as typeof fetch;
+    expect(await googleVerifier(CLIENT, { fetchImpl: down, now: () => NOW })(token({}))).toBeNull();
   });
 });

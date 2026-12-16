@@ -6,7 +6,7 @@ import { STORAGE_KEYS, serverUrl } from './config.ts';
 import { Connection } from './net/connection.ts';
 import { LocalMatch } from './net/local-match.ts';
 import { exitApp } from './platform/native.ts';
-import { playGamesAvailable, playGamesSignIn } from './platform/play-games.ts';
+import { googleAvailable, googleSignIn as signInWithGoogle, googleSignOut } from './platform/google-sign-in.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
 import type { ModeId } from './shared/data.ts';
@@ -62,7 +62,7 @@ export class App implements LobbyHost, MatchHost {
     this.lobby.show();
     this.lobby.render();
     if (!new URLSearchParams(location.search).has('offline')) this.conn.start();
-    void playGamesAvailable().then((ok) => { this.state.google.available = ok; this.lobby.render(); });
+    void googleAvailable().then((ok) => { this.state.google.available = ok; this.lobby.render(); });
     // 앱이 다시 앞으로 오면 바로 다시 연결
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && !this.kicked && this.state.net === 'offline') this.conn.reconnectNow();
@@ -100,30 +100,33 @@ export class App implements LobbyHost, MatchHost {
     this.local = new LocalMatch(profile, (m) => this.onServer(m, true), mode, board);
   }
 
-  /** 정보 탭의 'Google Play 게임즈로 로그인' */
+  /** 정보 탭의 'Google 계정으로 로그인' */
   async googleSignIn(): Promise<void> {
     const g = this.state.google;
     if (g.busy) return;
     if (this.state.net !== 'online') { toast('서버에 연결된 뒤에 로그인할 수 있습니다'); return; }
     g.busy = true;
     this.lobby.render();
-    const r = await playGamesSignIn(true);
-    if (r.ok && this.conn.send({ t: 'google', code: r.code })) {
+    const r = await signInWithGoogle(true);
+    if (r.ok && this.conn.send({ t: 'google', idToken: r.idToken })) {
       this.googleAsk = 'manual';
       return; // busy 는 서버 답에서 푼다
     }
     g.busy = false;
     this.lobby.render();
-    if (!r.ok) toast(r.reason === 'cancelled' ? 'Google Play 게임즈에 로그인하지 않았습니다' : r.reason === 'nocode' ? '로그인 정보를 받지 못했습니다. 잠시 뒤에 다시 해 주세요' : '이 앱에서는 Google 로그인을 쓸 수 없습니다');
-    else toast('서버에 연결되어 있지 않습니다');
+    if (r.ok) toast('서버에 연결되어 있지 않습니다');
+    else if (r.reason === 'noaccount') toast('이 기기에서 쓸 수 있는 Google 계정이 없습니다');
+    else if (r.reason === 'error') toast('Google 로그인을 하지 못했습니다. 잠시 뒤에 다시 해 주세요');
+    else if (r.reason === 'unavailable') toast('이 앱에서는 Google 로그인을 쓸 수 없습니다');
+    // cancelled: 이용자가 창을 닫았다 → 아무것도 하지 않음
   }
 
-  /** 켤 때: 이 기기가 이미 Google Play 게임즈에 로그인되어 있으면 묻지 않고 서버에 알린다(연결하거나 기록 되찾기) */
+  /** 켤 때: 이 앱에 Google 로 로그인한 적 있는 기기면 묻지 않고 서버에 알린다(연결하거나 기록 되찾기) */
   private async googleAuto(): Promise<void> {
     if (this.googleAutoTried || this.state.google.linked) return;
     this.googleAutoTried = true;
-    const r = await playGamesSignIn(false);
-    if (r.ok && !this.state.google.linked && !this.googleAsk && this.conn.send({ t: 'google', code: r.code, auto: true })) this.googleAsk = 'auto';
+    const r = await signInWithGoogle(false);
+    if (r.ok && !this.state.google.linked && !this.googleAsk && this.conn.send({ t: 'google', idToken: r.idToken, auto: true })) this.googleAsk = 'auto';
   }
 
   private onGoogle(m: Extract<ServerMsg, { t: 'google' }>): void {
@@ -133,7 +136,7 @@ export class App implements LobbyHost, MatchHost {
     if (m.state === 'linked') {
       const was = this.state.google.linked;
       this.state.google.linked = true;
-      if (!was) toast('Google Play 게임즈에 연결했습니다. 이제 기기를 바꿔도 기록을 되찾을 수 있어요');
+      if (!was) toast('Google 계정에 연결했습니다. 이제 기기를 바꿔도 기록을 되찾을 수 있어요');
     } else if (m.state === 'other') {
       this.askSwitch(m.other);
     } else if (ask === 'manual') {
@@ -266,6 +269,7 @@ export class App implements LobbyHost, MatchHost {
         storage.remove(STORAGE_KEYS.profile);
         this.state.profile = null;
         this.state.google.linked = false;
+        void googleSignOut(); // 다음에 켤 때 저절로 Google 로그인해서 새 계정에 다시 연결하지 않게
         this.kicked = true;
         this.conn.stop();
         this.lobby.render();

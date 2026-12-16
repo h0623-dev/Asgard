@@ -7,31 +7,28 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-// Google Play 게임즈 로그인 설정(docs/03 'Google Play 게임즈 로그인'). 환경 변수나 android/local.properties(git 제외)에서 읽는다.
-//   PLAY_GAMES_APP_ID      / playGames.appId           Play 게임즈 서비스 "프로젝트 ID"(숫자)
-//   GOOGLE_OAUTH_CLIENT_ID / playGames.serverClientId  게임 서버용 OAuth 클라이언트 ID(서버의 같은 이름 값과 같음)
+// Google 로그인 설정(docs/03 'Google 로그인'). 환경 변수 GOOGLE_WEB_CLIENT_ID 나 android/local.properties(git 제외)의
+// google.webClientId 에서 읽는다: Google Cloud 콘솔에서 만든 '웹 애플리케이션' OAuth 클라이언트 ID(서버의 같은 이름 값과 같음).
 // 비어 있으면 로그인 기능이 꺼진 채로 빌드된다(손님 계정만).
 def localProps = new Properties()
 def localPropsFile = rootProject.file('local.properties')
 if (localPropsFile.exists()) localPropsFile.withInputStream { localProps.load(it) }
-def playGamesAppId = (System.getenv('PLAY_GAMES_APP_ID') ?: localProps.getProperty('playGames.appId', '')).trim()
-def playGamesServerClientId = (System.getenv('GOOGLE_OAUTH_CLIENT_ID') ?: localProps.getProperty('playGames.serverClientId', '')).trim()
+def googleWebClientId = (System.getenv('GOOGLE_WEB_CLIENT_ID') ?: localProps.getProperty('google.webClientId', '')).trim()
 
 android {
     namespace = "com.steey.dice"
     compileSdk = rootProject.ext.compileSdkVersion
-    // resValue(Play 게임즈 설정)를 쓰려면 켠다
+    // resValue(Google 로그인 설정)를 쓰려면 켠다
     buildFeatures { resValues = true }
     defaultConfig {
         applicationId "com.steey.dice"
         minSdkVersion rootProject.ext.minSdkVersion
         // 안드로이드 코드·플러그인을 바꾸면 올리고, 업데이트 묶음에 --min-native 로 알린다(docs/04 8-2).
         // 2: 자동 업데이트 플러그인(@capgo/capacitor-updater) 추가
-        // 3: Google Play 게임즈 로그인(앱 안의 PlayGames 플러그인, play-services-games-v2)
+        // 3: Google 로그인(앱 안의 GoogleSignIn 플러그인, androidx.credentials Credential Manager)
         versionCode 3
         versionName "0.3.0"
-        resValue "string", "game_services_project_id", playGamesAppId
-        resValue "string", "play_games_server_client_id", playGamesServerClientId
+        resValue "string", "google_web_client_id", googleWebClientId
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -58,7 +55,9 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
-    implementation "com.google.android.gms:play-services-games-v2:22.1.0"
+    implementation "androidx.credentials:credentials:1.6.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
+    implementation "com.google.android.libraries.identity.googleid:googleid:1.2.1"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

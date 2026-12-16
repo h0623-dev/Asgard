@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Google 로그인(Credential Manager): Google Play 서비스 쪽 구현을 지우지 않는다(안드로이드 Credential Manager 안내)
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** {
+  *;
+}
