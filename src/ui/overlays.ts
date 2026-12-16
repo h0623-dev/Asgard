@@ -9,7 +9,7 @@ import { sfx } from '../audio/sound.ts';
 import { el } from './dom.ts';
 import { DieView } from './dice.ts';
 import { cardIcon, portrait } from './pics.ts';
-import { wait } from './theme.ts';
+import { SEAT_CSS, wait } from './theme.ts';
 
 /** 멈춘 주사위(나온 수 딱지) */
 function dieFace(n: number, cls = ''): HTMLElement {
@@ -76,10 +76,13 @@ export async function showJudge(host: HTMLElement, title: string, dice: [number,
   await fadeOut(box, ms * 0.1);
 }
 
-/** 결투 시작: 두 팀이 마주 선다 */
-export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'clash' }>, seats: SeatInfo[], colors: string[], ms: number): Promise<void> {
-  const side = (seat: number, role: string) => el('div', { class: 'cl-side', style: `--c:${colors[seat]}` },
-    portrait(seats[seat].team[role === '공격' ? 0 : 1].id, 56, '', seat), el('b', {}, seats[seat].name), el('small', {}, role === '공격' ? '덤빈 팀' : '막는 팀'));
+/**
+ * 결투 시작: 두 팀이 마주 선다.
+ * tint: 자리마다 색 번호(theme.ts SEAT_CSS). 개인전은 자리 번호, 팀전은 편
+ */
+export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'clash' }>, seats: SeatInfo[], tint: number[], ms: number): Promise<void> {
+  const side = (seat: number, role: string) => el('div', { class: 'cl-side', style: `--c:${SEAT_CSS[tint[seat]]}` },
+    portrait(seats[seat].team[role === '공격' ? 0 : 1].id, 56, '', tint[seat]), el('b', {}, seats[seat].name), el('small', {}, role === '공격' ? '덤빈 팀' : '막는 팀'));
   const box = el('div', { class: 'clash-pop' },
     el('div', { class: 'cl-title' }, e.forced ? '결투장! 피할 수 없다' : '결투!'),
     el('div', { class: 'cl-row' }, side(e.a, '공격'), el('div', { class: 'cl-vs' }, 'VS'), side(e.b, '수비')));
@@ -91,10 +94,10 @@ export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'c
 
 interface SidePart { root: HTMLElement; dice: HTMLElement; slots: HTMLElement[]; total: HTMLElement; calc: HTMLElement; res: HTMLElement; side: BattleSide }
 
-function pickTag(s: BattleSide): HTMLElement | null {
+function pickTag(s: BattleSide, tint: number): HTMLElement | null {
   if (!s.pick) return null;
   if (s.pick.card) return el('div', { class: 'bt-tag card' }, cardIcon(s.pick.card, 22), el('span', {}, ITEMS[s.pick.card].name));
-  if (s.pick.skill) return el('div', { class: 'bt-tag skill' }, portrait(s.pick.skill, 22, '', s.seat), el('span', {}, CHARACTERS[s.pick.skill].skill.name));
+  if (s.pick.skill) return el('div', { class: 'bt-tag skill' }, portrait(s.pick.skill, 22, '', tint), el('span', {}, CHARACTERS[s.pick.skill].skill.name));
   return null;
 }
 
@@ -104,7 +107,7 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
  * 전투 장면: 덤빈 팀의 공격 주사위 대 막는 팀의 방어 주사위.
  * 고른 카드·기술 공개 → 주사위 → (슈퍼스타·저격으로 바뀐 눈) → 합계(작전·날씨·기술) → (악마로 맞바꿈) → 승패, 피해, 밀려남
  */
-export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: 'battle' }>, seats: SeatInfo[], colors: string[], mySeat: number, ms: number): Promise<void> {
+export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: 'battle' }>, seats: SeatInfo[], tint: number[], mySeat: number, ms: number): Promise<void> {
   const box = el('div', { class: 'bt' });
   const arena = el('div', { class: 'bt-arena' });
   const parts: SidePart[] = [];
@@ -117,9 +120,9 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
     const total = el('div', { class: 'bt-total' }, '?');
     const calc = el('div', { class: 'bt-calc' });
     const res = el('div', { class: 'bt-res' });
-    const root = el('div', { class: `bt-side ${atk ? 'atk' : 'def'}${s.seat === mySeat ? ' me' : ''}`, style: `--c:${colors[s.seat]}` },
+    const root = el('div', { class: `bt-side ${atk ? 'atk' : 'def'}${s.seat === mySeat ? ' me' : ''}`, style: `--c:${SEAT_CSS[tint[s.seat]]}` },
       el('div', { class: 'bt-role' }, atk ? '덤빈 팀 · 공격 주사위' : '막는 팀 · 방어 주사위'),
-      el('div', { class: 'bt-head' }, portrait(s.char, 54, '', s.seat), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[s.char].name), el('small', {}, seats[s.seat]?.name ?? ''))),
+      el('div', { class: 'bt-head' }, portrait(s.char, 54, '', tint[s.seat]), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[s.char].name), el('small', {}, seats[s.seat]?.name ?? ''))),
       tags, dice, total, calc, res);
     parts.push({ root, dice, slots, total, calc, res, side: s });
     arena.append(root);
@@ -133,7 +136,7 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
   // 1) 고른 카드·기술 공개
   await wait(ms * 0.06);
   for (const p of parts) {
-    const t = pickTag(p.side);
+    const t = pickTag(p.side, tint[p.side.seat]);
     const tags = p.root.querySelector('.bt-tags')!;
     if (t) tags.append(t);
     else tags.append(el('div', { class: 'bt-tag none' }, '맨손'));

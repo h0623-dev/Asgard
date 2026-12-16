@@ -8,7 +8,8 @@ import { LocalMatch } from './net/local-match.ts';
 import { exitApp } from './platform/native.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile } from './shared/progression.ts';
-import type { ClientMsg, ServerMsg } from './shared/protocol.ts';
+import type { ModeId } from './shared/data.ts';
+import type { BoardPick, ClientMsg, ServerMsg } from './shared/protocol.ts';
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
@@ -85,11 +86,11 @@ export class App implements LobbyHost, MatchHost {
     return false;
   }
 
-  practice(): void {
+  practice(mode: ModeId, board: BoardPick): void {
     if (this.match) return;
-    if (this.state.net === 'online') { this.send({ t: 'practice' }); return; }
+    if (this.state.net === 'online') { this.send({ t: 'practice', mode, board }); return; }
     const profile = this.state.profile ?? newProfile('local', '나', Date.now());
-    this.local = new LocalMatch(profile, (m) => this.onServer(m, true));
+    this.local = new LocalMatch(profile, (m) => this.onServer(m, true), mode, board);
   }
 
   reconnect(): void {
@@ -156,11 +157,11 @@ export class App implements LobbyHost, MatchHost {
         }
         break;
       case 'queue':
-        this.state.queue = { waiting: m.waiting, seconds: m.seconds, at: Date.now() };
+        this.state.queue = { mode: m.mode, waiting: m.waiting, need: m.need, seconds: m.seconds, at: Date.now() };
         this.lobby.render();
         break;
       case 'room':
-        this.state.room = { code: m.code, host: m.host, seats: m.seats };
+        this.state.room = { code: m.code, host: m.host, mode: m.mode, board: m.board, members: m.members, me: m.me };
         this.lobby.render();
         break;
       case 'start':

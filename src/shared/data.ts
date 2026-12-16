@@ -178,6 +178,8 @@ export interface Tile {
 export interface Board {
   id: string;
   name: string;
+  /** 판 고르기에 보여 주는 한 줄 소개 */
+  desc: string;
   cols: number;
   rows: number;
   tiles: Tile[];
@@ -201,55 +203,43 @@ export const JOKER_POOL: TileType[] = ['item', 'bless', 'curse', 'gauge', 'lucky
 /** 본길이 지나가는 방향(R 오른쪽, L 왼쪽, U 위, D 아래) */
 const STEP: Record<string, [number, number]> = { R: [1, 0], L: [-1, 0], U: [0, -1], D: [0, 1] };
 
-/**
- * 붐힐마을 한 바퀴: 항구에서 출발해 마을 위쪽 공원까지 굽이굽이 올라가는 길(본길 69칸).
- * 판은 11×30 칸이고, 길은 칸 사이에 풀밭을 두고 이리저리 휘어진다.
- * 두 군데 갈림길(24번·44번 칸)은 작은 고리를 이루며 길이가 같고, 지나는 발판이 다르다.
- * 비밀 통로 두 쌍은 양쪽으로 이어진다(앞쪽 칸에 멈추면 뒤로 돌아간다).
- */
-function buildVillageBoard(): Board {
-  const cols = 11;
-  const rows = 30;
-  const START: [number, number] = [1, 27];
-  // 고리는 본길이 '오른쪽 3칸 → 위 2칸', 다른 길이 '위 2칸 → 오른쪽 3칸'
-  const RING = 'RRRUU';
-  const MOVES = 'RRRRURURUULLLLLUUURRUURR' + RING + 'UULLLLLLUURURUU' + RING + 'UULLLLLLUUURRRRRRRU';
-  const coords: [number, number][] = [START];
-  for (const m of MOVES) {
+type Spec = TileType | [TileType, Partial<Tile>];
+/** 본길이 아닌 다른 길: fork 칸에서 갈라져 moves 로 가다가(칸마다 cells 발판) merge 칸 바로 옆에서 본길로 돌아온다 */
+interface BranchDef { fork: number; merge: number; moves: string; cells: Spec[] }
+interface BoardDef {
+  id: string;
+  name: string;
+  desc: string;
+  cols: number;
+  rows: number;
+  start: [number, number];
+  /** 본길이 지나가는 방향들(출발 칸 다음부터). 마지막 칸이 골 */
+  moves: string;
+  /** 본길 번호별 발판(나머지는 평범한 길) */
+  special: Record<number, Spec>;
+  branches: BranchDef[];
+}
+
+/** 갈림길 고리: 본길은 '앞으로 3칸 → 위로 2칸', 다른 길은 '위로 2칸 → 앞으로 2칸'(길이가 같다) */
+const RING_R = 'RRRUU';
+const RING_L = 'LLLUU';
+
+function buildBoard(d: BoardDef): Board {
+  const coords: [number, number][] = [d.start];
+  for (const m of d.moves) {
     const [x, y] = coords[coords.length - 1];
     coords.push([x + STEP[m][0], y + STEP[m][1]]);
   }
-
-  type Spec = TileType | [TileType, Partial<Tile>];
-  // 본길 번호별 발판(나머지는 평범한 길)
-  const special: Record<number, Spec> = {
-    0: 'start', 2: 'item', 4: 'lucky', 6: ['boost', { n: 3 }], 7: 'item',
-    9: ['weather', { el: 'water' }],
-    11: 'item', 12: 'gauge', 14: 'jail', 15: ['warp', { label: 'A' }], 17: 'item', 18: 'unlucky',
-    19: 'arena',
-    21: 'item', 22: 'bless', 23: 'unlucky', 25: 'item', 26: 'joker', 27: ['boost', { n: 3 }],
-    30: ['weather', { el: 'fire' }], 31: 'item', 33: 'curse', 35: 'item', 36: 'gauge', 37: ['warp', { label: 'B' }],
-    39: 'lucky',
-    40: 'item', 42: 'arena', 43: 'unlucky', 45: 'item', 47: ['boost', { n: 4 }],
-    49: ['weather', { el: 'wind' }],
-    50: 'item', 51: 'jail', 53: 'gauge', 54: 'item', 55: 'curse', 57: ['boost', { n: 3 }],
-    59: ['weather', { el: 'earth' }],
-    60: 'item', 62: 'fate', 63: 'joker', 65: 'arena', 66: 'unlucky', 67: 'item', 68: 'goal',
-  };
-  // 갈림길의 다른 길(고리의 안쪽을 돌아 본길과 같은 칸에서 만난다)
-  const branches: { fork: number; merge: number; moves: string; cells: Spec[] }[] = [
-    { fork: 24, merge: 29, moves: 'UURR', cells: ['fate', 'bless', ['warp', { label: 'A' }], 'gauge'] },
-    { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'joker', ['warp', { label: 'B' }]] },
-  ];
-
   const make = (id: number, x: number, y: number, spec: Spec | undefined): Tile => {
     const [type, extra] = typeof spec === 'string' ? [spec, {}] : spec ? spec : ['plain' as TileType, {}];
     return { id, x, y, type, next: [], ...extra };
   };
-  const tiles: Tile[] = coords.map(([x, y], id) => make(id, x, y, special[id]));
+  const tiles: Tile[] = coords.map(([x, y], id) => make(id, x, y, d.special[id]));
   tiles.forEach((t, id) => { if (id + 1 < coords.length) t.next = [id + 1]; });
+  tiles[0].type = 'start';
+  tiles[coords.length - 1].type = 'goal';
 
-  for (const br of branches) {
+  for (const br of d.branches) {
     let prev = tiles[br.fork];
     let [x, y] = [prev.x, prev.y];
     br.cells.forEach((spec, i) => {
@@ -291,7 +281,190 @@ function buildVillageBoard(): Board {
       if (!route[n].length) { route[n] = [...route[c], n]; q2.push(n); }
     }
   }
-  return { id: 'village', name: '붐힐마을 한 바퀴', cols, rows, tiles, start, goal, dist, route };
+  return { id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start, goal, dist, route };
 }
 
-export const BOARDS: Record<string, Board> = { village: buildVillageBoard() };
+/**
+ * 붐힐마을: 항구에서 출발해 마을 위쪽 공원까지 굽이굽이 올라가는 길(본길 69칸).
+ * 판은 11×30 칸이고, 길은 칸 사이에 풀밭을 두고 이리저리 휘어진다.
+ * 두 군데 갈림길(24번·44번 칸)은 작은 고리를 이루며 길이가 같고, 지나는 발판이 다르다.
+ * 비밀 통로 두 쌍은 양쪽으로 이어진다(앞쪽 칸에 멈추면 뒤로 돌아간다).
+ */
+const VILLAGE: BoardDef = {
+  id: 'village', name: '붐힐마을', desc: '항구에서 운하와 분수 광장을 지나 크레이지파크 앞 정원까지',
+  cols: 11, rows: 30, start: [1, 27],
+  moves: 'RRRRURURUULLLLLUUURRUURR' + RING_R + 'UULLLLLLUURURUU' + RING_R + 'UULLLLLLUUURRRRRRRU',
+  special: {
+    2: 'item', 4: 'lucky', 6: ['boost', { n: 3 }], 7: 'item',
+    9: ['weather', { el: 'water' }],
+    11: 'item', 12: 'gauge', 14: 'jail', 15: ['warp', { label: 'A' }], 17: 'item', 18: 'unlucky',
+    19: 'arena',
+    21: 'item', 22: 'bless', 23: 'unlucky', 25: 'item', 26: 'joker', 27: ['boost', { n: 3 }],
+    30: ['weather', { el: 'fire' }], 31: 'item', 33: 'curse', 35: 'item', 36: 'gauge', 37: ['warp', { label: 'B' }],
+    39: 'lucky',
+    40: 'item', 42: 'arena', 43: 'unlucky', 45: 'item', 47: ['boost', { n: 4 }],
+    49: ['weather', { el: 'wind' }],
+    50: 'item', 51: 'jail', 53: 'gauge', 54: 'item', 55: 'curse', 57: ['boost', { n: 3 }],
+    59: ['weather', { el: 'earth' }],
+    60: 'item', 62: 'fate', 63: 'joker', 65: 'arena', 66: 'unlucky', 67: 'item',
+  },
+  branches: [
+    { fork: 24, merge: 29, moves: 'UURR', cells: ['fate', 'bless', ['warp', { label: 'A' }], 'gauge'] },
+    { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'joker', ['warp', { label: 'B' }]] },
+  ],
+};
+
+/**
+ * 포레스트: 오른쪽 아래 숲 어귀에서 출발해 계곡을 건너고, 숲 한가운데서 두 갈래 오솔길(오른쪽 본길, 왼쪽 샛길,
+ * 길이 같음)로 갈라졌다가 다시 만나 옛 사원이 있는 위쪽 숲으로 오른다(본길 67칸).
+ */
+const FOREST: BoardDef = {
+  id: 'forest', name: '포레스트', desc: '계곡을 건너 두 갈래 오솔길 중 하나를 골라 깊은 숲으로',
+  cols: 11, rows: 30, start: [9, 28],
+  moves: 'LLLLLLLL' + 'UUU' + 'RRRR' + 'UUUUU' + 'RRRR' + 'UUUUUU' + 'LLLL' + 'UU' + 'RRR' + 'UU' + 'LLLLLL' + 'UU' + RING_R + 'RRR' + 'UUU' + 'LLLLL' + 'U',
+  special: {
+    2: 'item', 4: 'lucky', 6: 'item', 8: 'gauge', 10: ['weather', { el: 'earth' }], 12: 'item', 14: 'unlucky',
+    16: ['boost', { n: 3 }], 18: 'item',
+    // 오른쪽 오솔길(본길)
+    21: 'item', 23: 'bless', 25: 'item', 26: ['warp', { label: 'A' }], 28: 'curse', 29: 'item', 31: 'jail', 33: 'gauge',
+    35: ['weather', { el: 'wind' }], 37: 'item', 38: 'unlucky', 40: ['warp', { label: 'B' }], 42: 'item', 43: 'arena',
+    45: 'gauge', 47: ['boost', { n: 3 }], 48: 'item',
+    50: 'item', 51: 'joker', 53: 'lucky',
+    55: 'item', 56: ['weather', { el: 'water' }], 57: 'jail', 59: 'item', 60: 'fate', 62: 'unlucky', 63: 'item', 64: 'arena',
+  },
+  branches: [
+    // 왼쪽 오솔길: 본길과 길이가 같고 발판이 다르다
+    {
+      fork: 20, merge: 34, moves: 'LLLLUUUUUURRR',
+      cells: ['item', 'joker', 'gauge', 'fate', 'item', 'lucky', 'item', 'unlucky', 'bless', ['warp', { label: 'A' }], 'item', 'arena', 'item'],
+    },
+    { fork: 49, merge: 54, moves: 'UURR', cells: ['bless', 'fate', ['warp', { label: 'B' }], 'gauge'] },
+  ],
+};
+
+/**
+ * 해적선: 왼쪽 배 갑판을 지그재그로 올라가 뱃머리의 널빤지 다리로 바다를 건너고, 오른쪽 배를 타고 내려온다(본길 71칸).
+ * 다리 아래쪽에는 짧은 널다리 지름길(3칸)이 있지만 나쁜 발판뿐이다.
+ */
+const PIRATE: BoardDef = {
+  id: 'pirate', name: '해적선', desc: '왼쪽 배를 올라 널빤지 다리를 건너 오른쪽 배로. 지름길 널다리는 위험하다',
+  cols: 13, rows: 30, start: [2, 27],
+  moves: 'UUUU' + 'RR' + 'UUUU' + 'LL' + 'UUUU' + 'RR' + 'UUUU' + 'LL' + 'UUUU' + 'RR' + 'UUU' + 'RRRR' + 'DDD'
+    + 'RR' + 'DDDD' + 'LL' + 'DDDD' + 'RR' + 'DDDD' + 'LL' + 'DDDD' + 'RR' + 'DDDD',
+  special: {
+    2: 'item', 4: 'gauge', 6: 'item', 7: ['boost', { n: 3 }], 8: 'lucky', 9: ['weather', { el: 'water' }], 11: 'item', 13: 'unlucky',
+    14: ['warp', { label: 'A' }], 16: 'item', 17: 'gauge', 19: 'arena', 21: 'item', 22: 'curse', 24: ['boost', { n: 4 }],
+    26: ['warp', { label: 'A' }], 27: ['weather', { el: 'wind' }], 28: 'jail',
+    // 뱃머리 다리
+    31: 'item', 32: 'fate', 34: 'bless', 35: 'item', 37: 'joker', 38: 'item', 39: 'unlucky',
+    // 오른쪽 배
+    41: 'item', 42: 'gauge', 44: 'item', 45: ['weather', { el: 'fire' }], 47: ['warp', { label: 'B' }], 48: 'item', 50: 'arena',
+    51: 'lucky', 53: 'item', 54: ['boost', { n: 3 }], 56: 'item', 57: 'unlucky', 59: ['warp', { label: 'B' }], 60: 'item',
+    61: 'jail', 63: 'gauge', 64: 'item', 65: 'fate', 66: 'joker', 67: 'arena', 68: 'item',
+  },
+  branches: [
+    // 널다리 지름길: 6칸 빠르지만 심술·감옥·먹구름
+    { fork: 30, merge: 40, moves: 'RRR', cells: ['curse', 'jail', 'unlucky'] },
+  ],
+};
+
+/**
+ * 팩토리: 아래쪽은 오르락내리락하는 컨베이어 줄, 위쪽은 가로로 오가는 컨베이어(본길 68칸). 물살(컨베이어)이 많다.
+ */
+const FACTORY: BoardDef = {
+  id: 'factory', name: '팩토리', desc: '오르락내리락 컨베이어를 타고 물풍선 공장을 지나간다',
+  cols: 12, rows: 30, start: [1, 27],
+  moves: 'UUUU' + 'RR' + 'DDDD' + 'RR' + 'UUUU' + 'RR' + 'DDDD' + 'RR' + 'UUUUUUU'
+    + 'LLLLLL' + 'UUUU' + 'RRR' + RING_R + 'UU' + 'LLLLLL' + 'UUUU' + 'RRR' + 'UUU',
+  special: {
+    2: 'item', 3: ['boost', { n: 3 }], 5: 'item', 7: 'gauge', 8: 'unlucky', 10: 'item', 11: ['weather', { el: 'fire' }],
+    13: ['boost', { n: 3 }], 15: 'item', 16: 'lucky', 18: 'arena', 20: 'item', 21: ['warp', { label: 'A' }],
+    23: ['boost', { n: 4 }], 25: 'item', 26: 'jail', 28: 'item', 29: 'gauge', 30: 'curse', 32: ['warp', { label: 'A' }],
+    33: ['weather', { el: 'earth' }], 35: ['boost', { n: 3 }], 36: 'item', 38: 'unlucky', 39: 'arena', 41: 'item', 42: 'joker',
+    45: 'item', 46: 'gauge', 47: ['boost', { n: 3 }],
+    50: 'item', 52: ['weather', { el: 'wind' }], 53: ['warp', { label: 'B' }], 55: 'item', 56: 'jail', 58: 'lucky', 59: 'item',
+    61: 'fate', 62: 'arena', 63: 'item', 64: 'unlucky', 65: ['warp', { label: 'B' }], 66: 'item',
+  },
+  branches: [
+    { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'item', 'joker'] },
+  ],
+};
+
+/**
+ * 베거이 사막: 모래 언덕을 따라 비스듬히 오르내리는 계단 길(본길 65칸, 갈림길 없음).
+ * 뙤약볕(날씨)과 오아시스(요정의 축복)가 많고, 비밀 통로 두 쌍이 언덕을 건너뛴다.
+ */
+const DESERT: BoardDef = {
+  id: 'desert', name: '베거이 사막', desc: '모래 언덕을 비스듬히 넘어 오아시스 마을로. 갈림길 없이 비밀 통로가 둘',
+  cols: 11, rows: 30, start: [0, 28],
+  moves: 'RRU'.repeat(5) + 'UU' + 'LLU'.repeat(5) + 'UU' + 'RRU'.repeat(5) + 'UU' + 'LLU'.repeat(4) + 'L',
+  special: {
+    2: 'item', 4: 'lucky', 5: ['weather', { el: 'fire' }], 7: 'item', 9: ['boost', { n: 3 }], 11: 'item', 12: 'unlucky',
+    14: 'gauge', 16: 'item', 17: ['warp', { label: 'A' }], 19: 'arena', 21: 'item', 22: 'curse', 24: ['weather', { el: 'earth' }],
+    25: 'item', 27: 'bless', 29: ['warp', { label: 'A' }], 30: 'item', 32: 'jail', 34: ['boost', { n: 3 }], 35: 'item',
+    37: 'unlucky', 38: 'fate', 40: 'item', 41: 'gauge', 43: ['weather', { el: 'fire' }], 44: ['warp', { label: 'B' }], 46: 'item',
+    47: 'arena', 49: 'joker', 50: 'item', 52: 'lucky', 53: 'bless', 55: 'item', 56: ['warp', { label: 'B' }], 57: 'unlucky',
+    58: ['weather', { el: 'wind' }], 59: 'item', 60: 'jail', 62: 'arena',
+  },
+  branches: [],
+};
+
+/**
+ * 아이스리온 랜드: 얼음판 위를 길게 미끄러지는 큰 S 자 길(본길 61칸으로 가장 짧다).
+ * 굽이마다 작은 고리(갈림길)가 있고 물살(미끄럼)과 먹구름(눈보라)이 많다.
+ */
+const ICE: BoardDef = {
+  id: 'ice', name: '아이스리온 랜드', desc: '얼음판을 길게 미끄러지는 짧은 길. 굽이마다 갈림길',
+  cols: 12, rows: 30, start: [1, 27],
+  moves: 'RRRRRR' + RING_R + 'UUUUU' + 'LLLLLL' + RING_L + 'UUUUU' + 'RRRRRR' + RING_R + 'UUUUU' + 'LLLLLL' + 'UUU' + 'RRR',
+  special: {
+    2: 'item', 3: ['boost', { n: 3 }], 5: 'item', 7: 'gauge', 8: 'item', 9: 'unlucky',
+    12: 'item', 13: ['weather', { el: 'water' }], 14: ['warp', { label: 'A' }], 15: ['boost', { n: 4 }], 17: 'item', 18: 'jail',
+    20: 'lucky', 23: 'item', 24: 'arena', 25: 'curse',
+    28: 'item', 29: ['weather', { el: 'wind' }], 30: ['boost', { n: 3 }], 31: ['warp', { label: 'B' }], 33: 'item', 34: 'unlucky',
+    36: 'item', 39: 'gauge', 40: 'unlucky',
+    44: 'item', 45: ['boost', { n: 3 }], 46: 'arena', 48: 'item', 49: ['weather', { el: 'water' }], 50: 'jail', 52: 'item',
+    53: 'unlucky', 55: 'fate', 56: 'item', 57: 'arena', 58: 'joker', 59: 'item',
+  },
+  branches: [
+    { fork: 6, merge: 11, moves: 'UURR', cells: ['bless', 'fate', 'joker', 'item'] },
+    { fork: 22, merge: 27, moves: 'UULL', cells: ['fate', ['warp', { label: 'A' }], 'bless', 'gauge'] },
+    { fork: 38, merge: 43, moves: 'UURR', cells: ['bless', 'joker', ['warp', { label: 'B' }], 'fate'] },
+  ],
+};
+
+/** 판(지도). 첫 판(붐힐마을)이 기본 */
+export const BOARD_IDS = ['village', 'forest', 'pirate', 'factory', 'desert', 'ice'] as const;
+export type BoardId = (typeof BOARD_IDS)[number];
+export const BOARDS: Record<string, Board> = Object.fromEntries(
+  [VILLAGE, FOREST, PIRATE, FACTORY, DESERT, ICE].map((d) => [d.id, buildBoard(d)]),
+);
+export const isBoardId = (x: unknown): x is BoardId => typeof x === 'string' && (BOARD_IDS as readonly string[]).includes(x);
+
+
+// ── 판 방식(개인전·팀전) ──
+export const MODE_IDS = ['solo', 'duo', 'trio'] as const;
+export type ModeId = (typeof MODE_IDS)[number];
+export interface ModeDef {
+  id: ModeId;
+  name: string;
+  /** 자리 수 */
+  seats: number;
+  /** 한 편의 사람 수(개인전 1) */
+  sideSize: number;
+  desc: string;
+}
+export const MODES: Record<ModeId, ModeDef> = {
+  solo: { id: 'solo', name: '개인전', seats: 4, sideSize: 1, desc: '4명이 각자 겨룬다. 골에 먼저 닿거나 상대 2명을 탈락시키면 승리' },
+  duo: { id: 'duo', name: '2:2 팀전', seats: 4, sideSize: 2, desc: '둘씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+  trio: { id: 'trio', name: '3:3 팀전', seats: 6, sideSize: 3, desc: '셋씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+};
+export const isModeId = (x: unknown): x is ModeId => typeof x === 'string' && (MODE_IDS as readonly string[]).includes(x);
+/**
+ * 자리의 편. 개인전은 자리마다 따로, 팀전은 자리 번호가 번갈아(짝수 빨강 편, 홀수 파랑 편)
+ * → 차례도 두 편이 번갈아 온다. 같은 편끼리는 싸우지 않는다.
+ */
+export function sideOf(mode: ModeId, seat: number): number {
+  return mode === 'solo' ? seat : seat % 2;
+}
+export const SIDE_NAMES = ['빨강 편', '파랑 편'] as const;

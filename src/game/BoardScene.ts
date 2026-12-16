@@ -5,7 +5,7 @@
  * - 캔버스는 기기 픽셀 해상도(board-game.ts). 한 칸 = cell px, 붐힐 원본 한 칸(40px) 대비 배율 = S.
  * - 판은 화면보다 큰 세계(판 + 바깥 여백)에 그리고, 카메라가 움직이는 말을 따라간다.
  *   손가락으로 끌면 둘러보고, 다음 이동 때 다시 말을 따라간다. 전체 지도 보기(toggleOverview)는 판 전체를 한 화면에.
- * - 지형(map.png)이 있으면 붐힐마을 지도(찻길·흙길·운하·집·나무·분수·풍차, village-map.ts)로 그리고,
+ * - 지형(map.png)이 있으면 판마다 붐힐 지도(붐힐마을 village-map.ts, 포레스트·해적선·팩토리·사막·얼음 theme-maps.ts)로 그리고,
  *   없으면 풀밭과 다리로 그린다. 그 위에 칸마다 도톰한 발판(윗면·옆면·그림자)을 올리고, 칸 표시와 말은 발판 위에.
  * - 말은 한 칸씩 깡충 뛰어 옮겨 간다.
  * - 애니메이션 Promise는 트윈이 끊겨도(화면 크기 변경 등) 정해진 시간 뒤에는 반드시 끝난다.
@@ -17,7 +17,8 @@ import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
 import { MAP_KEY, OPTIONAL_KEYS, diceReady, iconKey, kitKey, kitOrigin, queueArt, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
-import { WORLD_MARGIN, villageLayout, worldView, type MapPieceInfo } from './village-map.ts';
+import { mapLayout } from './theme-maps.ts';
+import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
@@ -30,6 +31,8 @@ type Dir = 'down' | 'up' | 'left' | 'right';
 export interface BoardInit {
   view: GameView;
   art: boolean;
+  /** 내 자리(내 말 받침을 금색 테두리로) */
+  me: number;
   onReady: (scene: BoardScene) => void;
   onTileTap: (tile: number) => void;
 }
@@ -299,7 +302,7 @@ export class BoardScene extends Phaser.Scene {
   private buildStatic(): void {
     for (const o of this.statics) o.destroy();
     this.statics = [];
-    if (this.art && this.mapInfo) this.buildVillage(this.mapInfo);
+    if (this.art && this.mapInfo) this.buildMap(this.mapInfo);
     else this.buildPads();
     this.buildBlocks();
     this.buildArrows();
@@ -308,11 +311,11 @@ export class BoardScene extends Phaser.Scene {
     for (const t of this.board.tiles) this.drawMark(mg, t);
   }
 
-  /** 붐힐마을 지도: 바닥·길 → 장식(발판·칸 표시와 말 아래) */
-  private buildVillage(info: Record<string, MapPieceInfo>): void {
+  /** 판 지도(붐힐마을 village-map.ts, 다른 판 theme-maps.ts): 바닥·길 → 장식(발판·칸 표시와 말 아래) */
+  private buildMap(info: Record<string, MapPieceInfo>): void {
     const { cell, ox, oy } = this;
     const b = this.board;
-    const layout = villageLayout(b, worldView(b));
+    const layout = mapLayout(b, worldView(b));
     for (const gc of layout.ground) {
       if (!info[gc.piece]) continue;
       // 1px 겹쳐 깔아 칸 사이 이음매가 보이지 않게 한다
@@ -621,18 +624,21 @@ export class BoardScene extends Phaser.Scene {
     const root = this.add.container(0, 0);
     // 받침은 발바닥 높이에(원본 그림은 발바닥이 칸 바닥보다 조금 위라 그만큼 올린다)
     const baseY = this.art ? -soleLift(this.kit!.characters[char]) * S * 0.95 + S : -cell * 0.02;
-    const base = this.add.ellipse(0, baseY, cell * 0.66, cell * 0.26, SEAT_COLORS[seat], 0.95).setStrokeStyle(Math.max(1, cell * 0.04), 0xffffff, 0.9);
+    const tint = this.tintOf(seat);
+    const mine = seat === this.cfg.me;
+    const base = this.add.ellipse(0, baseY, cell * 0.66, cell * 0.26, SEAT_COLORS[tint], 0.95)
+      .setStrokeStyle(Math.max(1, cell * (mine ? 0.07 : 0.04)), mine ? 0xffd84a : 0xffffff, 0.95);
     const hop = this.add.container(0, 0);
     root.add([base, hop]);
     let body: Phaser.GameObjects.Sprite | null = null;
-    const look = this.art ? teamChar(this, char, seat) : char;
+    const look = this.art ? teamChar(this, char, tint) : char;
     if (this.art) {
       const meta = this.kit!.characters[char];
       const o = kitOrigin(meta, 'feet');
       body = this.add.sprite(0, 0, kitKey(look), 0).setOrigin(o.x, o.y).setScale(S * 0.95);
       hop.add(body);
     } else {
-      hop.add(this.add.circle(0, -cell * 0.36, cell * 0.3, SEAT_COLORS[seat]).setStrokeStyle(Math.max(1.5, cell * 0.06), 0xffffff));
+      hop.add(this.add.circle(0, -cell * 0.36, cell * 0.3, SEAT_COLORS[tint]).setStrokeStyle(Math.max(1.5, cell * 0.06), 0xffffff));
       hop.add(this.text(0, -cell * 0.36, String(seat + 1), 0.34));
     }
     const tag = this.text(0, -cell * (this.art ? 1.45 : 0.8), '', 0.22, '#cfe6ff').setVisible(false);
@@ -652,6 +658,9 @@ export class BoardScene extends Phaser.Scene {
     if (tk.body?.active && !tk.bubble) tk.body.play(`${tk.look}:walk_${dir}`, true);
   }
 
+  /** 색 번호: 개인전은 자리, 팀전은 편 */
+  private tintOf(seat: number): number { return this.view.players[seat]?.side ?? seat; }
+
   /** 같은 칸에 여럿이면 옆으로 나란히 */
   private placeTokens(): void {
     const groups = new Map<number, Token[]>();
@@ -664,7 +673,7 @@ export class BoardScene extends Phaser.Scene {
     for (const [id, list] of groups) {
       const t = this.tile(id);
       list.forEach((tk, i) => {
-        const dx = (i - (list.length - 1) / 2) * this.cell * 0.34;
+        const dx = (i - (list.length - 1) / 2) * this.cell * (list.length > 4 ? 0.26 : 0.34);
         tk.root.setPosition(this.cx(t) + dx, this.fy(t)).setDepth(this.fy(t) + 0.5 + i * 0.01);
       });
     }
@@ -773,7 +782,7 @@ export class BoardScene extends Phaser.Scene {
     } else {
       c.add(this.add.circle(0, -cell * 0.2, cell * 0.18, 0x3d7dff).setStrokeStyle(Math.max(1, cell * 0.04), 0xffffff));
     }
-    c.add(this.add.circle(cell * 0.14, -cell * 0.05, cell * 0.07, SEAT_COLORS[owner]).setStrokeStyle(1, 0xffffff));
+    c.add(this.add.circle(cell * 0.14, -cell * 0.05, cell * 0.07, SEAT_COLORS[this.tintOf(owner)]).setStrokeStyle(1, 0xffffff));
     this.traps.set(tile, c);
   }
 

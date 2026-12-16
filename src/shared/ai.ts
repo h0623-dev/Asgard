@@ -4,7 +4,7 @@
  */
 import { BOARDS, CHARACTERS, ITEMS, type TileType } from './data.ts';
 import {
-  battleBase, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, teamPower,
+  areFoes, battleBase, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, teamPower,
   type Action, type AnyState, type GameState, type Pick,
 } from './rules.ts';
 
@@ -101,7 +101,7 @@ export function botAction(s: GameState, seat: number): Action {
     if (pick('turtle') && leadGap >= 0 && lead !== null && s.players[lead].luck !== 'lo') return { t: 'item', slot: pick('turtle')!.slot };
     if (pick('owl') && p.hp <= p.maxHp * 0.4) return { t: 'item', slot: pick('owl')!.slot };
     if (pick('balloon')) {
-      const chasers = s.players.filter((o) => o.seat !== seat && !o.out && !o.finished && b.dist[o.tile] > b.dist[p.tile] && b.dist[o.tile] - b.dist[p.tile] <= 6);
+      const chasers = s.players.filter((o) => areFoes(s, seat, o.seat) && !o.out && !o.finished && b.dist[o.tile] > b.dist[p.tile] && b.dist[o.tile] - b.dist[p.tile] <= 6);
       if (chasers.length) return { t: 'item', slot: pick('balloon')!.slot };
     }
     if (pick('shoe') && b.dist[p.tile] > 4) return { t: 'item', slot: pick('shoe')!.slot };

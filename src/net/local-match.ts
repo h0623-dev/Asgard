@@ -1,12 +1,13 @@
 /**
- * 서버 없이 기기 안에서 돌리는 연습 판(봇 3명, 보상 없음).
+ * 서버 없이 기기 안에서 돌리는 연습 판(나머지 자리는 봇, 보상 없음). 판 방식(개인전·팀전)과 판을 고를 수 있다.
  * 서버(server/game-server.ts)와 같은 메시지를 내보내서 판 화면은 온라인과 똑같이 쓴다.
  */
 import { botAction, fallbackAction } from '../shared/ai.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../shared/match.ts';
-import { BATTLE_SECONDS, TURN_SECONDS, animMs, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { BOARD_IDS, MODES, type ModeId } from '../shared/data.ts';
+import { BATTLE_SECONDS, TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
-import { act, createGame, eventFor, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
+import { act, createGame, eventFor, resultPlace, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
 
 const BOT_THINK_MS = 700;
 const rand = (n: number) => Math.floor(Math.random() * n);
@@ -23,21 +24,22 @@ export class LocalMatch {
   private deadlineKey: string | null = null;
   private ended = false;
 
-  constructor(profile: Profile, emit: (m: ServerMsg) => void) {
+  constructor(profile: Profile, emit: (m: ServerMsg) => void, mode: ModeId = 'solo', board: BoardPick = 'random') {
     this.profile = profile;
     this.emit = emit;
     const mine = teamOf(profile);
     const level = averageLevel([mine]);
     const used = new Set([profile.name]);
     const leads = new Set([mine[0].id]);
-    const order = shuffle<boolean>([true, false, false, false], rand);
+    const order = shuffle<boolean>(Array.from({ length: MODES[mode].seats }, (_, i) => i === 0), rand);
     this.seats = order.map((me, seat) => {
       if (me) return { seat, name: profile.name, bot: false, connected: true, team: mine };
       const team = botTeam(level, rand, leads);
       return { seat, name: botName(team, used), bot: true, connected: true, team };
     });
     this.seat = order.indexOf(true);
-    this.state = createGame(this.seats.map((s) => ({ name: s.name, bot: s.bot, team: s.team })), rand(2 ** 31));
+    const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
+    this.state = createGame(this.seats.map((s) => ({ name: s.name, bot: s.bot, team: s.team })), rand(2 ** 31), boardId, mode);
     this.schedule(0);
     setTimeout(() => this.emit({
       t: 'start', matchId: this.id, seat: this.seat, seats: this.seats, state: viewFor(this.state, this.seat),
@@ -115,7 +117,7 @@ export class LocalMatch {
       if (this.timer) clearTimeout(this.timer);
       this.emit({ t: 'events', events: this.mine(r.events), state: viewFor(this.state, this.seat), timeLeft: 0 });
       const ranking = this.state.ranking!;
-      this.emit({ t: 'result', ranking, coins: 0, place: ranking.indexOf(this.seat) + 1, profile: this.profile });
+      this.emit({ t: 'result', ranking, coins: 0, place: resultPlace(this.state, this.seat), profile: this.profile });
     } else {
       this.schedule(animMs(r.events));
       this.emit({ t: 'events', events: this.mine(r.events), state: viewFor(this.state, this.seat), timeLeft: this.timeLeft() });

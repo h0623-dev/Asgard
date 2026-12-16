@@ -1,5 +1,5 @@
 /**
- * 주사위 보드게임 규칙 엔진(턴제, 2~4팀).
+ * 주사위 보드게임 규칙 엔진(턴제, 개인전 2~4명 · 2:2 팀전 · 3:3 팀전).
  *
  * - 서버가 이 엔진으로 판을 진행한다(권위 서버). 클라이언트는 결과 이벤트를 받아 그리기만 한다.
  * - 연습 모드(오프라인)는 같은 엔진을 브라우저에서 돌린다.
@@ -9,16 +9,18 @@
  * 전투: 덤빈 팀(공격 자리 캐릭터의 공격 주사위) 대 막는 팀(수비 자리 캐릭터의 방어 주사위).
  *   주사위 합 + 작전 보너스 + 날씨로 겨뤄 높은 쪽이 이기고, 진 팀은 체력이 깎이고 차이만큼 밀려난다.
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
+ * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
+ *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
  */
 import {
-  BOARDS, CHARACTERS, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, charStats,
-  type Board, type CharId, type Element, type ItemId, type Tile, type TileType,
+  BOARDS, CHARACTERS, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, MODES, charStats, sideOf,
+  type Board, type CharId, type Element, type ItemId, type ModeId, type Tile, type TileType,
 } from './data.ts';
 import { nextRandom, randomInt } from './rng.ts';
 
 export const MAX_ROUNDS = 30;
-/** 자리별 출발 칸(늦게 굴리는 자리 보정) */
-export const HEAD_START = [0, 1, 2, 3];
+/** 자리별 출발 칸(늦게 굴리는 자리 보정): 자리 번호만큼 앞에서 출발 */
+export const HEAD_START = [0, 1, 2, 3, 4, 5];
 /** 이동한 칸마다 차는 기술 게이지(%) */
 export const GAUGE_PER_STEP = 4;
 export const GAUGE_TILE = 25;
@@ -28,7 +30,7 @@ export const PEACE_TURNS = 3;
 /** 전투에서 진 팀이 밀려나는 최대 칸 수 */
 export const MAX_PUSH = 10;
 export const WEATHER_BONUS = 2;
-/** 상대를 이만큼 탈락시키면 승리 */
+/** 개인전: 상대를 이만큼 탈락시키면 승리 */
 export const KO_TO_WIN = 2;
 export const HEAL_GINSENG = 10;
 export const BANANA_STEPS = 3;
@@ -40,6 +42,8 @@ export type Luck = 'hi' | 'lo' | null;
 
 export interface PlayerState {
   seat: number;
+  /** 편(개인전은 자리 번호, 팀전은 0·1) */
+  side: number;
   name: string;
   bot: boolean;
   /** [공격, 수비, 작전] */
@@ -87,8 +91,9 @@ export interface BattleState {
 }
 
 export interface GameState {
-  v: 2;
+  v: 3;
   board: string;
+  mode: ModeId;
   rng: number;
   round: number;
   turn: number;
@@ -179,7 +184,8 @@ export type GameEvent =
   | { e: 'steal'; from: number; to: number; items: (ItemId | undefined)[] }
   | { e: 'out'; seat: number; by: number }
   | { e: 'finish'; seat: number }
-  | { e: 'end'; ranking: number[]; reason: 'goal' | 'ko' | 'rounds'; winner: number };
+  /** side: 이긴 편(개인전은 이긴 자리) */
+  | { e: 'end'; ranking: number[]; reason: 'goal' | 'ko' | 'rounds'; winner: number; side: number };
 
 // ── 보기(숨긴 정보 가리기) ──
 export interface PlayerView extends Omit<PlayerState, 'hand'> { hand: (ItemId | null)[] }
@@ -201,20 +207,25 @@ export function teamPower(p: { team: TeamMember[] }): number {
   return charStats(p.team[0].id, p.team[0].level).power;
 }
 
-export function createGame(setups: PlayerSetup[], seed: number, board = 'village'): GameState {
-  if (setups.length < 2 || setups.length > 4) throw new Error('2~4명이 필요합니다');
+export function createGame(setups: PlayerSetup[], seed: number, board = 'village', mode: ModeId = 'solo'): GameState {
+  const def = MODES[mode];
+  if (!def) throw new Error('없는 판 방식입니다');
+  if (mode === 'solo' ? setups.length < 2 || setups.length > 4 : setups.length !== def.seats) {
+    throw new Error(mode === 'solo' ? '2~4명이 필요합니다' : `${def.seats}명이 필요합니다`);
+  }
   const b = BOARDS[board];
+  if (!b) throw new Error('없는 판입니다');
   const players: PlayerState[] = setups.map((su, seat) => {
     if (su.team.length !== 3) throw new Error('팀은 3명입니다');
     const maxHp = teamMaxHp(su.team);
     return {
-      seat, name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
+      seat, side: sideOf(mode, seat), name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
       hp: maxHp, maxHp, tile: b.start, trail: [b.start], hand: [], gauge: 0, skip: 0, jail: 0,
       luck: null, peace: 0, out: false, finished: false, stats: { wins: 0, kos: 0, battles: 0 },
     };
   });
   const s: GameState = {
-    v: 2, board, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
+    v: 3, board, mode, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
     turnDice: 0, turnSteps: 0, boosted: false, move: null, pending: null, challenge: null, battle: null,
     battleSeq: 0, weather: null, traps: [], players, outs: [], winner: null, ranking: null,
   };
@@ -238,12 +249,19 @@ export function waitingSeats(s: AnyState): number[] {
 
 const alive = (p: AnyPlayer) => !p.out && !p.finished;
 
-/** 골에 가장 가까운 상대(바나나·거북 대상) */
+/** 팀전인지(같은 편이 있는지) */
+export const isTeamMode = (s: { mode?: ModeId }): boolean => (s.mode ?? 'solo') !== 'solo';
+/** 두 자리가 서로 상대인지(같은 편이 아닌지) */
+export function areFoes(s: AnyState, a: number, b: number): boolean {
+  return a !== b && s.players[a].side !== s.players[b].side;
+}
+
+/** 골에 가장 가까운 상대 편(바나나·거북 대상) */
 export function leaderFoe(s: AnyState, seat: number): number | null {
   const b = boardOf(s);
   let best: number | null = null;
   for (const o of s.players) {
-    if (o.seat === seat || !alive(o)) continue;
+    if (!areFoes(s, seat, o.seat) || !alive(o)) continue;
     if (best === null || b.dist[o.tile] < b.dist[s.players[best].tile]) best = o.seat;
   }
   return best;
@@ -433,7 +451,12 @@ function roll(s: GameState, p: PlayerState, ev: GameEvent[]): void {
 
 function foeAt(s: GameState, p: PlayerState, tile: number): PlayerState | null {
   if (p.peace > 0) return null;
-  return s.players.find((o) => o.seat !== p.seat && alive(o) && o.tile === tile && o.peace === 0) ?? null;
+  return s.players.find((o) => areFoes(s, p.seat, o.seat) && alive(o) && o.tile === tile && o.peace === 0) ?? null;
+}
+
+/** 이 칸에서 나를 잡는 함정(같은 편이 놓은 것은 걸리지 않는다) */
+function trapFor(s: GameState, p: PlayerState, tile: number): Trap | undefined {
+  return s.traps.find((tr) => tr.tile === tile && areFoes(s, tr.owner, p.seat));
 }
 
 /**
@@ -464,7 +487,7 @@ function advance(s: GameState, ev: GameEvent[]): void {
     p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_PER_STEP);
     const t = tileOf(s, nxt);
     if (t.type === 'goal') { flush(); s.move = null; finish(s, p, ev); return; }
-    const trap = s.traps.find((tr) => tr.tile === nxt && tr.owner !== p.seat);
+    const trap = trapFor(s, p, nxt);
     if (trap) {
       flush();
       s.move = null;
@@ -639,8 +662,25 @@ function finish(s: GameState, p: PlayerState, ev: GameEvent[]): void {
   endGame(s, 'goal', p.seat, ev);
 }
 
-/** 순위: 승자 → 골인 → 살아남은 팀(골까지 남은 칸이 적은 순, 체력 비율) → 탈락한 팀(늦게 탈락한 순) */
+/**
+ * 순위: 승자 → 골인 → 살아남은 팀(골까지 남은 칸이 적은 순, 체력 비율) → 탈락한 팀(늦게 탈락한 순).
+ * 팀전은 편끼리 묶는다: 맨 앞 사람의 편이 먼저(승자가 있으면 승자의 편), 편 안에서는 위 순서.
+ */
 export function standings(s: AnyState): number[] {
+  const solo = soloStandings(s);
+  if (!isTeamMode(s)) return solo;
+  const sideRank = (seat: number) => solo.findIndex((o) => s.players[o].side === s.players[seat].side);
+  return [...solo].sort((x, y) => sideRank(x) - sideRank(y) || solo.indexOf(x) - solo.indexOf(y));
+}
+
+/** 끝난 판에서 seat 의 결과: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2 */
+export function resultPlace(s: AnyState, seat: number): number {
+  const ranking = s.ranking ?? standings(s);
+  if (!isTeamMode(s)) return ranking.indexOf(seat) + 1;
+  return s.players[seat].side === s.players[ranking[0]].side ? 1 : 2;
+}
+
+function soloStandings(s: AnyState): number[] {
   const b = boardOf(s);
   const outAt = (seat: number) => s.outs.indexOf(seat);
   return [...s.players].sort((x, y) =>
@@ -663,7 +703,7 @@ function endGame(s: GameState, reason: 'goal' | 'ko' | 'rounds', winner: number 
   s.winner = winner;
   s.ranking = standings(s);
   s.winner = s.ranking[0];
-  ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner });
+  ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner, side: s.players[s.winner].side });
 }
 
 function endTurn(s: GameState, ev: GameEvent[]): void {
@@ -914,7 +954,7 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
   endTurn(s, ev);
 }
 
-/** 체력 0: 탈락. 상대 2팀을 탈락시켰거나 혼자 남으면 승리 */
+/** 체력 0: 탈락. 개인전은 상대 2팀을 탈락시켰거나 혼자 남으면, 팀전은 상대 편이 모두 탈락하면 승리 */
 function retire(s: GameState, p: PlayerState, by: PlayerState, ev: GameEvent[]): void {
   p.out = true;
   p.hp = 0;
@@ -925,8 +965,9 @@ function retire(s: GameState, p: PlayerState, by: PlayerState, ev: GameEvent[]):
   by.stats.kos++;
   ev.push({ e: 'out', seat: p.seat, by: by.seat });
   const left = s.players.filter(alive);
-  if (by.stats.kos >= KO_TO_WIN && alive(by)) endGame(s, 'ko', by.seat, ev);
-  else if (left.length <= 1) endGame(s, 'ko', left[0]?.seat ?? by.seat, ev);
+  const sides = new Set(left.map((o) => o.side));
+  if (!isTeamMode(s) && by.stats.kos >= KO_TO_WIN && alive(by)) endGame(s, 'ko', by.seat, ev);
+  else if (sides.size <= 1) endGame(s, 'ko', alive(by) ? by.seat : left[0]?.seat ?? by.seat, ev);
 }
 
 /** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만, 전투 준비 때 고른 것은 가린다. seat=-1은 관전 */

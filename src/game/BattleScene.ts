@@ -18,6 +18,7 @@ import { sfx } from '../audio/sound.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
 import { FX_KEY, MAP_INFO_KEY, MAP_KEY, cardKey, diceReady, iconKey, kitKey, kitOrigin, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 const FONT = 'system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
@@ -41,9 +42,11 @@ const DIE_STYLE: Record<DieStyle, { fill: number; edge: number; text: string; gl
 };
 
 /** 무대에 서는 한 팀 */
-export interface Fighter { seat: number; name: string; team: CharId[]; hp: number; maxHp: number }
+/** tint: 색 번호(theme.ts SEAT_COLORS). 개인전은 자리 번호, 팀전은 편 */
+export interface Fighter { seat: number; tint: number; name: string; team: CharId[]; hp: number; maxHp: number }
 /** a = 덤빈 팀(왼쪽), b = 막는 팀(오른쪽) */
-export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; ready?: [boolean, boolean] }
+/** board: 판 id(배경을 판 테마로) */
+export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; board: string; ready?: [boolean, boolean] }
 
 /** 전투 주사위 하나: 붐힐 주사위 그림 + 나온 수 딱지. 그림이 없으면(예전 에셋) 판에 수만 쓴다 */
 interface Die {
@@ -86,8 +89,6 @@ interface Side {
 }
 
 /** 무대 배경의 마을(가운데 분수에서 양옆으로) */
-const VILLAGE_RIGHT = ['house_blue', 'roundtree', 'house_red', 'windmill', 'bigtree', 'house_yellow', 'bigtree2', 'house_blue', 'roundtree'];
-const VILLAGE_LEFT = ['house_red', 'bigtree', 'house_yellow', 'windmill', 'roundtree', 'house_blue', 'bigtree2', 'house_red', 'bigtree'];
 
 export class BattleScene extends Phaser.Scene {
   private kit?: Kit;
@@ -357,7 +358,8 @@ export class BattleScene extends Phaser.Scene {
 
     // 하늘과 구름
     const sky = this.add.graphics();
-    sky.fillGradientStyle(0x3f9cff, 0x3f9cff, 0xc8eeff, 0xc8eeff, 1);
+    const look = BACKDROPS[info.board] ?? BACKDROPS.village;
+    sky.fillGradientStyle(look.sky[0], look.sky[0], look.sky[1], look.sky[1], 1);
     sky.fillRect(-bleed, -bleed, W + 2 * bleed, horizon + 4 * u + bleed);
     root.add(sky);
     for (let i = 0; i < 5; i++) {
@@ -376,11 +378,12 @@ export class BattleScene extends Phaser.Scene {
     const gs = 1.15 * u;
     const tile = 40 * gs;
     if (map) {
-      this.village(map, horizon);
+      this.backdrop(map, horizon, look);
+      const floor = look.floor.every((f) => map[f]) ? look.floor : ['grass0', 'grass1'];
       const step = Math.max(4, tile - 0.5);
       for (let y = horizon, r = 0; y < H + bleed; y += step, r++) {
         for (let x = -tile, c = 1; x < W + bleed; x += step, c++) {
-          root.add(this.add.image(x, y, MAP_KEY, (r + c) % 2 ? 'grass1:0' : 'grass0:0').setOrigin(0).setScale(gs + 0.02));
+          root.add(this.add.image(x, y, MAP_KEY, `${floor[(r + c) % 2]}:0`).setOrigin(0).setScale(gs + 0.02));
         }
       }
     } else {
@@ -429,7 +432,8 @@ export class BattleScene extends Phaser.Scene {
     root.add(panel);
   }
 
-  private village(map: Record<string, MapPieceInfo>, horizon: number): void {
+  /** 판 테마 배경: 가운데 큰 그림과 좌우로 늘어선 그림, 울타리(theme-maps.ts BACKDROPS) */
+  private backdrop(map: Record<string, MapPieceInfo>, horizon: number, look: Backdrop): void {
     const root = this.root!;
     const { W, u } = this;
     const vs = 1.05 * u;
@@ -443,22 +447,29 @@ export class BattleScene extends Phaser.Scene {
       return p.w * scale;
     };
     const fy = horizon + 6 * u;
-    const fw = put('fountain', W / 2, fy + 4 * u, vs * 1.1);
-    for (const [list, sign] of [[VILLAGE_RIGHT, 1], [VILLAGE_LEFT, -1]] as const) {
+    // 가운데 그림은 너무 크지 않게(큰 기계·통나무집은 줄인다)
+    const cp = map[look.center];
+    const cs = cp ? Math.min(vs * 1.1, (170 * u) / cp.w, (150 * u) / cp.h) : vs;
+    const fw = put(look.center, W / 2, fy + 4 * u, cs);
+    for (const [list, sign] of [[look.right, 1], [look.left, -1]] as const) {
       let x = W / 2 + sign * (fw / 2 + 4 * u);
       for (let i = 0; i < 40 && (sign > 0 ? x < W + 60 * u : x > -60 * u); i++) {
         const name = list[i % list.length];
-        const w = (map[name]?.w ?? 40) * vs;
-        put(name, x + sign * w / 2, fy - (name.startsWith('house') ? 0 : 2 * u));
+        const p = map[name];
+        // 큰 그림(트럭·나무)은 줄여서 늘어선 줄 높이를 맞춘다
+        const s = p ? Math.min(vs, (110 * u) / p.h) : vs;
+        const w = (p?.w ?? 40) * s;
+        put(name, x + sign * w / 2, fy - (name.startsWith('house') ? 0 : 2 * u), s);
         x += sign * (w + 6 * u);
       }
     }
     // 울타리
-    if (map.fence_white) {
-      const w = map.fence_white.w * vs;
+    const fence = look.fence;
+    if (fence && map[fence]) {
+      const w = map[fence].w * vs;
       for (let x = 0; w > 0 && x < W + w; x += w) {
         if (Math.abs(x + w / 2 - W / 2) < fw * 0.6) continue;
-        put('fence_white', x + w / 2, horizon + 18 * u);
+        put(fence, x + w / 2, horizon + 18 * u);
       }
     }
   }
@@ -475,7 +486,7 @@ export class BattleScene extends Phaser.Scene {
     const sprite = (char: CharId, x: number, y: number, scale: number) => {
       const meta = this.kit!.characters[char];
       const o = kitOrigin(meta, 'feet');
-      const look = teamChar(this, char, f.seat);
+      const look = teamChar(this, char, f.tint);
       const s = this.add.sprite(x, y, kitKey(look), meta.animations[`idle_${face}`]?.frames[0] ?? 0).setOrigin(o.x, o.y).setScale(scale);
       s.play(`${look}:idle_${face}`);
       return s;
@@ -496,7 +507,7 @@ export class BattleScene extends Phaser.Scene {
     const feet = this.Y(FEET);
     const heroScale = HERO * u;
     // 받침은 발바닥 높이에(발이 받침 가운데를 딛는다)
-    const base = this.add.ellipse(heroX, feet - soleLift(this.kit!.characters[heroChar]) * heroScale + 2 * u, 66 * u, 18 * u, SEAT_COLORS[f.seat], 0.9)
+    const base = this.add.ellipse(heroX, feet - soleLift(this.kit!.characters[heroChar]) * heroScale + 2 * u, 66 * u, 18 * u, SEAT_COLORS[f.tint], 0.9)
       .setStrokeStyle(Math.max(2, 3 * u), WHITE, 0.95);
     const hero = sprite(heroChar, heroX, feet, heroScale);
     group.add([base, hero]);
@@ -507,7 +518,7 @@ export class BattleScene extends Phaser.Scene {
     const pw = Math.min(184 * u, this.colOff * 2 - 12 * u, (W / 2 - this.colOff) * 2 - 8 * u);
     const ph = 66 * u;
     const plate = this.add.container(col, this.Y(42));
-    const color = SEAT_COLORS[f.seat];
+    const color = SEAT_COLORS[f.tint];
     const bg = this.add.graphics();
     bg.fillStyle(0x000000, 0.25).fillRoundedRect(-pw / 2, -ph / 2 + 4 * u, pw, ph, 14 * u);
     bg.fillStyle(mixColor(color, NAVY, 0.5), 0.96).fillRoundedRect(-pw / 2, -ph / 2, pw, ph, 14 * u);
@@ -522,7 +533,7 @@ export class BattleScene extends Phaser.Scene {
     plate.add([bg, roleBg, roleText, name, hpBar, hpText]);
     root.add(plate);
     const side: Side = {
-      info: f, role, dir, col, group, hero, heroChar, heroLook: teamChar(this, heroChar, f.seat), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
+      info: f, role, dir, col, group, hero, heroChar, heroLook: teamChar(this, heroChar, f.tint), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
     };
     this.drawHp(side, f.hp);
     return side;

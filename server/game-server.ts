@@ -2,9 +2,10 @@
  * 온라인 대전 서버(권위 서버).
  *
  * - 손님 계정(토큰) → 프로필(코인, 캐릭터, 팀)
- * - 빠른 대전: 4명이 모이면 시작, QUEUE_SECONDS가 지나면 빈자리를 봇으로 채워 시작
- * - 방 만들기: 4글자 코드로 친구 초대, 방장이 시작(빈자리는 봇)
- * - 연습: 봇 3명과 바로 시작(보상 절반)
+ * - 판 방식: 개인전(4명), 2:2 팀전(4명), 3:3 팀전(6명). 판(지도)은 무작위 또는 방장·연습에서 고른다
+ * - 빠른 대전: 판 방식마다 따로 줄을 서서 자리가 차면 시작, QUEUE_SECONDS가 지나면 빈자리를 봇으로 채워 시작
+ * - 방 만들기: 4글자 코드로 친구 초대, 방장이 판 방식·판을 고르고 시작(빈자리는 봇). 팀전은 각자 편을 고른다
+ * - 연습: 봇과 바로 시작(보상 절반)
  * - 판 진행: 모든 주사위·규칙은 서버가 처리, 행동 제한 시간이 지나면 봇이 대신 둔다
  *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
@@ -12,17 +13,18 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocket, WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
-import { CHAR_IDS, type CharId } from '../src/shared/data.ts';
+import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
   applyMatch, levelUp, setTeam, summon, teamOf, validName, type Profile, type ProfileResult,
 } from '../src/shared/progression.ts';
 import {
   BATTLE_SECONDS, EMOTES, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
-  type ClientMsg, type SeatInfo, type ServerMsg,
+  type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg,
 } from '../src/shared/protocol.ts';
 import {
-  act, createGame, eventFor, viewFor, waitingSeats, type Action, type GameEvent, type GameState, type Pick, type TeamMember,
+  act, createGame, eventFor, isTeamMode, resultPlace, viewFor, waitingSeats,
+  type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
 import type { ProfileStore } from './store.ts';
 
@@ -43,7 +45,8 @@ class Session {
   match: Match | null = null;
   seat = -1;
   room: Room | null = null;
-  queued = false;
+  /** 빠른 대전 줄에 선 판 방식 */
+  queued: ModeId | null = null;
   alive = true;
   lastEmote = 0;
   budget = 20;
@@ -67,7 +70,9 @@ interface Match {
   ended: boolean;
 }
 
-interface Room { code: string; host: Session; members: Session[] }
+interface RoomMember { s: Session; side: number }
+interface Room { code: string; host: Session; members: RoomMember[]; mode: ModeId; board: BoardPick }
+interface Queue { list: Session[]; timer: ReturnType<typeof setTimeout> | null; started: number }
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -95,12 +100,12 @@ function parseAction(a: unknown): Action | null {
   }
 }
 const isCharId = (x: unknown): x is CharId => typeof x === 'string' && (CHAR_IDS as readonly string[]).includes(x);
+const modeOf = (x: unknown): ModeId => (isModeId(x) ? x : 'solo');
+const boardPick = (x: unknown): BoardPick | null => (x === 'random' || isBoardId(x) ? x : null);
 
 export class GameServer {
   private sessions = new Set<Session>();
-  private queue: Session[] = [];
-  private queueTimer: ReturnType<typeof setTimeout> | null = null;
-  private queueStarted = 0;
+  private queues = new Map<ModeId, Queue>();
   private rooms = new Map<string, Room>();
   private matches = new Map<string, Match>();
   /** 프로필 id → 진행 중인 판(재접속용) */
@@ -140,12 +145,15 @@ export class GameServer {
 
   close(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
-    if (this.queueTimer) clearTimeout(this.queueTimer);
+    for (const q of this.queues.values()) if (q.timer) clearTimeout(q.timer);
     for (const m of this.matches.values()) if (m.timer) clearTimeout(m.timer);
     for (const s of this.sessions) s.ws.close();
   }
 
-  stats() { return { sessions: this.sessions.size, queue: this.queue.length, rooms: this.rooms.size, matches: this.matches.size, release: this.release }; }
+  stats() {
+    const queue = [...this.queues.values()].reduce((n, q) => n + q.list.length, 0);
+    return { sessions: this.sessions.size, queue, rooms: this.rooms.size, matches: this.matches.size, release: this.release };
+  }
 
   /**
    * 자동 업데이트(절대 규칙, CLAUDE.md): 새 묶음을 내보냈다(server/release.ts 가 latest.json 을 보고 부른다).
@@ -219,14 +227,16 @@ export class GameServer {
       case 'summon':
         this.applyProfile(s, summon(s.profile, randomInt(0, 1_000_000) / 1_000_000));
         return;
-      case 'quick': this.joinQueue(s); return;
+      case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
       case 'practice':
         if (this.busy(s)) return;
-        this.startMatch([s], true);
+        this.startMatch([{ s }], true, modeOf(msg.mode), boardPick(msg.board) ?? 'random');
         return;
-      case 'createRoom': this.createRoom(s); return;
+      case 'createRoom': this.createRoom(s, modeOf(msg.mode)); return;
       case 'joinRoom': this.joinRoom(s, typeof msg.code === 'string' ? msg.code.toUpperCase().trim() : ''); return;
+      case 'roomSet': this.roomSet(s, msg.mode, msg.board); return;
+      case 'roomSide': this.roomSide(s); return;
       case 'startRoom': this.startRoom(s); return;
       case 'leave': this.leave(s); return;
       case 'act': this.humanAct(s, msg.a); return;
@@ -308,61 +318,111 @@ export class GameServer {
   }
 
   // ── 빠른 대전 ──
-  private joinQueue(s: Session): void {
+  private queueOf(mode: ModeId): Queue {
+    let q = this.queues.get(mode);
+    if (!q) { q = { list: [], timer: null, started: 0 }; this.queues.set(mode, q); }
+    return q;
+  }
+
+  private joinQueue(s: Session, mode: ModeId): void {
     if (this.busy(s)) return;
-    s.queued = true;
-    this.queue.push(s);
-    if (this.queue.length >= 4) { this.flushQueue(); return; }
-    if (!this.queueTimer) {
-      this.queueStarted = Date.now();
-      this.queueTimer = setTimeout(() => this.flushQueue(), this.queueMs);
+    const q = this.queueOf(mode);
+    s.queued = mode;
+    q.list.push(s);
+    if (q.list.length >= MODES[mode].seats) { this.flushQueue(mode); return; }
+    if (!q.timer) {
+      q.started = Date.now();
+      q.timer = setTimeout(() => this.flushQueue(mode), this.queueMs);
     }
-    this.queueStatus();
+    this.queueStatus(mode);
   }
 
   private leaveQueue(s: Session): void {
-    if (!s.queued) return;
-    s.queued = false;
-    this.queue = this.queue.filter((q) => q !== s);
-    if (!this.queue.length && this.queueTimer) { clearTimeout(this.queueTimer); this.queueTimer = null; }
-    this.queueStatus();
+    const mode = s.queued;
+    if (!mode) return;
+    s.queued = null;
+    const q = this.queueOf(mode);
+    q.list = q.list.filter((x) => x !== s);
+    if (!q.list.length && q.timer) { clearTimeout(q.timer); q.timer = null; }
+    this.queueStatus(mode);
   }
 
-  private queueStatus(): void {
-    const left = Math.max(0, Math.ceil((this.queueStarted + this.queueMs - Date.now()) / 1000));
-    for (const q of this.queue) this.send(q, { t: 'queue', waiting: this.queue.length, seconds: left });
+  private queueStatus(mode: ModeId): void {
+    const q = this.queueOf(mode);
+    const left = Math.max(0, Math.ceil((q.started + this.queueMs - Date.now()) / 1000));
+    for (const x of q.list) this.send(x, { t: 'queue', mode, waiting: q.list.length, need: MODES[mode].seats, seconds: left });
   }
 
-  private flushQueue(): void {
-    if (this.queueTimer) { clearTimeout(this.queueTimer); this.queueTimer = null; }
-    const group = this.queue.splice(0, 4);
-    for (const g of group) g.queued = false;
-    if (group.length) this.startMatch(group, false);
-    if (this.queue.length) {
-      this.queueStarted = Date.now();
-      this.queueTimer = setTimeout(() => this.flushQueue(), this.queueMs);
-      this.queueStatus();
+  private flushQueue(mode: ModeId): void {
+    const q = this.queueOf(mode);
+    if (q.timer) { clearTimeout(q.timer); q.timer = null; }
+    const group = q.list.splice(0, MODES[mode].seats);
+    for (const g of group) g.queued = null;
+    if (group.length) this.startMatch(group.map((x) => ({ s: x })), false, mode, 'random');
+    if (q.list.length) {
+      q.started = Date.now();
+      q.timer = setTimeout(() => this.flushQueue(mode), this.queueMs);
+      this.queueStatus(mode);
     }
   }
 
   // ── 방 ──
-  private createRoom(s: Session): void {
+  private createRoom(s: Session, mode: ModeId): void {
     if (this.busy(s)) return;
     let code = '';
     do { code = Array.from({ length: 4 }, () => ROOM_CHARS[randomInt(0, ROOM_CHARS.length)]).join(''); } while (this.rooms.has(code));
-    const room: Room = { code, host: s, members: [s] };
+    const room: Room = { code, host: s, members: [{ s, side: 0 }], mode, board: 'random' };
     this.rooms.set(code, room);
     s.room = room;
     this.roomStatus(room);
+  }
+
+  /** 팀전에서 사람이 적은 편(같으면 빨강) */
+  private openSide(room: Room): number {
+    const n = (side: number) => room.members.filter((m) => m.side === side).length;
+    return n(1) < n(0) ? 1 : 0;
   }
 
   private joinRoom(s: Session, code: string): void {
     if (this.busy(s)) return;
     const room = this.rooms.get(code);
     if (!room) { this.send(s, { t: 'error', message: '방을 찾을 수 없습니다' }); return; }
-    if (room.members.length >= 4) { this.send(s, { t: 'error', message: '방이 가득 찼습니다' }); return; }
-    room.members.push(s);
+    if (room.members.length >= MODES[room.mode].seats) { this.send(s, { t: 'error', message: '방이 가득 찼습니다' }); return; }
+    room.members.push({ s, side: this.openSide(room) });
     s.room = room;
+    this.roomStatus(room);
+  }
+
+  private roomSet(s: Session, mode: unknown, board: unknown): void {
+    const room = s.room;
+    if (!room || room.host !== s) { this.send(s, { t: 'error', message: '방장만 바꿀 수 있습니다' }); return; }
+    if (mode !== undefined) {
+      if (!isModeId(mode)) return;
+      if (room.members.length > MODES[mode].seats) { this.send(s, { t: 'error', message: `${MODES[mode].name}은 ${MODES[mode].seats}명까지입니다` }); return; }
+      if (mode !== room.mode) {
+        room.mode = mode;
+        // 편을 다시 번갈아 나눈다
+        room.members.forEach((m, i) => { m.side = i % 2; });
+      }
+    }
+    if (board !== undefined) {
+      const b = boardPick(board);
+      if (b) room.board = b;
+    }
+    this.roomStatus(room);
+  }
+
+  private roomSide(s: Session): void {
+    const room = s.room;
+    if (!room) return;
+    if (!isTeamMode(room)) { this.send(s, { t: 'error', message: '팀전에서만 편을 고릅니다' }); return; }
+    const me = room.members.find((m) => m.s === s)!;
+    const other = 1 - me.side;
+    if (room.members.filter((m) => m.side === other).length >= MODES[room.mode].sideSize) {
+      this.send(s, { t: 'error', message: '그 편은 가득 찼습니다' });
+      return;
+    }
+    me.side = other;
     this.roomStatus(room);
   }
 
@@ -370,15 +430,15 @@ export class GameServer {
     const room = s.room;
     if (!room) return;
     s.room = null;
-    room.members = room.members.filter((m) => m !== s);
+    room.members = room.members.filter((m) => m.s !== s);
     if (!room.members.length) { this.rooms.delete(room.code); return; }
-    if (room.host === s) room.host = room.members[0];
+    if (room.host === s) room.host = room.members[0].s;
     this.roomStatus(room);
   }
 
   private roomStatus(room: Room): void {
-    const seats: SeatInfo[] = room.members.map((m, i) => ({ seat: i, name: m.profile!.name, bot: false, connected: true, team: teamOf(m.profile!) }));
-    for (const m of room.members) this.send(m, { t: 'room', code: room.code, host: room.host === m, seats });
+    const members = room.members.map((m) => ({ name: m.s.profile!.name, team: teamOf(m.s.profile!), side: m.side, host: room.host === m.s }));
+    room.members.forEach((m, me) => this.send(m.s, { t: 'room', code: room.code, host: room.host === m.s, mode: room.mode, board: room.board, members, me }));
   }
 
   private startRoom(s: Session): void {
@@ -386,8 +446,8 @@ export class GameServer {
     if (!room || room.host !== s) { this.send(s, { t: 'error', message: '방장만 시작할 수 있습니다' }); return; }
     this.rooms.delete(room.code);
     const members = [...room.members];
-    for (const m of members) m.room = null;
-    this.startMatch(members, false);
+    for (const m of members) m.s.room = null;
+    this.startMatch(members.map((m) => ({ s: m.s, side: isTeamMode(room) ? m.side : undefined })), false, room.mode, room.board);
   }
 
   private leave(s: Session): void {
@@ -411,11 +471,28 @@ export class GameServer {
   }
 
   // ── 판 ──
-  private startMatch(humans: Session[], practice: boolean): void {
+  /**
+   * 자리 순서는 무작위(먼저 굴리는 이점이 한 사람에게 몰리지 않게). 팀전에서 편을 고른 사람(side)은
+   * 그 편 자리(빨강 짝수, 파랑 홀수)에 앉는다. 빈자리는 봇
+   */
+  private seatOrder(humans: { s: Session; side?: number }[], mode: ModeId, rand: (n: number) => number): (Session | null)[] {
+    const n = MODES[mode].seats;
+    if (!isTeamMode({ mode }) || humans.every((h) => h.side === undefined)) {
+      return shuffle<Session | null>([...humans.map((h) => h.s), ...Array(n - humans.length).fill(null)], rand);
+    }
+    const size = MODES[mode].sideSize;
+    const sides = [0, 1].map((side) => {
+      const mine = humans.filter((h) => h.side === side).map((h) => h.s).slice(0, size);
+      return shuffle<Session | null>([...mine, ...Array(size - mine.length).fill(null)], rand);
+    });
+    return Array.from({ length: n }, (_, seat) => sides[seat % 2][seat >> 1]);
+  }
+
+  private startMatch(humanSeats: { s: Session; side?: number }[], practice: boolean, mode: ModeId, board: BoardPick): void {
     const rand = (n: number) => randomInt(0, n);
+    const humans = humanSeats.map((h) => h.s);
     const level = averageLevel(humans.map((h) => teamOf(h.profile!)));
-    // 자리 순서는 무작위(먼저 굴리는 이점이 한 사람에게 몰리지 않게)
-    const order = shuffle<Session | null>([...humans, ...Array(4 - humans.length).fill(null)], rand);
+    const order = this.seatOrder(humanSeats, mode, rand);
     const usedNames = new Set<string>();
     const leads = new Set(humans.map((h) => teamOf(h.profile!)[0].id));
     const seats: SeatRt[] = order.map((h) => {
@@ -423,7 +500,8 @@ export class GameServer {
       const team = botTeam(level, rand, leads);
       return { session: null, profileId: null, name: botName(team, usedNames), bot: true, connected: true, team };
     });
-    const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31));
+    const boardId = board === 'random' ? BOARD_IDS[rand(BOARD_IDS.length)] : board;
+    const state = createGame(seats.map((r) => ({ name: r.name, bot: r.bot, team: r.team })), randomInt(0, 2 ** 31), boardId, mode);
     const m: Match = { id: randomBytes(6).toString('base64url'), state, seats, practice, timer: null, deadlineAt: 0, deadlineKey: null, ended: false };
     this.matches.set(m.id, m);
     seats.forEach((r, seat) => {
@@ -432,7 +510,7 @@ export class GameServer {
       r.session.seat = seat;
       this.active.set(r.profileId!, m);
     });
-    this.log(`match ${m.id} start: ${seats.map((r) => r.name).join(', ')}${practice ? ' (practice)' : ''}`);
+    this.log(`match ${m.id} start (${mode}, ${boardId}): ${seats.map((r) => r.name).join(', ')}${practice ? ' (practice)' : ''}`);
     this.schedule(m, 0);
     for (const r of seats) if (r.session) this.sendStart(r.session, m);
   }
@@ -559,9 +637,9 @@ export class GameServer {
       this.active.delete(r.profileId);
       const base = r.session?.profile ?? this.store.byId(r.profileId);
       if (!base) return;
-      const place = ranking.indexOf(seat) + 1;
+      const place = resultPlace(m.state, seat);
       const st = m.state.players[seat].stats;
-      let { profile, coins } = applyMatch(base, { place, wins: st.wins, kos: st.kos });
+      let { profile, coins } = applyMatch(base, { place, wins: st.wins, kos: st.kos, team: isTeamMode(m.state) });
       if (m.practice) {
         const half = Math.floor(coins / 2);
         profile = { ...profile, coins: profile.coins - (coins - half) };

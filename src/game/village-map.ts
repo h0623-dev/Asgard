@@ -55,7 +55,7 @@ function groundAt(x: number, y: number): string {
 }
 
 /** 갈림길에서 갈라진 샛길 칸(본길이 아닌 쪽) */
-function sidePath(b: Board): Set<number> {
+export function sidePath(b: Board): Set<number> {
   const preds = b.tiles.map(() => 0);
   for (const t of b.tiles) for (const n of t.next) preds[n]++;
   const side = new Set<number>();

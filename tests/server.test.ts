@@ -8,6 +8,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { GameServer } from '../server/game-server.ts';
 import { readRelease, watchRelease } from '../server/release.ts';
 import { MemoryStore, SqliteStore, backupDatabase } from '../server/store.ts';
+import { BOARD_IDS } from '../src/shared/data.ts';
 import { PROTOCOL_VERSION, type ClientMsg, type ServerMsg } from '../src/shared/protocol.ts';
 import { waitingSeats } from '../src/shared/rules.ts';
 
@@ -174,7 +175,7 @@ describe('game server', () => {
     expect(room.code).toMatch(/^[A-Z2-9]{4}$/);
     expect(room.host).toBe(true);
     b.send({ t: 'joinRoom', code: room.code.toLowerCase() });
-    const rb = await b.wait('room', (m) => m.seats.length === 2);
+    const rb = await b.wait('room', (m) => m.members.length === 2);
     expect(rb.host).toBe(false);
     b.send({ t: 'startRoom' });
     expect((await b.wait('error')).message).toMatch(/방장/);
@@ -184,6 +185,93 @@ describe('game server', () => {
     a.send({ t: 'leave' });
     b.send({ t: 'leave' });
     a.close(); b.close();
+  }, 15000);
+
+  it('team quick match: 2:2 queue starts a 4-seat team game on some board', async () => {
+    const a = new Client();
+    const b = new Client();
+    await a.hello();
+    await b.hello();
+    a.send({ t: 'quick', mode: 'duo' });
+    b.send({ t: 'quick', mode: 'duo' });
+    const q = await a.wait('queue');
+    expect(q).toMatchObject({ mode: 'duo', need: 4 });
+    const [sa, sb] = await Promise.all([a.wait('start'), b.wait('start')]);
+    expect(sa.matchId).toBe(sb.matchId);
+    expect(sa.state.mode).toBe('duo');
+    expect(sa.seats).toHaveLength(4);
+    expect(sa.state.players.map((p) => p.side)).toEqual([0, 1, 0, 1]);
+    expect(BOARD_IDS).toContain(sa.state.board);
+    const [ra, rb] = await Promise.all([a.wait('result', () => true, 20000), b.wait('result', () => true, 20000)]);
+    expect([1, 2]).toContain(ra.place);
+    const sameSide = sa.state.players[sa.seat].side === sa.state.players[sb.seat].side;
+    if (sameSide) expect(ra.place).toBe(rb.place);
+    else expect(ra.place + rb.place).toBe(3);
+    a.close(); b.close();
+  }, 25000);
+
+  it('3:3 practice fills five bots on the chosen board', async () => {
+    const a = new Client();
+    await a.hello();
+    a.send({ t: 'practice', mode: 'trio', board: 'pirate' });
+    const start = await a.wait('start');
+    expect(start.state.mode).toBe('trio');
+    expect(start.state.board).toBe('pirate');
+    expect(start.seats.filter((s) => s.bot)).toHaveLength(5);
+    a.send({ t: 'leave' });
+    await a.wait('left');
+    a.close();
+  }, 15000);
+
+  it('rooms: the host picks mode and board, players pick sides, and seats follow the sides', async () => {
+    const a = new Client();
+    const b = new Client();
+    const c = new Client();
+    await Promise.all([a.hello(), b.hello(), c.hello()]);
+    a.send({ t: 'createRoom', mode: 'trio' });
+    const room = await a.wait('room');
+    expect(room.mode).toBe('trio');
+    b.send({ t: 'joinRoom', code: room.code });
+    c.send({ t: 'joinRoom', code: room.code });
+    const r3 = await a.wait('room', (m) => m.members.length === 3);
+    expect(r3.members.map((m) => m.side)).toEqual([0, 1, 0]);
+    // 방장이 아니면 바꿀 수 없다
+    b.send({ t: 'roomSet', board: 'ice' });
+    expect((await b.wait('error')).message).toMatch(/방장/);
+    a.send({ t: 'roomSet', board: 'factory' });
+    expect((await a.wait('room', (m) => m.board === 'factory')).board).toBe('factory');
+    // c 가 파랑 편으로(파랑 1명 → 2명)
+    c.send({ t: 'roomSide' });
+    const r4 = await c.wait('room', (m) => m.members[2].side === 1);
+    expect(r4.members.map((m) => m.side)).toEqual([0, 1, 1]);
+    a.send({ t: 'startRoom' });
+    const [sa, sb, sc] = await Promise.all([a.wait('start'), b.wait('start'), c.wait('start')]);
+    expect(sa.state.board).toBe('factory');
+    expect(sa.state.players[sa.seat].side).toBe(0);
+    expect(sb.state.players[sb.seat].side).toBe(1);
+    expect(sc.state.players[sc.seat].side).toBe(1);
+    for (const x of [a, b, c]) x.send({ t: 'leave' });
+    await Promise.all([a.wait('left'), b.wait('left'), c.wait('left')]);
+    a.close(); b.close(); c.close();
+  }, 15000);
+
+  it('rooms: a full team mode refuses another member and a smaller mode', async () => {
+    const xs = Array.from({ length: 5 }, () => new Client());
+    await Promise.all(xs.map((x) => x.hello()));
+    xs[0].send({ t: 'createRoom', mode: 'duo' });
+    const room = await xs[0].wait('room');
+    for (const x of xs.slice(1, 4)) x.send({ t: 'joinRoom', code: room.code });
+    await xs[0].wait('room', (m) => m.members.length === 4);
+    xs[4].send({ t: 'joinRoom', code: room.code });
+    expect((await xs[4].wait('error')).message).toMatch(/가득/);
+    xs[0].send({ t: 'roomSet', mode: 'trio' });
+    const big = await xs[0].wait('room', (m) => m.mode === 'trio');
+    expect(big.members.map((m) => m.side)).toEqual([0, 1, 0, 1]);
+    xs[4].send({ t: 'joinRoom', code: room.code });
+    await xs[4].wait('room');
+    xs[0].send({ t: 'roomSet', mode: 'duo' });
+    expect((await xs[0].wait('error')).message).toMatch(/4명까지/);
+    for (const x of xs) x.close();
   }, 15000);
 
   it('returns a disconnected player to the same match seat', async () => {

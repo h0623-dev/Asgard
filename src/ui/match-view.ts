@@ -11,8 +11,8 @@ import type { BoardScene } from '../game/BoardScene.ts';
 import { applyEvent } from '../game/view-state.ts';
 import type { NetStatus } from '../net/connection.ts';
 import { battleOdds } from '../shared/ai.ts';
-import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, POSITIONS, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
-import { KO_COINS, PLACE_COINS, WIN_COINS } from '../shared/progression.ts';
+import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
+import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
 import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import {
   MAX_ROUNDS, battleBase, itemBlockReason, pickBlockReason, skillBlockReason, teamPower, waitingSeats,
@@ -49,6 +49,10 @@ export class MatchView {
   private readonly seat: number;
   private readonly practice: boolean;
   private seats: SeatInfo[];
+  /** 자리마다 색 번호(theme.ts SEAT_CSS·SEAT_COLORS): 개인전은 자리 번호, 팀전은 편(0 빨강, 1 파랑) */
+  private readonly tint: number[];
+  /** 팀전인가 */
+  private readonly team: boolean;
   /** 화면에 보이는 상태(연출 중에 조금씩 바뀐다) */
   private view: GameView;
   /** 서버가 마지막으로 보낸 상태 */
@@ -98,13 +102,16 @@ export class MatchView {
     this.view = structuredClone(start.state);
     this.final = start.state;
     this.deadline = Date.now() + start.timeLeft;
+    this.tint = start.state.players.map((p) => p.side);
+    this.team = start.state.mode !== 'solo';
     this.build();
     this.renderAll();
+    this.introBanner();
     void import('../game/board-game.ts')
       .then((m) => {
         this.stageOf = m.battleStage;
         this.stopBoard = m.stopBoard;
-        return m.startBoard(this.field, { view: this.final, art: hasArt(), onTileTap: (id) => this.onTileTap(id) });
+        return m.startBoard(this.field, { view: this.final, art: hasArt(), me: this.seat, onTileTap: (id) => this.onTileTap(id) });
       })
       .then((scene) => {
         if (this.destroyed) return;
@@ -187,9 +194,12 @@ export class MatchView {
     soundBtn.addEventListener('click', () => showModal('소리', soundToggles(), [{ label: '닫기', primary: true }], { dismissable: true }));
     const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, '나가기');
     leaveBtn.addEventListener('click', () => this.confirmLeave());
-    const head = el('div', { class: 'm-head' }, this.roundEl, this.weatherEl, el('div', { class: 'grow' }), soundBtn, emoteBtn, leaveBtn);
+    const mySide = this.final.players[this.seat]?.side ?? 0;
+    const sideTag = this.team ? el('div', { class: 'm-side', style: `--c:${SEAT_CSS[mySide]}` }, SIDE_NAMES[mySide]) : el('span');
+    const head = el('div', { class: 'm-head' }, this.roundEl, sideTag, this.weatherEl, el('div', { class: 'grow' }), soundBtn, emoteBtn, leaveBtn);
 
-    const players = el('div', { class: 'm-players' });
+    // 팀전은 편끼리 모아 보여 준다(자리 번호는 편이 번갈아 있다)
+    const players = el('div', { class: `m-players n${this.seats.length}${this.team ? ' teams' : ''}` });
     this.chips = this.seats.map((s) => {
       const hpFill = el('i');
       const hpText = el('span');
@@ -198,8 +208,11 @@ export class MatchView {
       const info = el('div', { class: 'chip-info' });
       const badge = el('div', { class: 'chip-badge' });
       const emote = el('div', { class: 'chip-emote' });
-      const root = el('button', { type: 'button', class: `chip${s.seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[s.seat]}` },
-        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26, '', s.seat), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
+      const tint = this.tint[s.seat] ?? s.seat;
+      const order = this.team ? tint * 10 + s.seat : s.seat;
+      const ally = this.team && s.seat !== this.seat && tint === this.tint[this.seat];
+      const root = el('button', { type: 'button', class: `chip${s.seat === this.seat ? ' me' : ''}${ally ? ' ally' : ''}`, style: `--c:${SEAT_CSS[tint]};order:${order}` },
+        el('div', { class: 'chip-top' }, portrait(s.team[0].id, 26, '', tint), el('div', { class: 'chip-name' }, s.seat === this.seat ? `${s.name} (나)` : s.bot ? s.name.replace(/^AI /, '') : s.name)),
         el('div', { class: 'hp' }, hpFill, hpText),
         el('div', { class: 'gauge' }, gauge),
         el('div', { class: 'chip-bot' }, cards, info),
@@ -374,7 +387,7 @@ export class MatchView {
       return el('div', { class: 'wait-text' }, text);
     }
     const text = f.turn === this.seat ? '처리 중…' : `${this.name(f.turn)}의 차례`;
-    return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[f.turn]}` }, text);
+    return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[this.tint[f.turn]]}` }, text);
   }
 
   private showPrompt(...children: (HTMLElement | string)[]): void {
@@ -585,9 +598,9 @@ export class MatchView {
   private stageInfo(a: number, b: number, forced: boolean, ready?: [boolean, boolean]): StageInfo {
     const f = (seat: number) => {
       const p = this.view.players[seat];
-      return { seat, name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp };
+      return { seat, tint: this.tint[seat], name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp };
     };
-    return { a: f(a), b: f(b), forced, mySeat: this.seat, ready };
+    return { a: f(a), b: f(b), forced, mySeat: this.seat, board: this.final.board, ready };
   }
 
   private setStageOpen(on: boolean): void {
@@ -629,7 +642,7 @@ export class MatchView {
         await wait(ms(600));
         break;
       case 'roll':
-        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[e.seat], ms(950));
+        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[this.tint[e.seat]], ms(950));
         break;
       case 'move':
         await sc.move(e.seat, e.path, ms(180));
@@ -711,7 +724,7 @@ export class MatchView {
             this.setStageOpen(true);
             await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced, e.ready), ms(1350))]);
           } else {
-            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, SEAT_CSS, ms(1350))]);
+            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, this.tint, ms(1350))]);
           }
         }
         break;
@@ -727,7 +740,7 @@ export class MatchView {
           await stage.fight(e, this.stageInfo(e.a.seat, e.b.seat, arena), ms(5900));
           this.setStageOpen(false);
         } else {
-          await showBattle(this.fx, e, this.seats, SEAT_CSS, this.seat, ms(5900));
+          await showBattle(this.fx, e, this.seats, this.tint, this.seat, ms(5900));
         }
         const loser = e.winner === 'a' ? e.b : e.a;
         if (loser.damage) sc.hurt(loser.seat);
@@ -754,6 +767,7 @@ export class MatchView {
       case 'end':
         this.ended = true;
         if (e.reason === 'rounds') this.banner(`${MAX_ROUNDS}라운드 끝!`, 1600);
+        else if (this.team) this.banner(`${SIDE_NAMES[e.side]} 승리!${e.reason === 'ko' ? ' (모두 탈락시켰다)' : ''}`, 1600);
         else if (e.reason === 'ko') this.banner(`${this.name(e.winner)} 승리! (탈락시키기)`, 1600);
         await wait(ms(800));
         break;
@@ -844,13 +858,14 @@ export class MatchView {
       const def = CHARACTERS[m.id];
       const st = charStats(m.id, m.level);
       const role = i === 0 ? `공격 주사위 ${st.atk}개 · 공격력 ${st.power}` : i === 1 ? `방어 주사위 ${st.def}개` : `작전 +${st.wit}`;
-      list.append(el('div', { class: 'ti-row' }, portrait(m.id, 36, '', seat),
+      list.append(el('div', { class: 'ti-row' }, portrait(m.id, 36, '', this.tint[seat]),
         el('div', { class: 'ti-text' }, el('b', {}, `${POSITIONS[i]} · ${def.name} Lv.${m.level} (${ELEMENT_NAMES[def.el]})`),
           el('span', { class: 'ti-role' }, role),
           el('small', {}, `기술 ${def.skill.name}(${def.skill.cost}%): ${def.skill.desc}`))));
     }
     list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
-    showModal(s.name, list, [{ label: '닫기' }], { dismissable: true });
+    const title = this.team ? `${s.name} · ${SIDE_NAMES[p.side]}${p.side === this.tint[this.seat] ? '(우리 편)' : ''}` : s.name;
+    showModal(title, list, [{ label: '닫기' }], { dismissable: true });
   }
 
   private openEmotes(): void {
@@ -885,21 +900,40 @@ export class MatchView {
     const f = this.final;
     const b = BOARDS[f.board];
     const rows = el('div', { class: 'result-list' });
+    const winSide = f.players[m.ranking[0]]?.side;
     m.ranking.forEach((seat, i) => {
       const p = f.players[seat];
       const s = this.seats[seat];
-      rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[seat]}` },
-        el('b', { class: 'rr-place' }, PLACE_LABEL[i]), portrait(s.team[0].id, 32, '', seat),
+      const tint = this.tint[seat];
+      // 팀전은 편마다 줄을 나눈다(순위는 이긴 편이 먼저)
+      if (this.team && (i === 0 || f.players[m.ranking[i - 1]].side !== p.side)) {
+        rows.append(el('div', { class: 'rr-side', style: `--c:${SEAT_CSS[tint]}` }, `${SIDE_NAMES[p.side]} · ${p.side === winSide ? '승리' : '패배'}`));
+      }
+      rows.append(el('div', { class: `rr${seat === this.seat ? ' me' : ''}`, style: `--c:${SEAT_CSS[tint]}` },
+        el('b', { class: 'rr-place' }, this.team ? '' : PLACE_LABEL[i]), portrait(s.team[0].id, 32, '', tint),
         el('div', { class: 'rr-name' }, s.name), el('div', { class: 'rr-info' }, p.finished ? '골인!' : p.out ? '탈락' : `남은 ${b.dist[p.tile]}칸`)));
     });
     const st = f.players[this.seat].stats;
+    const base = this.team ? `${m.place === 1 ? '승리' : '패배'} ${m.place === 1 ? TEAM_COINS.win : TEAM_COINS.lose}` : `순위 ${PLACE_COINS[m.place - 1] ?? 0}`;
     const reward = this.local
       ? el('p', { class: 'reward' }, '오프라인 연습은 보상이 없습니다')
       : el('div', { class: 'reward' },
         el('div', { class: 'reward-coins' }, icon('coin', '₩', 22), el('b', {}, `+${m.coins}`)),
-        el('small', {}, `순위 ${PLACE_COINS[m.place - 1] ?? 0} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
+        el('small', {}, `${base} + 전투 승리 ${st.wins}×${WIN_COINS} + 탈락시킴 ${st.kos}×${KO_COINS}${this.practice ? ' → 연습은 절반' : ''}`));
     const body = el('div', {}, rows, reward);
-    showModal(m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`, body,
+    const title = this.team
+      ? (m.place === 1 ? `승리! ${SIDE_NAMES[f.players[this.seat].side]}` : '아쉽게 졌습니다')
+      : (m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`);
+    showModal(title, body,
       [{ label: '로비로', primary: true, back: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
+  }
+
+  /** 판이 열릴 때: 판 이름과 판 방식(팀전이면 내 편) */
+  private introBanner(): void {
+    const f = this.final;
+    if (f.round > 1 || f.players.some((p) => p.tile !== 0)) return;
+    const mode = MODES[f.mode];
+    const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';
+    setTimeout(() => { if (!this.destroyed) this.banner(`${BOARDS[f.board].name} · ${mode.name}${side}`, 2000); }, 400);
   }
 }

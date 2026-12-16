@@ -6,11 +6,16 @@ import {
   BUILD_ID, CONTENT_ID_LABEL, COPYRIGHT_TEXT, GAME_TITLE, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, privacyUrl, serverUrl,
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
-import { CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, POSITIONS, TILE_NAMES, charStats, levelGain, type CharId, type TileType } from '../shared/data.ts';
 import {
-  DUPLICATE_REFUND, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, levelCost, summonRates, validName, type Profile,
+  BOARDS, BOARD_IDS, CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, MODES, MODE_IDS, POSITIONS, SIDE_NAMES, TILE_NAMES,
+  charStats, isBoardId, isModeId, levelGain, type CharId, type ModeId, type TileType,
+} from '../shared/data.ts';
+import {
+  DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, summonRates, validName, type Profile,
 } from '../shared/progression.ts';
-import { QUEUE_SECONDS, type ClientMsg, type SeatInfo } from '../shared/protocol.ts';
+import { QUEUE_SECONDS, type BoardPick, type ClientMsg, type RoomMember } from '../shared/protocol.ts';
+import { STORAGE_KEYS } from '../config.ts';
+import { localSaveStorage as storage } from '../platform/storage.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { soundToggles } from './sound-ui.ts';
@@ -21,16 +26,32 @@ import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.t
 export interface LobbyState {
   profile: Profile | null;
   net: NetStatus;
-  queue: { waiting: number; seconds: number; at: number } | null;
-  room: { code: string; host: boolean; seats: SeatInfo[] } | null;
+  queue: { mode: ModeId; waiting: number; need: number; seconds: number; at: number } | null;
+  room: { code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number } | null;
 }
 
 export interface LobbyHost {
   readonly state: LobbyState;
   send(msg: ClientMsg): boolean;
-  practice(): void;
+  practice(mode: ModeId, board: BoardPick): void;
   reconnect(): void;
 }
+
+/** 마지막으로 고른 판 방식·판(기기에만 저장) */
+function loadPrefs(): { mode: ModeId; board: BoardPick } {
+  try {
+    const raw = JSON.parse(storage.load(STORAGE_KEYS.playPrefs) ?? '{}') as { mode?: unknown; board?: unknown };
+    return {
+      mode: isModeId(raw.mode) ? raw.mode : 'solo',
+      board: raw.board === 'random' || isBoardId(raw.board) ? raw.board : 'random',
+    };
+  } catch {
+    return { mode: 'solo', board: 'random' };
+  }
+}
+
+const boardName = (b: BoardPick) => (b === 'random' ? '무작위' : BOARDS[b].name);
+const boardDesc = (b: BoardPick) => (b === 'random' ? '여섯 판 가운데 하나를 무작위로 고릅니다' : BOARDS[b].desc);
 
 type Tab = 'play' | 'chars' | 'summon' | 'info';
 const TABS: [Tab, string][] = [['play', '대전'], ['chars', '캐릭터'], ['summon', '뽑기'], ['info', '정보']];
@@ -47,12 +68,15 @@ export class Lobby {
   private nav!: HTMLElement;
   private queueTimer: ReturnType<typeof setInterval> | null = null;
   private roomCode = '';
+  private mode: ModeId;
+  private board: BoardPick;
   /** 대전 탭 위쪽 마을 마당(한 번 만들어 계속 쓴다: 다시 그려도 걷던 자리 그대로) */
   private yard: LobbyYard | null = null;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
     this.host = host;
+    ({ mode: this.mode, board: this.board } = loadPrefs());
     this.head = el('header', { class: 'l-head' });
     this.body = el('main', { class: 'l-body' });
     this.nav = el('nav', { class: 'l-tabs' });
@@ -111,27 +135,30 @@ export class Lobby {
     this.yard.setChars((p?.team ?? ['dizni', 'dao', 'bazzi']) as CharId[], CHAR_IDS.filter((id) => p?.chars[id]), p?.name ?? '손님');
     box.append(this.yard.el, this.teamCard());
     const st = this.host.state;
+    const mode = MODES[this.mode];
+    const ais = mode.seats - 1;
     if (!this.online) {
       const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
       retry.addEventListener('click', () => this.host.reconnect());
-      const practice = el('button', { type: 'button', class: 'btn primary big' }, '오프라인 연습', el('small', {}, 'AI 3명과 · 보상 없음'));
-      practice.addEventListener('click', () => this.host.practice());
+      const practice = el('button', { type: 'button', class: 'btn primary big' }, '오프라인 연습', el('small', {}, `${mode.name} · AI ${ais}명과 · 보상 없음`));
+      practice.addEventListener('click', () => this.host.practice(this.mode, this.board));
       box.append(el('section', { class: 'card' },
         el('p', { class: 'notice' }, st.net === 'connecting' ? '서버에 연결하는 중…' : '서버에 연결할 수 없습니다. 온라인 대전은 연결된 뒤에 할 수 있습니다.'),
-        el('div', { class: 'row' }, retry)), practice);
+        el('div', { class: 'row' }, retry)), this.modeCard(), this.boardCard('연습할 판'), practice);
     } else if (st.queue) {
       const cancel = el('button', { type: 'button', class: 'btn' }, '취소');
       cancel.addEventListener('click', () => this.host.send({ t: 'cancel' }));
       box.append(el('section', { class: 'card queue' },
-        el('div', { class: 'spinner' }), el('b', {}, `상대를 찾는 중… (${st.queue.waiting}/4명)`),
+        el('div', { class: 'spinner' }), el('b', {}, `${MODES[st.queue.mode].name} 상대를 찾는 중… (${st.queue.waiting}/${st.queue.need}명)`),
         el('p', { class: 'queue-left' }, this.queueText()), cancel));
     } else if (st.room) {
       box.append(this.roomCard(st.room));
     } else {
-      const quick = el('button', { type: 'button', class: 'btn primary big' }, '빠른 대전', el('small', {}, `4명이 모이면 시작 · ${QUEUE_SECONDS}초가 지나면 빈자리는 AI`));
-      quick.addEventListener('click', () => this.host.send({ t: 'quick' }));
+      const quick = el('button', { type: 'button', class: 'btn primary big' }, `빠른 대전 · ${mode.name}`,
+        el('small', {}, `${mode.seats}명이 모이면 시작 · ${QUEUE_SECONDS}초가 지나면 빈자리는 AI · 판은 무작위`));
+      quick.addEventListener('click', () => this.host.send({ t: 'quick', mode: this.mode }));
       const create = el('button', { type: 'button', class: 'btn' }, '방 만들기');
-      create.addEventListener('click', () => this.host.send({ t: 'createRoom' }));
+      create.addEventListener('click', () => this.host.send({ t: 'createRoom', mode: this.mode }));
       const code = el('input', { class: 'code-input', maxlength: '4', placeholder: '방 코드', autocapitalize: 'characters', autocomplete: 'off', value: this.roomCode });
       code.addEventListener('input', () => { this.roomCode = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); code.value = this.roomCode; });
       const join = el('button', { type: 'button', class: 'btn' }, '참가');
@@ -139,15 +166,52 @@ export class Lobby {
         if (this.roomCode.length !== 4) { toast('방 코드 4글자를 넣어 주세요'); return; }
         this.host.send({ t: 'joinRoom', code: this.roomCode });
       });
-      const practice = el('button', { type: 'button', class: 'btn big' }, '연습', el('small', {}, 'AI 3명과 바로 시작 · 보상 절반'));
-      practice.addEventListener('click', () => this.host.practice());
-      box.append(quick,
+      const practice = el('button', { type: 'button', class: 'btn big' }, `연습 · ${boardName(this.board)}`, el('small', {}, `${mode.name} · AI ${ais}명과 바로 시작 · 보상 절반`));
+      practice.addEventListener('click', () => this.host.practice(this.mode, this.board));
+      box.append(this.modeCard(), quick,
         el('section', { class: 'card' }, el('h3', {}, '친구와 대전'), el('div', { class: 'row' }, create, el('div', { class: 'grow' }), code, join)),
-        practice);
+        this.boardCard('연습할 판'), practice);
     }
     box.append(el('section', { class: 'card' }, el('h3', {}, '보상'),
-      el('p', { class: 'muted' }, `순위별 코인 ${PLACE_COINS.join(' / ')} · 몬스터 처치·배틀 승리마다 +5`)));
+      el('p', { class: 'muted' }, `개인전 순위별 코인 ${PLACE_COINS.join(' / ')} · 팀전 이긴 편 ${TEAM_COINS.win} / 진 편 ${TEAM_COINS.lose}`),
+      el('p', { class: 'muted' }, `전투에서 이길 때마다 +${WIN_COINS} · 상대 팀을 탈락시키면 +${KO_COINS} · 연습은 절반`)));
     return box;
+  }
+
+  private savePrefs(): void {
+    storage.save(STORAGE_KEYS.playPrefs, JSON.stringify({ mode: this.mode, board: this.board }));
+  }
+
+  /** 판 방식 고르기(개인전·2:2·3:3). onPick 이 있으면 방장이 방의 판 방식을 바꾼다 */
+  private modeCard(current: ModeId = this.mode, onPick?: (m: ModeId) => void): HTMLElement {
+    const row = el('div', { class: 'seg' });
+    for (const id of MODE_IDS) {
+      const b = el('button', { type: 'button', class: `btn small${id === current ? ' on' : ''}` }, MODES[id].name);
+      b.addEventListener('click', () => {
+        if (onPick) { onPick(id); return; }
+        this.mode = id;
+        this.savePrefs();
+        this.render();
+      });
+      row.append(b);
+    }
+    return el('section', { class: 'card' }, el('h3', {}, '판 방식'), row, el('p', { class: 'muted' }, MODES[current].desc));
+  }
+
+  /** 판(지도) 고르기. onPick 이 있으면 방장이 방의 판을 바꾼다 */
+  private boardCard(title: string, current: BoardPick = this.board, onPick?: (b: BoardPick) => void): HTMLElement {
+    const grid = el('div', { class: 'board-grid' });
+    for (const id of ['random', ...BOARD_IDS] as BoardPick[]) {
+      const b = el('button', { type: 'button', class: `board-pick b-${id}${id === current ? ' on' : ''}` }, el('b', {}, boardName(id)));
+      b.addEventListener('click', () => {
+        if (onPick) { onPick(id); return; }
+        this.board = id;
+        this.savePrefs();
+        this.render();
+      });
+      grid.append(b);
+    }
+    return el('section', { class: 'card' }, el('h3', {}, title), grid, el('p', { class: 'muted' }, boardDesc(current)));
   }
 
   private queueText(): string {
@@ -171,24 +235,49 @@ export class Lobby {
   }
 
   private roomCard(room: NonNullable<LobbyState['room']>): HTMLElement {
-    const list = el('div', { class: 'room-seats' });
-    for (let i = 0; i < 4; i++) {
-      const s = room.seats[i];
-      list.append(s
-        ? el('div', { class: 'room-seat' }, portrait(s.team[0].id, 32, '', i), el('span', {}, s.name))
-        : el('div', { class: 'room-seat empty' }, el('div', { class: 'pic empty', style: '--s:32px' }), el('span', {}, '빈자리 (AI)')));
+    const mode = MODES[room.mode];
+    const team = mode.sideSize > 1;
+    const seat = (m: RoomMember | undefined, color: number, mine: boolean) => m
+      ? el('div', { class: `room-seat${mine ? ' me' : ''}` }, portrait(m.team[0].id, 32, '', color), el('span', {}, m.name), m.host ? el('small', { class: 'host' }, '방장') : el('span'))
+      : el('div', { class: 'room-seat empty' }, el('div', { class: 'pic empty', style: '--s:32px' }), el('span', {}, '빈자리 (AI)'));
+    let list: HTMLElement;
+    if (team) {
+      list = el('div', { class: 'room-sides' });
+      for (const side of [0, 1]) {
+        const col = el('div', { class: `room-side s${side}` }, el('b', {}, SIDE_NAMES[side]));
+        const who = room.members.map((m, i) => ({ m, i })).filter((x) => x.m.side === side);
+        for (let k = 0; k < mode.sideSize; k++) col.append(seat(who[k]?.m, side, who[k]?.i === room.me));
+        list.append(col);
+      }
+    } else {
+      list = el('div', { class: 'room-seats' });
+      for (let i = 0; i < mode.seats; i++) list.append(seat(room.members[i], i, i === room.me));
     }
     const leave = el('button', { type: 'button', class: 'btn' }, '방 나가기');
     leave.addEventListener('click', () => this.host.send({ t: 'leave' }));
-    const actions = el('div', { class: 'row' }, leave, el('div', { class: 'grow' }));
+    const actions = el('div', { class: 'row' }, leave);
+    if (team) {
+      const swap = el('button', { type: 'button', class: 'btn' }, '편 바꾸기');
+      swap.addEventListener('click', () => this.host.send({ t: 'roomSide' }));
+      actions.append(swap);
+    }
+    actions.append(el('div', { class: 'grow' }));
     if (room.host) {
       const start = el('button', { type: 'button', class: 'btn primary' }, '시작하기');
       start.addEventListener('click', () => this.host.send({ t: 'startRoom' }));
       actions.append(start);
-    } else actions.append(el('span', { class: 'muted' }, '방장이 시작하기를 기다리는 중'));
-    return el('section', { class: 'card room' },
+    }
+    const card = el('section', { class: 'card room' },
       el('p', { class: 'muted' }, '친구에게 방 코드를 알려 주세요'),
-      el('div', { class: 'room-code' }, room.code), list, actions);
+      el('div', { class: 'room-code' }, room.code),
+      el('p', { class: 'room-rule' }, `${mode.name} · ${boardName(room.board)}`), list, actions,
+      room.host ? el('span') : el('p', { class: 'muted' }, '방장이 판 방식과 판을 고르고 시작합니다'));
+    if (!room.host) return card;
+    // 방장: 판 방식과 판을 바꿀 수 있다
+    const box = el('div', { class: 'room-box' }, card,
+      this.modeCard(room.mode, (m) => this.host.send({ t: 'roomSet', mode: m })),
+      this.boardCard('판', room.board, (b) => this.host.send({ t: 'roomSet', board: b })));
+    return box;
   }
 
   private teamCard(): HTMLElement {

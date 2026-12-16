@@ -23,8 +23,10 @@ export const SUMMON_COST = 200;
 export const DUPLICATE_REFUND = 100;
 export const RARITY_RATES: Record<Rarity, number> = { common: 0.6, rare: 0.32, legend: 0.08 };
 export const RARITY_NAMES: Record<Rarity, string> = { common: '일반', rare: '희귀', legend: '전설' };
-/** 순위별 코인(1~4등) */
+/** 개인전 순위별 코인(1~4등) */
 export const PLACE_COINS = [100, 70, 50, 30];
+/** 팀전: 이긴 편, 진 편 모두 같은 코인 */
+export const TEAM_COINS = { win: 90, lose: 40 } as const;
 /** 전투에서 이길 때마다 */
 export const WIN_COINS = 5;
 /** 상대 팀을 탈락시킬 때마다 */
@@ -106,9 +108,11 @@ export function summon(p: Profile, rand: number): ProfileResult {
   return { ok: true, profile: { ...p, coins, chars }, summoned: { id, duplicate } };
 }
 
-export interface MatchResult { place: number; wins: number; kos: number }
+/** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2. team: 팀전인지 */
+export interface MatchResult { place: number; wins: number; kos: number; team?: boolean }
 export function matchCoins(r: MatchResult): number {
-  return (PLACE_COINS[r.place - 1] ?? 0) + r.wins * WIN_COINS + r.kos * KO_COINS;
+  const base = r.team ? (r.place === 1 ? TEAM_COINS.win : TEAM_COINS.lose) : (PLACE_COINS[r.place - 1] ?? 0);
+  return base + r.wins * WIN_COINS + r.kos * KO_COINS;
 }
 
 export function applyMatch(p: Profile, r: MatchResult): { profile: Profile; coins: number } {

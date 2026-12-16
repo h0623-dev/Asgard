@@ -62,6 +62,8 @@ export const STORAGE_KEYS = {
   updatePending: 'boomhill-dice/update-pending',
   /** 자동 업데이트: 적용하지 못한 묶음의 빌드 번호 */
   updateFailed: 'boomhill-dice/update-failed',
+  /** 대전 탭에서 마지막으로 고른 판 방식·판 */
+  playPrefs: 'boomhill-dice/play-prefs',
 } as const;
 
 /**

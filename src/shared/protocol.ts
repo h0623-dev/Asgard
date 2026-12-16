@@ -2,20 +2,25 @@
  * 클라이언트 ↔ 서버 메시지(WebSocket, JSON 한 줄씩).
  * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
  */
-import type { CharId } from './data.ts';
+import type { BoardId, CharId, ModeId } from './data.ts';
 import type { Profile } from './progression.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
 /**
  * 3: hello 에 build(빌드 번호)를 보내고, 서버가 {t:'update'} 로 업데이트를 요구할 수 있다(자동 업데이트).
+ * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
 export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[] }
+/** 방에서 고르는 판: 판 id 또는 무작위 */
+export type BoardPick = BoardId | 'random';
+/** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
+export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean }
 
 export type ClientMsg =
   /** build: 앱의 빌드 번호(config.ts BUILD_ID). 서버가 내보낸 최신 묶음과 다르면 update 를 받는다 */
@@ -24,11 +29,16 @@ export type ClientMsg =
   | { t: 'setTeam'; team: CharId[] }
   | { t: 'levelUp'; id: CharId }
   | { t: 'summon' }
-  | { t: 'quick' }
+  /** 빠른 대전: 판 방식마다 따로 줄을 선다. 판은 무작위 */
+  | { t: 'quick'; mode?: ModeId }
   | { t: 'cancel' }
-  | { t: 'practice' }
-  | { t: 'createRoom' }
+  | { t: 'practice'; mode?: ModeId; board?: BoardPick }
+  | { t: 'createRoom'; mode?: ModeId }
   | { t: 'joinRoom'; code: string }
+  /** 방장: 판 방식·판 바꾸기 */
+  | { t: 'roomSet'; mode?: ModeId; board?: BoardPick }
+  /** 팀전 방에서 내 편 바꾸기 */
+  | { t: 'roomSide' }
   | { t: 'startRoom' }
   | { t: 'leave' }
   | { t: 'act'; a: Action }
@@ -40,12 +50,13 @@ export type ServerMsg =
   | { t: 'welcome'; token: string; profile: Profile }
   | { t: 'profile'; profile: Profile; note?: string; summoned?: { id: CharId; duplicate: boolean } }
   | { t: 'error'; message: string }
-  | { t: 'queue'; waiting: number; seconds: number }
-  | { t: 'room'; code: string; host: boolean; seats: SeatInfo[] }
+  | { t: 'queue'; mode: ModeId; waiting: number; need: number; seconds: number }
+  | { t: 'room'; code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number }
   | { t: 'start'; matchId: string; seat: number; seats: SeatInfo[]; state: GameView; timeLeft: number; practice: boolean }
   | { t: 'events'; events: GameEvent[]; state: GameView; timeLeft: number }
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }
+  /** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2 */
   | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile }
   | { t: 'left' }
   /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */

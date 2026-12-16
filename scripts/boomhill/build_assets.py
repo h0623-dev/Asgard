@@ -97,7 +97,7 @@ DICE_KEY = 3
 
 CELL = 40  # 붐힐 BnB 맵 한 칸(px)
 
-# 보드 지형(src/game/village-map.ts): 이름 -> (원본 그림, 종류)
+# 보드 지형(src/game/village-map.ts 붐힐마을, src/game/theme-maps.ts 다른 판들): 이름 -> (원본 그림, 종류)
 #  ground: 한 칸 바닥(첫 프레임 그대로) · deco: 장식(첫 프레임) · anim: 장식(원본 애니메이션 전체)
 #  canal: 위아래 둑이 있는 물길 한 칸(원본 40x80 물길을 한 칸 높이로 줄여 붙임)
 MAP = {
@@ -139,6 +139,102 @@ MAP = {
     'fence_wood': ('Tile61__Fence01', 'deco'),
     'ship_blue': ('Tile07__ShipBlue', 'anim'),
     'ship_red': ('Tile07__ShipRed', 'anim'),
+    # ── 포레스트(Tile05) ──
+    'lawn2': ('Tile05__TileA02', 'ground'),
+    'lawn3': ('Tile05__TileB02', 'ground'),
+    'bigtree3': ('Tile05__Tree03', 'deco'),
+    'stump2': ('Tile05__Tree01', 'deco'),
+    'plant0': ('Tile05__Plant00', 'deco'),
+    'plant1': ('Tile05__Plant04', 'deco'),
+    'plant2': ('Tile05__Plant07', 'deco'),
+    'rock_moss': ('Tile05__Rock00', 'deco'),
+    'rock_stone': ('Tile05__Rock02', 'deco'),
+    'temple': ('Tile05__Temple01', 'deco'),
+    'well': ('Tile05__Well00', 'anim'),
+    'hedge': ('Tile05__Block01', 'deco'),
+    'hedge2': ('Tile05__Block02', 'deco'),
+    'apple_box': ('Tile05__Apple01', 'deco'),
+    # ── 해적선(Tile04): 갑판·돛대·짐 ──
+    'deck0': ('Tile04__TileA00', 'ground'),
+    'deck1': ('Tile04__TileA01', 'ground'),
+    'deck_path': ('Tile04__TileC00', 'ground'),
+    'deck_grate': ('Tile04__TileCross04', 'ground'),
+    'deck_hatch': ('Tile04__TileCross09', 'ground'),
+    'mast': ('Tile04__MastTileA', 'anim'),
+    'lamp': ('Tile04__Lamp01Ani', 'anim'),
+    'chest_blue': ('Tile04__Chest01', 'deco'),
+    'chest_red': ('Tile04__Chest04', 'deco'),
+    'cargo': ('Tile04__Box03', 'deco'),
+    'cargo_gold': ('Tile04__Box00', 'deco'),
+    'barrel': ('Tile04__WaterTank_02', 'deco'),
+    'barrel_water': ('Tile04__WaterTank_00', 'deco'),
+    'bollard': ('Tile04__Rope', 'deco'),
+    'cabin_door': ('Tile04__Structure01', 'deco'),
+    'cabin_round': ('Tile04__Structure02', 'deco'),
+    'metal_box': ('Tile04__MetalBox00', 'deco'),
+    # ── 팩토리(Tile03·Tile59·TileConv): 철판·컨베이어·기계 ──
+    'plate0': ('Tile03__Tile02', 'ground'),
+    'plate1': ('Tile03__Tile03', 'ground'),
+    'plate_bolt': ('Tile03__Tile00', 'ground'),
+    'plate_vent': ('Tile03__Tile04', 'ground'),
+    'plate_x': ('Tile03__Tile06', 'ground'),
+    'plate_path': ('Tile59__Tile00', 'ground'),
+    'belt_r': ('TileConv__Conveyor06', 'anim'),
+    'belt_l': ('TileConv__Conveyor02', 'anim'),
+    'belt_d': ('TileConv__Conveyor04', 'anim'),
+    'machine': ('Tile03__machine', 'anim'),
+    'machine_big': ('Tile59__Machine', 'anim'),
+    'truck_green': ('Tile03__TruckGreen', 'deco'),
+    'truck_red': ('Tile03__TruckRed', 'deco'),
+    'tank_blue': ('Tile03__Glass00', 'anim'),
+    'tank_green': ('Tile03__Glass01', 'anim'),
+    'box_blue': ('Tile03__BoxBlue', 'deco'),
+    'box_sky': ('Tile03__BoxSky', 'deco'),
+    'paper_box': ('Tile03__PaperBox00', 'deco'),
+    'cone': ('Tile03__Safety00', 'deco'),
+    'arrow_green': ('Tile03__SafetySign00', 'deco'),
+    'arrow_blue': ('Tile03__SafetySign04', 'deco'),
+    'hazard': ('Tile03__Block00', 'deco'),
+    'steel_block': ('Tile03__Block01', 'deco'),
+    'pool': ('Tile59__Tile10', 'anim'),
+    # ── 베거이 사막(Tile01) ──
+    'sand0': ('Tile01__Road00', 'ground'),
+    'sand1': ('Tile01__Road06', 'ground'),
+    'sand2': ('Tile01__Sand00', 'ground'),
+    'sand_path': ('Tile01__Sand02', 'ground'),
+    'cactus': ('Tile01__Cactus00', 'deco'),
+    'cactus2': ('Tile01__Cactus01', 'deco'),
+    'cactus_flower': ('Tile01__Cactus02', 'deco'),
+    'palm': ('Tile01__Tree00', 'deco'),
+    'palm2': ('Tile01__Tree01', 'deco'),
+    'oasis': ('Tile01__Oasis00', 'anim'),
+    'tent_blue': ('Tile01__TentBlue', 'deco'),
+    'tent_orange': ('Tile01__TentOrange', 'deco'),
+    'tent_red': ('Tile01__TentRed', 'deco'),
+    'hut_green': ('Tile01__Structure01', 'deco'),
+    'hut_blue': ('Tile01__Structure02', 'deco'),
+    'hut_olive': ('Tile01__Structure03', 'deco'),
+    'desert_rock': ('Tile01__Rock00', 'deco'),
+    'sand_brick': ('Tile01__Brick00', 'deco'),
+    'desert_barrel': ('Tile01__Structure00', 'deco'),
+    # ── 아이스리온 랜드(Tile02) ──
+    'ice0': ('Tile02__Ice00', 'ground'),
+    'ice1': ('Tile02__Ice01', 'ground'),
+    'icewater': ('Tile02__Icewater08', 'ground'),
+    'icewater2': ('Tile02__Icewater09', 'ground'),
+    'ice_floe': ('Tile02__Icewater10', 'ground'),
+    'snowman_blue': ('Tile02__Snowman00', 'anim'),
+    'snowman_orange': ('Tile02__Snowman01', 'anim'),
+    'snowman_green': ('Tile02__Snowman02', 'anim'),
+    'snowman_gray': ('Tile02__Snowman03', 'anim'),
+    'pine': ('Tile02__Tree00', 'deco'),
+    'cabin': ('Tile02__Cabin00', 'anim'),
+    'ice_block': ('Tile02__IceBlock00', 'deco'),
+    'ice_block2': ('Tile02__IceBlock03', 'deco'),
+    'bucket_red': ('Tile02__Bucket03', 'deco'),
+    'bucket_green': ('Tile02__Bucket02', 'deco'),
+    'logs': ('Tile02__Wood00', 'deco'),
+    'stump_snow': ('Tile02__Wood02', 'deco'),
 }
 MAP_SHEET_W = 1024
 
@@ -211,7 +307,8 @@ def map_piece(bnb_dir, src, kind, Image):
     if kind == 'anim' and anims:
         a = max(anims, key=lambda x: len(x['frames']))
         order = [i for i in a['frames'] if i in frames]
-        ms = [m or 100 for m in a['frame_ms']][:len(order)]
+        # 원본 컨베이어는 30ms 라 너무 빨라 보인다: 80ms 아래는 80ms 로
+        ms = [max(m or 100, 80) for m in a['frame_ms']][:len(order)]
     return align_frames(frames, order, ms, kind == 'anim', Image)
 
 
