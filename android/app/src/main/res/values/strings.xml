@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">BNB 주사위를 굴려라</string>
-    <string name="title_activity_main">BNB 주사위를 굴려라</string>
+    <string name="app_name">풍선마블</string>
+    <string name="title_activity_main">풍선마블</string>
     <string name="package_name">com.steey.dice</string>
     <string name="custom_url_scheme">com.steey.dice</string>
 </resources>

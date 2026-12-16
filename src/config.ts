@@ -3,10 +3,11 @@
  * 랩 트랙 관련 표기(콘텐츠 고유번호, IP 표기 문구)는 반드시 이 파일 한 곳에서만 관리한다.
  */
 /**
- * TODO: 정식 게임명 확정. 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')과
- * 다른 회사 게임(장르 참고작)의 이름은 쓰지 않는다.
+ * 게임명(2026-12-16 '풍선마블'로 바꿈). 앱 이름(capacitor.config.ts, android strings.xml),
+ * index.html, deploy/site 페이지, 스토어 글(docs/05)도 같이 바꾼다.
+ * 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')과 다른 회사 게임의 이름은 쓰지 않는다.
  */
-export const GAME_TITLE = 'BNB 주사위를 굴려라';
+export const GAME_TITLE = '풍선마블';
 /** 사람이 읽는 버전(package.json 의 version) */
 export const GAME_VERSION = __APP_VERSION__;
 /**

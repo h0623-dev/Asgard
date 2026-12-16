@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // Google 로그인 설정(Google Cloud 콘솔의 Android OAuth 클라이언트)도 이 이름에 묶인다.
 const config: CapacitorConfig = {
   appId: 'com.steey.dice',
-  appName: 'BNB 주사위를 굴려라',
+  appName: '풍선마블',
   webDir: 'dist',
   android: { backgroundColor: '#0f1420' },
   plugins: {

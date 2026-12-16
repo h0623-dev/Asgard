@@ -365,7 +365,8 @@ export class TitleScreen {
       el('h1', { class: 'title-logo', 'aria-label': GAME_TITLE },
         el('span', { class: 'logo-top' },
           this.dice[0],
-          el('span', { class: 'logo-head', 'data-text': head }, head),
+          // 글자 수에 맞춰 크기를 줄여 양옆 주사위와 함께 한 줄에 들어가게 한다
+          el('span', { class: 'logo-head', 'data-text': head, style: `--n:${[...head].length}` }, head),
           this.dice[1]),
         sub ? el('span', { class: 'logo-sub' }, sub) : ''),
       this.loading,
