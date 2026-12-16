@@ -21,6 +21,7 @@ import type { WebSocketServer } from 'ws';
 import { botAction, fallbackAction } from '../src/shared/ai.ts';
 import { BOARD_IDS, CHAR_IDS, MODES, isBoardId, isModeId, type BoardId, type CharId, type ModeId } from '../src/shared/data.ts';
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
+import { claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { averageLevel, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
@@ -365,10 +366,12 @@ export class GameServer {
         if (!Array.isArray(msg.team) || !msg.team.every(isCharId)) return;
         this.applyProfile(s, setTeam(s.profile, msg.team));
         return;
-      case 'levelUp':
+      case 'levelUp': {
         if (!isCharId(msg.id)) return;
-        this.applyProfile(s, levelUp(s.profile, msg.id));
+        const r = levelUp(s.profile, msg.id);
+        this.applyProfile(s, r.ok ? { ...r, profile: track(r.profile, 'level', 1, Date.now()) } : r);
         return;
+      }
       case 'summon':
         this.applyProfile(s, summon(s.profile, randomInt(0, 1_000_000) / 1_000_000));
         return;
@@ -404,6 +407,16 @@ export class GameServer {
       case 'ranking': this.sendRanking(s); return;
       case 'watch': this.watch(s, msg.uid, msg.match); return;
       case 'unwatch': this.unwatch(s); return;
+      case 'daily': this.daily(s); return;
+      case 'missionClaim':
+        if (msg.idx !== 'bonus' && !Number.isInteger(msg.idx)) return;
+        this.daily(s);
+        this.applyProfile(s, claimMission(s.profile!, msg.idx, Date.now()));
+        return;
+      case 'mailClaim':
+        if (msg.id !== undefined && !Number.isInteger(msg.id)) return;
+        this.applyProfile(s, claimMail(s.profile, msg.id, Date.now()));
+        return;
       default: return;
     }
   }
@@ -436,8 +449,10 @@ export class GameServer {
       }
     }
     if (s.profile && this.online.get(s.profile.id) === s) this.online.delete(s.profile.id); // Google 로 다른 기록으로 바꿀 때
-    const rolled = rollSeason(profile, Date.now()); // 시즌이 바뀐 뒤 처음 들어오면 지난 시즌 보상을 준다
-    if (rolled.profile !== profile) { profile = rolled.profile; this.store.save(profile); }
+    const now = Date.now();
+    const rolled = rollSeason(profile, now); // 시즌이 바뀐 뒤 처음 들어오면 지난 시즌 보상을 준다
+    const day = dailyUpdate(rolled.profile, now); // 오늘 처음이면 출석·새 미션·기념 선물
+    if (day.profile !== profile) { profile = day.profile; this.store.save(profile); }
     s.profile = profile;
     s.uid = publicId(profile.id);
     this.online.set(profile.id, s);
@@ -446,6 +461,7 @@ export class GameServer {
     this.loadFriends(s);
     this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid });
     if (rolled.ended) this.send(s, { t: 'season', ended: rolled.ended });
+    if (day.attended) this.send(s, { t: 'attend', ...day.attended });
     this.pushFriends(s, true);
     this.friendOnline(s);
     const m = this.active.get(profile.id);
@@ -537,6 +553,24 @@ export class GameServer {
     s.fresh = false;
     this.log('account deleted');
     this.send(s, { t: 'deleted' });
+  }
+
+  /** 날이 바뀌었으면 출석·새 미션·기념 선물(앱이 미션·우편함 창을 열 때, 날이 바뀐 것 같을 때 묻는다). 바뀐 게 있을 때만 보낸다 */
+  private daily(s: Session): void {
+    const d = dailyUpdate(s.profile!, Date.now());
+    if (d.profile === s.profile) return;
+    s.profile = d.profile;
+    this.store.save(d.profile);
+    this.send(s, { t: 'profile', profile: d.profile });
+    if (d.attended) this.send(s, { t: 'attend', ...d.attended });
+  }
+
+  /** 미션 진행처럼 조용히 바뀐 프로필(바뀐 게 없으면 아무것도 안 한다) */
+  private quietProfile(s: Session, p: Profile): void {
+    if (p === s.profile) return;
+    s.profile = p;
+    this.store.save(p);
+    this.send(s, { t: 'profile', profile: p });
   }
 
   private applyProfile(s: Session, r: ProfileResult): void {
@@ -992,10 +1026,13 @@ export class GameServer {
       if (!base) return;
       const place = resultPlace(m.state, seat);
       const st = m.state.players[seat].stats;
-      const { profile, coins, delta, ended } = applyMatch(base, {
+      const now = Date.now();
+      const done = applyMatch(base, {
         place, wins: st.wins, kos: st.kos, team: isTeamMode(m.state),
-        kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId, at: Date.now(), otherHumans: m.humans - 1,
+        kind: m.kind, mode: m.state.mode, board: m.state.board as BoardId, at: now, otherHumans: m.humans - 1,
       });
+      const { coins, delta, ended } = done;
+      const profile = trackMatch(done.profile, { kind: m.kind, wins: st.wins, kos: st.kos, first: place === 1 }, now); // 하루 미션
       this.store.save(profile);
       if (r.session) {
         r.session.profile = profile;
@@ -1073,6 +1110,7 @@ export class GameServer {
     s.lastChat = now;
     s.lastChatText = text;
     for (const x of to) this.send(x, { t: 'chat', line });
+    if (ch === 'plaza') this.quietProfile(s, track(s.profile!, 'chat', 1, now)); // 하루 미션 '광장에서 이야기하기'
   }
 
   private stateOf(s: Session): UserState {

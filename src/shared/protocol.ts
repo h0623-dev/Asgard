@@ -13,7 +13,8 @@ export type { Profile };
  * 4: 판 방식(개인전·2:2·3:3)과 판(지도) 고르기. 게임 상태에 mode·편(side)이 생겼다.
  *    (같은 4 안에서 Google 로그인 google·googleSwitch, 채팅 chat·광장 plaza·초대 invite·알림 notice,
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
- *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch' 를 더했다.
+ *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
+ *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -105,7 +106,13 @@ export type ClientMsg =
   /** 관전 시작: 그 사람(공개 번호 uid)이 하는 판, 또는 광장 목록의 판(match) */
   | { t: 'watch'; uid?: string; match?: string }
   /** 관전 그만두기 */
-  | { t: 'unwatch' };
+  | { t: 'unwatch' }
+  /** 오늘의 미션·출석·우편을 새로 맞춘다(날이 바뀌었을 수 있을 때. 바뀐 게 있으면 profile·attend 를 받는다) */
+  | { t: 'daily' }
+  /** 다 한 미션 보상 받기(idx: 오늘 미션 자리) / 모든 미션 보너스('bonus') */
+  | { t: 'missionClaim'; idx: number | 'bonus' }
+  /** 우편 받기: id 가 있으면 그 우편, 없으면 모두 */
+  | { t: 'mailClaim'; id?: number };
 
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
@@ -147,6 +154,8 @@ export type ServerMsg =
   | { t: 'ranking'; season: string; top: RankRow[]; me: { rank: number; points: number } | null }
   /** 지난 시즌이 끝났다: 등급 보상 코인을 받았다(접속할 때 한 번) */
   | { t: 'season'; ended: SeasonRecord }
+  /** 오늘 처음 접속해 출석 도장을 찍었다: 7일 판의 count 째 날, 선물 coins 는 우편함으로 갔다. total: 모두 몇 번 출석했나 */
+  | { t: 'attend'; count: number; coins: number; total: number }
   /** 관전하던 판이 끝났다(ranking: 순위 자리 번호) */
   | { t: 'watchEnd'; ranking: number[] }
   /** 판을 관전하는 사람 수가 바뀌었다(판 사람과 관전하는 사람 모두에게) */

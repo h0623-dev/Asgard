@@ -39,6 +39,8 @@ export class App implements LobbyHost, MatchHost {
   private match: MatchView | null = null;
   /** 판 도중에 끝난 시즌(판을 닫은 뒤 보상 창을 띄운다) */
   private seasonEnded: SeasonRecord | null = null;
+  /** 판 도중에 찍힌 출석 도장(판을 닫은 뒤 알린다) */
+  private attended: Extract<ServerMsg, { t: 'attend' }> | null = null;
   private local: LocalMatch | null = null;
   private kicked = false;
   /** 새 버전이 나와 끝내기만 남았다(자동 업데이트) */
@@ -198,6 +200,7 @@ export class App implements LobbyHost, MatchHost {
     this.lobby.show();
     this.lobby.render();
     if (this.seasonEnded) { this.showSeason(this.seasonEnded); this.seasonEnded = null; }
+    if (this.attended) { this.lobby.onAttend(this.attended); this.attended = null; }
   }
 
   /** 지난 시즌이 끝났다: 등급과 받은 보상 코인(코인은 이미 프로필에 들어 있다) */
@@ -314,6 +317,10 @@ export class App implements LobbyHost, MatchHost {
       case 'season':
         if (this.match) this.seasonEnded = m.ended;
         else this.showSeason(m.ended);
+        break;
+      case 'attend':
+        if (this.match) this.attended = m;
+        else this.lobby.onAttend(m);
         break;
       case 'notice':
         toast(m.message);

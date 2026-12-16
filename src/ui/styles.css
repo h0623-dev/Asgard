@@ -580,3 +580,46 @@ a.btn { color: inherit; text-decoration: none; }
 .live-face { display: flex; align-items: center; gap: 4px; background: var(--card); border-radius: 8px; padding: 2px 6px 2px 2px; max-width: 48%; }
 .live-face small { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-face.bot { opacity: .7; }
+
+/* ── 하루 미션·출석·우편함 ── */
+.l-daily-btns { display: flex; gap: 6px; flex: none; }
+.l-daily { position: relative; border: 1px solid var(--line); background: var(--card2); border-radius: 9px; padding: 4px 8px; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.l-daily .tab-badge { top: -7px; right: -7px; }
+.modal.daily-modal { width: min(380px, 100%); text-align: left; }
+.modal.daily-modal .modal-title { text-align: center; }
+.daily-in { display: flex; flex-direction: column; gap: 8px; color: var(--text); }
+.daily-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.daily-h b { font-size: 14px; }
+.daily-note { margin: 0; line-height: 1.45; }
+.attend-board { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.attend-cell { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 0 4px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); font-size: 11px; color: var(--muted); overflow: hidden; }
+.attend-cell b { color: var(--gold); font-size: 12px; }
+.attend-cell.last { border-color: #b08a2a; background: linear-gradient(#3b3220, #2a2418); }
+.attend-day { font-weight: 800; }
+.attend-cell.done { opacity: .9; }
+.attend-cell.done .pic, .attend-cell.done b { opacity: .45; }
+.attend-stamp { position: absolute; inset: auto 2px 50% 2px; transform: translateY(50%) rotate(-14deg); border: 2px solid #ff6b5f; border-radius: 6px; color: #ff6b5f; font-size: 11px; font-weight: 900; text-align: center; background: rgba(22,29,46,.55); }
+.attend-cell.today { box-shadow: 0 0 0 2px var(--gold); }
+.attend-pop .attend-cell.today .attend-stamp { animation: stamp .45s ease-out; }
+@keyframes stamp { from { transform: translateY(50%) rotate(-14deg) scale(2.2); opacity: 0; } to { transform: translateY(50%) rotate(-14deg) scale(1); opacity: 1; } }
+.attend-pop { display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.attend-pop p { margin: 0; color: var(--text); }
+.attend-pop .muted { color: var(--muted); }
+.gold { color: var(--gold); }
+.mission, .mail { display: flex; align-items: center; gap: 8px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.mission-main, .mail-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mission-text, .mail-title { font-size: 13px; font-weight: 800; }
+.mission-bar { height: 6px; border-radius: 3px; background: var(--card); overflow: hidden; }
+.mission-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s; }
+.mission.done { border-color: var(--gold); }
+.mission.done .mission-bar i { background: var(--gold); }
+.mission.claimed { opacity: .6; }
+.mission.claimed .mission-bar i { background: var(--ok); }
+.mission.bonus { background: linear-gradient(#3b3220, #2a2418); border-color: #b08a2a; }
+.mission .btn, .mail .btn { flex: none; min-width: 52px; }
+.d-coins { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--gold); font-size: 13px; }
+.mail-body { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.mail .soon { color: #ff9b8f; }
+.mail-all { width: 100%; }
+.mail-empty { text-align: center; font-size: 14px; color: var(--text); margin: 8px 0 0; }
+.daily-in > .muted { text-align: center; }

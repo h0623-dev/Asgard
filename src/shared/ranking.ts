@@ -32,7 +32,7 @@ export function tierOf(points: number): Tier {
 }
 
 /** 대한민국 시간(UTC+9) */
-const KST = 9 * 3600_000;
+export const KST = 9 * 3600_000;
 
 /** 그때의 시즌: 'YYYY-MM'(대한민국 시간) */
 export function seasonOf(now: number): string {

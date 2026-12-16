@@ -3,6 +3,7 @@
  * 결제는 아직 없다. 넣게 되면 Google Play 결제만 쓴다(Lab Track 규정, 인게임 광고 금지).
  */
 import { BOARD_IDS, CHARACTERS, CHAR_IDS, MAX_LEVEL, MODE_IDS, type BoardId, type CharId, type ModeId, type Rarity } from './data.ts';
+import { emptyDaily, repairDaily, type AttendState, type DailyState, type Mail } from './daily.ts';
 import { RANK_START, rankDelta, seasonOf, softReset, tierOf, type TierId } from './ranking.ts';
 import type { TeamMember } from './rules.ts';
 
@@ -32,6 +33,15 @@ export interface Profile {
   seasons: SeasonRecord[];
   /** 지난 판(최근 RECENT_MAX 판, 새것이 앞) */
   recent: MatchRecord[];
+  /** 오늘의 미션(src/shared/daily.ts) */
+  daily: DailyState;
+  /** 출석 */
+  attend: AttendState;
+  /** 우편함(새것이 앞)과 우편 번호를 매기는 수 */
+  mail: Mail[];
+  mailSeq: number;
+  /** 이미 받은 기념 선물 id */
+  events: string[];
 }
 
 export const RECENT_MAX = 20;
@@ -58,6 +68,7 @@ export function newProfile(id: string, name: string, now: number): Profile {
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
+    ...emptyDaily(),
   };
 }
 
@@ -96,7 +107,7 @@ export function repairProfile(p: Profile): Profile {
   return {
     id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), chars, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
-    rank, seasons, recent,
+    rank, seasons, recent, ...repairDaily(p),
   };
 }
 

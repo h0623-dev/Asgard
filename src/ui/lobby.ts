@@ -26,6 +26,7 @@ import { localSaveStorage as storage } from '../platform/storage.ts';
 import { sfx } from '../audio/sound.ts';
 import { block, blockedList, isBlocked, unblock } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
+import { DailyUi } from './daily-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { showModal, toast } from './modal.ts';
@@ -125,10 +126,17 @@ export class Lobby {
   /** 서버에서 받은 이번 시즌 랭킹과 마지막으로 물은 때 */
   private ranking: Extract<ServerMsg, { t: 'ranking' }> | null = null;
   private rankAsked = 0;
+  /** 머리줄의 미션·우편 버튼과 그 창 */
+  private readonly daily: DailyUi;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
     this.host = host;
+    this.daily = new DailyUi({
+      get profile() { return host.state.profile; },
+      get online() { return host.state.net === 'online'; },
+      send: (msg) => host.send(msg),
+    });
     ({ mode: this.mode, board: this.board } = loadPrefs());
     this.head = el('header', { class: 'l-head' });
     this.body = el('main', { class: 'l-body' });
@@ -189,6 +197,7 @@ export class Lobby {
     }
     this.renderHead();
     this.renderNav();
+    this.daily.refresh();
     const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.plazaTab() : this.tab === 'friends' ? this.friendsTab()
       : this.tab === 'rank' ? this.rankTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.replaceChildren(content);
@@ -268,6 +277,11 @@ export class Lobby {
     else toast(`친구 ${m.name}님이 접속했어요`);
   }
 
+  /** 오늘 처음 접속해 출석 도장을 찍었다(서버 attend) */
+  onAttend(m: Extract<ServerMsg, { t: 'attend' }>): void {
+    this.daily.showAttend(m);
+  }
+
   /** 이번 시즌 랭킹을 받았다(서버 ranking) */
   onRanking(m: Extract<ServerMsg, { t: 'ranking' }>): void {
     this.ranking = m;
@@ -290,6 +304,7 @@ export class Lobby {
     name.addEventListener('click', () => this.rename());
     this.head.replaceChildren(
       el('div', { class: 'l-title' }, GAME_TITLE),
+      el('div', { class: 'l-daily-btns' }, ...this.daily.buttons()),
       el('div', { class: 'l-me' }, dot, name, el('div', { class: 'l-coins' }, icon('coin', '₩', 18), el('b', {}, String(p?.coins ?? 0)))),
     );
   }
