@@ -10,7 +10,10 @@
   // 업로드가 따로 받는 임시 인증을 써서, API 토큰을 프록시가 붙여 주는 작업 환경에서는 올라가지 않는다
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   "durable_objects": {
-    "bindings": [{ "name": "GAME", "class_name": "GameHub" }]
+    "bindings": [{ "name": "GAME", "class_name": "GameHub" }],
+    // 올리면 게임 방을 바로 새 코드로 다시 시작한다(기본값은 잠들 때까지 최대 5분 기다리는데, 게임 방은 접속·타이머 때문에 잠들지 않아
+    // 그동안 새 앱이 옛 서버에 붙는다). 진행 중인 판은 끝나고 접속은 끊겼다가 다시 붙는다
+    "code_update_strategy": { "mode": "immediate" }
   },
   // 무료 요금제에서도 쓰는 SQLite 저장소 Durable Object
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameHub"] }],
