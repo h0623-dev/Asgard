@@ -6,7 +6,7 @@
  * TODO: 정식 게임명 확정. 넥슨 공식작·후속작으로 오인될 이름(예: '크레이지아케이드 ○○')과
  * 다른 회사 게임(장르 참고작)의 이름은 쓰지 않는다.
  */
-export const GAME_TITLE = '붐힐 주사위 대작전 (가제)';
+export const GAME_TITLE = 'BNB 주사위를 굴려라';
 export const GAME_VERSION = '0.2.0';
 
 // ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
