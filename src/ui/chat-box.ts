@@ -61,7 +61,7 @@ export class ChatBox {
     this.ch = opts.channels[0].id;
     this.log = el('div', { class: 'chat-log', role: 'log', 'aria-live': 'polite' });
     this.input = el('input', { class: 'chat-input', maxlength: String(CHAT_MAX), placeholder: opts.channels[0].placeholder ?? opts.placeholder, enterkeyhint: 'send', autocomplete: 'off' });
-    this.sendBtn = el('button', { type: 'button', class: 'btn small primary chat-send' }, '보내기');
+    this.sendBtn = el('button', { type: 'button', class: 'btn small chat-send' }, '보내기');
     this.note = el('p', { class: 'chat-note notice' });
     this.note.hidden = true;
     this.input.addEventListener('keydown', (e) => {

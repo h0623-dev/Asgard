@@ -29,7 +29,7 @@ import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
-import { cardIcon, hasArt, icon, plateName, portrait, uiPic } from './pics.ts';
+import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 import { SEAT_CSS, wait } from './theme.ts';
@@ -332,14 +332,14 @@ export class MatchView {
     this.weatherEl = el('div', { class: 'm-weather' });
     // 다른 사람이 있는 온라인 판: 채팅 창(이모트 포함). 혼자 하는 연습: 이모트만
     const chatOn = !this.local && !this.watching && this.seats.some((x) => x.seat !== this.seat && !x.bot);
-    const emoteBtn = el('button', { type: 'button', class: 'btn small m-chatbtn' }, chatOn ? '채팅' : '이모트', el('i', { class: 'tab-badge', hidden: '' }));
+    const emoteBtn = el('button', { type: 'button', class: 'icon-btn small m-chatbtn', 'aria-label': chatOn ? '채팅' : '이모트' }, icon('emote_hi', chatOn ? '채팅' : '이모트', 22), el('i', { class: 'tab-badge', hidden: '' }));
     if (chatOn) {
       this.chatBtn = emoteBtn;
       emoteBtn.addEventListener('click', () => this.toggleChat());
     } else emoteBtn.addEventListener('click', () => this.openEmotes());
-    const soundBtn = el('button', { type: 'button', class: 'btn small' }, '소리');
+    const soundBtn = el('button', { type: 'button', class: 'icon-btn small', 'aria-label': '소리' }, uiIcon('speaker', '소리'));
     soundBtn.addEventListener('click', () => showModal('소리', soundToggles(), [{ label: '닫기', primary: true }], { dismissable: true }));
-    const leaveBtn = el('button', { type: 'button', class: 'btn small ghost' }, this.watching ? '관전 끝' : '나가기');
+    const leaveBtn = el('button', { type: 'button', class: 'icon-btn small exit', 'aria-label': this.watching ? '관전 끝' : '나가기' }, uiIcon('exit', this.watching ? '끝' : '나가기'));
     leaveBtn.addEventListener('click', () => this.confirmLeave());
     const mySide = this.final.players[this.seat]?.side ?? 0;
     const sideTag = this.watching ? el('div', { class: 'm-side watch' }, '관전 중')
@@ -501,7 +501,7 @@ export class MatchView {
       const sk = CHARACTERS[m.id].skill;
       const ok = this.skillReason(idx) === null;
       const btn = el('button', { type: 'button', class: `skill-btn w-${sk.when}${ok ? '' : ' dim'}${me.gauge >= sk.cost ? ' full' : ''}${this.popKey === `s${idx}` ? ' sel' : ''}` },
-        portrait(m.id, 22, '', this.seat), el('span', {}, sk.name), el('small', {}, `${sk.cost}%`));
+        portrait(m.id, 26, '', this.seat), el('span', { class: 'sk-text' }, el('span', {}, sk.name), el('small', {}, `${sk.cost}%`)));
       btn.addEventListener('click', () => this.openSkill(idx));
       return btn;
     }));

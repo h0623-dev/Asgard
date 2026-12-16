@@ -35,24 +35,12 @@ export function uiPic(name: string): string {
   return uiOk ? new URL(`${ART_BASE}ui/${name}.png`, location.href).href : '';
 }
 
-/**
- * 화면 조각(에셋 파이프라인 build_ui)이 있으면 <html> 에 ui-art 를 붙이고,
- * 조각마다 CSS 변수 --ui-<이름> 에 그림 주소를 넣는다(styles.css 의 .ui-art 규칙이 border-image 로 쓴다).
- * 주소는 절대 주소로 넣는다: 변수 속 url() 이 어느 파일 기준으로 풀리는지에 기대지 않으려고.
- */
+/** 화면 조각(에셋 파이프라인 build_ui)이 있으면 쓴다. 아이콘·글자 그림을 미리 받아 둔다(처음 그릴 때 깜빡이지 않게) */
 function useUiKit(ui: unknown): void {
-  const kit = ui as { buttons?: Record<string, unknown>; panels?: Record<string, unknown>; tiles?: string[]; icons?: string[]; art?: string[]; words?: string[] } | undefined;
+  const kit = ui as { buttons?: Record<string, unknown>; panels?: Record<string, unknown>; icons?: string[] } | undefined;
   if (!kit?.buttons || !kit.panels) return;
   uiOk = true;
-  const root = document.documentElement;
-  const names = [
-    ...Object.keys(kit.buttons).flatMap((n) => [n, `${n}_down`]),
-    ...Object.keys(kit.panels), ...(kit.tiles ?? []), ...(kit.icons ?? []), ...(kit.art ?? []), ...(kit.words ?? []),
-  ];
-  for (const n of names) root.style.setProperty(`--ui-${n}`, `url("${uiPic(n)}")`);
-  root.classList.add('ui-art');
-  // 버튼·판넬은 화면이 뜨자마자 쓰이므로 미리 받아 둔다(처음 그릴 때 빈 버튼이 깜빡이지 않게)
-  for (const n of [...Object.keys(kit.buttons), ...Object.keys(kit.panels), ...(kit.tiles ?? [])]) new Image().src = uiPic(n);
+  for (const n of kit.icons ?? []) new Image().src = uiPic(n);
 }
 
 function fallback(text: string, cls: string): HTMLElement {
@@ -99,6 +87,13 @@ export function icon(name: string, fallbackText: string, size = 24): HTMLElement
   if (artOk) box.append(img(`${ART_BASE}kit/icons/${name}.png`, '', fb));
   else fb();
   return box;
+}
+
+/** 화면 아이콘(public/boomhill/ui/: person, speaker, exit, help, crown 등). 그림이 없으면 글자 */
+export function uiIcon(name: string, fallbackText: string): HTMLElement {
+  if (!uiOk) return el('b', { class: 'ui-ico-txt' }, fallbackText);
+  const i = el('img', { src: uiPic(name), alt: fallbackText, draggable: 'false' });
+  return i;
 }
 
 /** 꾸미기 작은 그림(장식·물풍선·이름표, deco/icon/). 없으면 이름 첫 글자 */

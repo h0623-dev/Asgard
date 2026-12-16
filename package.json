@@ -27,6 +27,7 @@
     "@capacitor/core": "^9.2.0",
     "@capgo/capacitor-updater": "^9.1.4",
     "@kfonts/nexon-bazzi": "^0.3.0",
+    "@kfonts/nexon-lv1-gothic": "^0.2.0",
     "phaser": "^4.3.0",
     "ws": "^8.23.2"
   },

@@ -10,7 +10,7 @@ import type { Profile } from '../shared/progression.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
-import { icon } from './pics.ts';
+import { icon, uiIcon } from './pics.ts';
 
 export interface DailyHost {
   readonly profile: Profile | null;
@@ -42,23 +42,16 @@ export class DailyUi {
 
   constructor(host: DailyHost) { this.host = host; }
 
-  /** 머리줄 버튼 두 개(받을 것이 있으면 숫자) */
+  /** 홈 마당 옆 아이콘 버튼 두 개(받을 것이 있으면 숫자) */
   buttons(): HTMLElement[] {
     const p = this.host.profile;
     const now = Date.now();
-    const btn = (label: string, n: number, cls: string, onClick: () => void) => {
-      const b = el('button', { type: 'button', class: `l-daily ${cls}` }, label, el('i', { class: 'tab-badge' }, n > 99 ? '99+' : String(n)));
-      (b.querySelector('.tab-badge') as HTMLElement).hidden = n === 0;
-      b.addEventListener('click', () => { sfx('click'); onClick(); });
-      return b;
-    };
     return [
-      btn('미션', p ? claimableMissions(p, now) : 0, 'd-missions', () => this.showMissions()),
-      btn('우편', p ? mailCount(p, now) : 0, 'd-mail', () => this.showMail()),
+      sideButton(uiIcon('check_on', '✓'), '미션', () => this.showMissions(), p ? claimableMissions(p, now) : 0, 'd-missions'),
+      sideButton(icon('tile_joker', '우', 30), '우편', () => this.showMail(), p ? mailCount(p, now) : 0, 'd-mail'),
     ];
   }
 
-  /** 프로필이 바뀌었다(로비를 다시 그릴 때): 열린 창을 다시 그리고, 날이 바뀌었으면 서버에 묻는다 */
   refresh(): void {
     const p = this.host.profile;
     if (this.open && !this.open.body.isConnected) this.open = null;
@@ -199,4 +192,13 @@ export class DailyUi {
       b,
     );
   }
+}
+
+/** 홈 마당 옆 동그란 아이콘 버튼(그림 + 아래 이름 + 숫자 배지) */
+export function sideButton(pic: HTMLElement, label: string, onClick: () => void, badge = 0, cls = ''): HTMLButtonElement {
+  const b = el('button', { type: 'button', class: `side-btn ${cls}` }, el('i', { class: 'side-pic' }, pic), el('span', {}, label),
+    el('i', { class: 'tab-badge' }, badge > 99 ? '99+' : String(badge)));
+  (b.querySelector('.tab-badge') as HTMLElement).hidden = badge === 0;
+  b.addEventListener('click', () => { sfx('click'); onClick(); });
+  return b;
 }
