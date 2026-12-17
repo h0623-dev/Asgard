@@ -1015,3 +1015,16 @@ a.btn { color: #fff; }
 .m-alert.show { animation: alertpop 1.9s ease forwards; }
 @keyframes alertpop { 0% { opacity: 0; transform: translateX(-50%) scale(.6); } 12% { opacity: 1; transform: translateX(-50%) scale(1.06); } 22%, 82% { opacity: 1; transform: translateX(-50%) scale(1); } 100% { opacity: 0; transform: translateX(-50%) scale(.96); } }
 .m-field-wrap.battling .m-alert { display: none; }
+
+/* 선물 코드(src/ui/gift-ui.ts): 정보 탭 칸, 우편함의 '선물 코드 넣기', 받은 선물 창 */
+.gift-form { gap: 8px; align-items: stretch; }
+.gift-input { width: auto; flex: 1; font-size: 17px; letter-spacing: 1px; }
+.gift-go { min-width: 72px; }
+.gift-open { align-self: center; margin-top: 4px; }
+.gift-ask { display: flex; flex-direction: column; gap: 8px; }
+.gift-ask p { margin: 0; }
+.gift-got { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.gift-got p { margin: 0; }
+.gift-title { font-family: var(--disp); font-size: 18px; color: var(--gold); }
+.gift-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
+.gift-list li { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }

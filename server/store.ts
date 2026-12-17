@@ -18,6 +18,14 @@ export interface FriendLink { other: string; rel: FriendRel; at: number }
  */
 export interface ReportRow { id: number; at: number; reporter: string; target: string; reason: string; text: string; context: string; counted: boolean; handled: boolean }
 
+/**
+ * 선물 코드 한 줄(src/shared/gift.ts). grp: 묶음(한 계정은 한 묶음에서 하나만), reward: GiftReward JSON,
+ * maxUses: 이 코드를 쓸 수 있는 사람 수(0 이면 제한 없음), starts·ends: 쓸 수 있는 때(ends 0 이면 끝 없음)
+ */
+export interface GiftCodeRow { code: string; grp: string; title: string; reward: string; maxUses: number; uses: number; starts: number; ends: number; active: boolean; createdAt: number }
+/** 운영자 보기: 묶음 하나(codes: 코드 수, uses: 받은 사람 수, sample: 첫 코드) */
+export interface GiftGroup { grp: string; title: string; reward: string; maxUses: number; codes: number; uses: number; starts: number; ends: number; active: boolean; createdAt: number; sample: string }
+
 export interface ProfileStore {
   byToken(token: string): Profile | null;
   byId(id: string): Profile | null;
@@ -68,6 +76,22 @@ export interface ProfileStore {
   reports(limit: number): ReportRow[];
   /** before 이전 신고를 지우고 지운 수를 돌려준다(보관 기간) */
   purgeReports(before: number): number;
+  /** 선물 코드 찾기(normalizeGiftCode 한 값) */
+  giftCode(code: string): GiftCodeRow | null;
+  /** 선물 코드 넣기(이미 있는 코드는 건너뛴다). 넣은 수 */
+  addGiftCodes(rows: Omit<GiftCodeRow, 'uses' | 'active'>[]): number;
+  /** 그 묶음이 있나 */
+  giftGroupExists(grp: string): boolean;
+  /** 이 계정이 그 묶음에서 이미 받았나 */
+  giftUsed(grp: string, profileId: string): boolean;
+  /** 받았다고 적기(코드의 사용 수 +1, 계정의 사용 기록) */
+  useGift(code: string, grp: string, profileId: string, at: number): void;
+  /** 묶음 목록(새것부터, 운영자 보기) */
+  giftGroups(limit: number): GiftGroup[];
+  /** 그 묶음의 코드들(운영자가 나눠 줄 목록) */
+  giftCodesOf(grp: string): { code: string; uses: number; maxUses: number }[];
+  /** 묶음을 쓸 수 있게·없게. 바꾼 코드 수 */
+  setGiftActive(grp: string, active: boolean): number;
   close(): void;
 }
 
@@ -97,6 +121,9 @@ export class MemoryStore implements ProfileStore {
   /** owner → (other → 관계) */
   private links = new Map<string, Map<string, { rel: FriendRel; at: number }>>();
   private reportRows: ReportRow[] = [];
+  private gifts = new Map<string, GiftCodeRow>();
+  /** `${grp}\n${profileId}` → 받은 코드 */
+  private giftUses = new Map<string, { code: string; at: number }>();
   byToken(token: string): Profile | null {
     const id = this.byHash.get(hashToken(token));
     const p = id ? this.profiles.get(id) : undefined;
@@ -138,6 +165,7 @@ export class MemoryStore implements ProfileStore {
     for (const other of this.links.get(id)?.keys() ?? []) this.links.get(other)?.delete(id);
     this.links.delete(id);
     this.reportRows = this.reportRows.filter((r) => r.reporter !== id && r.target !== id);
+    for (const k of this.giftUses.keys()) if (k.endsWith(`\n${id}`)) this.giftUses.delete(k);
   }
   purge(before: number): number {
     const old = [...this.used].filter(([, t]) => t < before).map(([id]) => id);
@@ -204,6 +232,39 @@ export class MemoryStore implements ProfileStore {
     this.reportRows = this.reportRows.filter((r) => r.at >= before);
     return n - this.reportRows.length;
   }
+  giftCode(code: string): GiftCodeRow | null {
+    const g = this.gifts.get(code);
+    return g ? { ...g } : null;
+  }
+  addGiftCodes(rows: Omit<GiftCodeRow, 'uses' | 'active'>[]): number {
+    let n = 0;
+    for (const r of rows) if (!this.gifts.has(r.code)) { this.gifts.set(r.code, { ...r, uses: 0, active: true }); n++; }
+    return n;
+  }
+  giftGroupExists(grp: string): boolean { return [...this.gifts.values()].some((g) => g.grp === grp); }
+  giftUsed(grp: string, profileId: string): boolean { return this.giftUses.has(`${grp}\n${profileId}`); }
+  useGift(code: string, grp: string, profileId: string, at: number): void {
+    const g = this.gifts.get(code);
+    if (g) g.uses++;
+    this.giftUses.set(`${grp}\n${profileId}`, { code, at });
+  }
+  giftGroups(limit: number): GiftGroup[] {
+    const groups = new Map<string, GiftGroup>();
+    for (const g of this.gifts.values()) {
+      const x = groups.get(g.grp);
+      if (x) { x.codes++; x.uses += g.uses; if (g.code < x.sample) x.sample = g.code; continue; }
+      groups.set(g.grp, { grp: g.grp, title: g.title, reward: g.reward, maxUses: g.maxUses, codes: 1, uses: g.uses, starts: g.starts, ends: g.ends, active: g.active, createdAt: g.createdAt, sample: g.code });
+    }
+    return [...groups.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+  }
+  giftCodesOf(grp: string): { code: string; uses: number; maxUses: number }[] {
+    return [...this.gifts.values()].filter((g) => g.grp === grp).sort((a, b) => (a.code < b.code ? -1 : 1)).map((g) => ({ code: g.code, uses: g.uses, maxUses: g.maxUses }));
+  }
+  setGiftActive(grp: string, active: boolean): number {
+    let n = 0;
+    for (const g of this.gifts.values()) if (g.grp === grp) { g.active = active; n++; }
+    return n;
+  }
   close(): void {}
 }
 
@@ -216,6 +277,12 @@ export interface SqlDb {
   all<T>(sql: string, ...params: SqlValue[]): T[];
   close(): void;
 }
+
+/** gift_codes 한 줄(SQL 칸 이름 그대로) */
+interface GiftSql { code: string; grp: string; title: string; reward: string; max_uses: number; uses: number; starts: number; ends: number; active: number; created_at: number }
+const giftRow = (r: GiftSql): GiftCodeRow => ({
+  code: r.code, grp: r.grp, title: r.title, reward: r.reward, maxUses: r.max_uses, uses: r.uses, starts: r.starts, ends: r.ends, active: r.active === 1, createdAt: r.created_at,
+});
 
 export class SqlStore implements ProfileStore {
   private readonly db: SqlDb;
@@ -276,6 +343,28 @@ export class SqlStore implements ProfileStore {
     )`);
     db.run('CREATE INDEX IF NOT EXISTS reports_target ON reports(target, reason, at)');
     db.run('CREATE INDEX IF NOT EXISTS reports_reporter ON reports(reporter, at)');
+    // 선물 코드(src/shared/gift.ts)와 받은 기록(한 계정은 한 묶음에서 하나만)
+    db.run(`CREATE TABLE IF NOT EXISTS gift_codes (
+      code TEXT PRIMARY KEY,
+      grp TEXT NOT NULL,
+      title TEXT NOT NULL,
+      reward TEXT NOT NULL,
+      max_uses INTEGER NOT NULL,
+      uses INTEGER NOT NULL DEFAULT 0,
+      starts INTEGER NOT NULL,
+      ends INTEGER NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS gift_codes_grp ON gift_codes(grp)');
+    db.run(`CREATE TABLE IF NOT EXISTS gift_uses (
+      grp TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      code TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (grp, profile_id)
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS gift_uses_profile ON gift_uses(profile_id)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -323,6 +412,7 @@ export class SqlStore implements ProfileStore {
     this.db.run('DELETE FROM tokens WHERE profile_id = ?', id);
     this.db.run('DELETE FROM friends WHERE owner = ? OR other = ?', id, id);
     this.db.run('DELETE FROM reports WHERE reporter = ? OR target = ?', id, id);
+    this.db.run('DELETE FROM gift_uses WHERE profile_id = ?', id);
     this.db.run('DELETE FROM profiles WHERE id = ?', id);
   }
   purge(before: number): number {
@@ -330,6 +420,7 @@ export class SqlStore implements ProfileStore {
     this.db.run('DELETE FROM tokens WHERE profile_id NOT IN (SELECT id FROM profiles)');
     this.db.run('DELETE FROM friends WHERE owner NOT IN (SELECT id FROM profiles) OR other NOT IN (SELECT id FROM profiles)');
     this.db.run('DELETE FROM reports WHERE reporter NOT IN (SELECT id FROM profiles) OR target NOT IN (SELECT id FROM profiles)');
+    this.db.run('DELETE FROM gift_uses WHERE profile_id NOT IN (SELECT id FROM profiles)');
     return n;
   }
   friendCode(id: string): string {
@@ -386,6 +477,41 @@ export class SqlStore implements ProfileStore {
   }
   purgeReports(before: number): number {
     return this.db.all('DELETE FROM reports WHERE at < ? RETURNING id', before).length;
+  }
+  giftCode(code: string): GiftCodeRow | null {
+    const r = this.db.get<GiftSql>('SELECT * FROM gift_codes WHERE code = ?', code);
+    return r ? giftRow(r) : null;
+  }
+  addGiftCodes(rows: Omit<GiftCodeRow, 'uses' | 'active'>[]): number {
+    let n = 0;
+    for (const r of rows) {
+      n += this.db.all(`INSERT INTO gift_codes (code, grp, title, reward, max_uses, starts, ends, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(code) DO NOTHING RETURNING code`, r.code, r.grp, r.title, r.reward, r.maxUses, r.starts, r.ends, r.createdAt).length;
+    }
+    return n;
+  }
+  giftGroupExists(grp: string): boolean {
+    return !!this.db.get('SELECT 1 AS x FROM gift_codes WHERE grp = ? LIMIT 1', grp);
+  }
+  giftUsed(grp: string, profileId: string): boolean {
+    return !!this.db.get('SELECT 1 AS x FROM gift_uses WHERE grp = ? AND profile_id = ?', grp, profileId);
+  }
+  useGift(code: string, grp: string, profileId: string, at: number): void {
+    this.db.run('UPDATE gift_codes SET uses = uses + 1 WHERE code = ?', code);
+    this.db.run('INSERT INTO gift_uses (grp, profile_id, code, at) VALUES (?, ?, ?, ?) ON CONFLICT(grp, profile_id) DO NOTHING', grp, profileId, code, at);
+  }
+  giftGroups(limit: number): GiftGroup[] {
+    return this.db.all<Omit<GiftSql, 'code'> & { codes: number; sample: string }>(`SELECT grp, MIN(title) AS title, MIN(reward) AS reward, MAX(max_uses) AS max_uses,
+      COUNT(*) AS codes, SUM(uses) AS uses, MIN(starts) AS starts, MAX(ends) AS ends, MAX(active) AS active, MIN(created_at) AS created_at, MIN(code) AS sample
+      FROM gift_codes GROUP BY grp ORDER BY MIN(created_at) DESC LIMIT ?`, limit)
+      .map((r) => ({ grp: r.grp, title: r.title, reward: r.reward, maxUses: r.max_uses, codes: r.codes, uses: r.uses, starts: r.starts, ends: r.ends, active: r.active === 1, createdAt: r.created_at, sample: r.sample }));
+  }
+  giftCodesOf(grp: string): { code: string; uses: number; maxUses: number }[] {
+    return this.db.all<{ code: string; uses: number; max_uses: number }>('SELECT code, uses, max_uses FROM gift_codes WHERE grp = ? ORDER BY code', grp)
+      .map((r) => ({ code: r.code, uses: r.uses, maxUses: r.max_uses }));
+  }
+  setGiftActive(grp: string, active: boolean): number {
+    return this.db.all('UPDATE gift_codes SET active = ? WHERE grp = ? RETURNING code', active ? 1 : 0, grp).length;
   }
   close(): void { this.db.close(); }
 }

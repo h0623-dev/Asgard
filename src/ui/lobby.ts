@@ -33,6 +33,7 @@ import { DeckEditor, deckMix } from './deck-ui.ts';
 import { DecoEditor } from './deco-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
+import { giftCodeForm } from './gift-ui.ts';
 import { showModal, toast } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import { soundToggles } from './sound-ui.ts';
@@ -1146,6 +1147,7 @@ export class Lobby {
   // ── 정보 ──────────────────────────────────────────
   private infoTab(): HTMLElement {
     const p = this.p;
+    const host = this.host;
     const rename = el('button', { type: 'button', class: 'btn small' }, '이름 바꾸기');
     rename.addEventListener('click', () => this.rename());
     const remove = el('button', { type: 'button', class: 'btn small danger' }, '계정 지우기');
@@ -1179,6 +1181,11 @@ export class Lobby {
         el('p', {}, `${p?.name ?? '손님'} · ${p?.stats.games ?? 0}판 · 1등 ${p?.stats.firsts ?? 0}번`),
         ...this.accountInfo(),
         el('div', { class: 'row account-row' }, privacyLink, el('div', { class: 'grow' }), remove)),
+      el('section', { class: 'card gift-card' }, cardHead('선물 코드', helpButton('선물 코드', () => paras(
+        '이벤트나 소식에서 받은 코드를 넣으면 코인·캐릭터·꾸미기 선물을 바로 받아요.',
+        '코드마다 한 계정이 한 번만 받을 수 있어요. 이미 가진 캐릭터나 꾸미기는 코인으로 바꿔 줘요.',
+        '틀린 코드를 여러 번 넣으면 잠시 넣을 수 없어요.'))),
+        giftCodeForm({ get online() { return host.state.net === 'online'; }, send: (msg) => host.send(msg) })),
       this.blockedCard(),
       el('section', { class: 'card' }, cardHead('소리', helpButton('소리', () => paras('배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.'))), soundToggles()),
       el('section', { class: 'card' }, cardHead('게임 안내'), guide),

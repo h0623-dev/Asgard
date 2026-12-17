@@ -17,6 +17,8 @@
  *   친구의 지금 상태(로비·방·대전 중·접속 안 함)와 방 코드를 plazaMs 마다 바뀌었을 때 보낸다. 친구가 접속하면 알린다
  * - 신고(src/shared/report.ts): 신고를 저장소에 남기고(신고된 사람의 최근 채팅 글을 함께), 채팅·닉네임 신고가 여럿 쌓이면
  *   저절로 제재한다(채팅 막기·손님 이름으로 바꾸기). 운영자는 reportList(/admin/reports)로 본다
+ * - 선물 코드(src/shared/gift.ts): 운영자가 /admin/gifts 에서 만든 코드를 넣으면 보상을 바로 준다. 한 계정은 한 묶음에서 하나만,
+ *   틀린 코드는 계정마다 GIFT_TRY_MS 동안 GIFT_TRY_MAX 번까지
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
@@ -47,8 +49,11 @@ import {
   type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
 import type { GoogleVerifier } from './google.ts';
-import type { AdminAct, AdminReport } from './admin.ts';
+import type { AdminAct, AdminGift, AdminGiftCreate, AdminReport } from './admin.ts';
 import { googleKey, guestName, publicId, type ProfileStore, type ReportRow } from './store.ts';
+import {
+  GIFT_BATCH_MAX, GIFT_CODE_CHARS, GIFT_CODE_LEN, GIFT_TRY_MAX, GIFT_TRY_MS, cleanGiftReward, giftText, giveGift, normalizeGiftCode, type GiftReward,
+} from '../src/shared/gift.ts';
 
 export { publicId };
 
@@ -231,6 +236,8 @@ export class GameServer {
   private plazaHistory: ChatLine[] = [];
   private chatSeq = 0;
   /** 프로필 id → 그 사람의 최근 채팅 글(신고에 붙인다. 메모리에만, EVIDENCE_MS 가 지나면 버린다) */
+  /** 계정 → 틀린 선물 코드를 넣은 때(GIFT_TRY_MS 안의 것만 센다) */
+  private giftFails = new Map<string, number[]>();
   private recentChat = new Map<string, { at: number; ch: ChatChannel; text: string }[]>();
   /** 마지막으로 보낸 접속자 목록(바뀌었을 때만 다시 보낸다) */
   private lastUsers = '';
@@ -439,6 +446,7 @@ export class GameServer {
         if (msg.id !== undefined && !Number.isInteger(msg.id)) return;
         this.applyProfile(s, claimMail(s.profile, msg.id, Date.now()));
         return;
+      case 'redeem': this.redeem(s, msg.code); return;
       default: return;
     }
   }
@@ -1253,6 +1261,114 @@ export class GameServer {
       this.send(online, { t: 'profile', profile: p, note });
     }
     return p;
+  }
+
+  /** 선물 코드 넣기: 맞으면 보상을 바로 주고 profile·gift 를 보낸다 */
+  private redeem(s: Session, raw: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    const me = s.profile!;
+    const now = Date.now();
+    const fails = (this.giftFails.get(me.id) ?? []).filter((t) => now - t < GIFT_TRY_MS);
+    if (fails.length >= GIFT_TRY_MAX) {
+      err(`코드를 여러 번 틀렸어요. ${Math.max(1, Math.ceil((fails[0]! + GIFT_TRY_MS - now) / 60_000))}분 뒤에 다시 넣어 주세요`);
+      return;
+    }
+    const code = normalizeGiftCode(raw);
+    const row = code ? this.store.giftCode(code) : null;
+    if (!row) {
+      fails.push(now);
+      this.giftFails.set(me.id, fails);
+      err(fails.length >= GIFT_TRY_MAX ? '없는 코드예요. 여러 번 틀려서 잠시 넣을 수 없어요' : '없는 코드예요. 글자를 다시 확인해 주세요');
+      return;
+    }
+    if (!row.active) { err('더는 쓸 수 없는 코드예요'); return; }
+    if (now < row.starts) { err('아직 쓸 수 없는 코드예요'); return; }
+    if (row.ends && now >= row.ends) { err('기한이 지난 코드예요'); return; }
+    if (this.store.giftUsed(row.grp, me.id)) { err('이미 받은 선물이에요'); return; }
+    if (row.maxUses && row.uses >= row.maxUses) { err(row.maxUses === 1 ? '이미 쓴 코드예요' : '선착순이 끝난 코드예요'); return; }
+    let reward: GiftReward | null = null;
+    try { reward = cleanGiftReward(JSON.parse(row.reward)); } catch { /* 깨진 보상 */ }
+    if (!reward) { err('이 코드의 선물을 찾지 못했어요. 운영자에게 알려 주세요'); return; }
+    const { profile, got } = giveGift(me, reward);
+    this.store.useGift(row.code, row.grp, me.id, now);
+    this.giftFails.delete(me.id);
+    this.applyProfile(s, { ok: true, profile });
+    this.send(s, { t: 'gift', title: row.title, got });
+    this.log('gift redeemed');
+  }
+
+  /** 운영자 화면(/admin/gifts): 묶음 목록 */
+  giftList(limit = 200): AdminGift[] {
+    return this.store.giftGroups(limit).map((g) => {
+      let text = '';
+      try { const r = cleanGiftReward(JSON.parse(g.reward)); text = r ? giftText(r) : '(깨진 보상)'; } catch { text = '(깨진 보상)'; }
+      const shared = g.grp.startsWith('code:');
+      return {
+        grp: g.grp, name: shared ? g.sample : g.grp.replace(/^batch:/, ''), kind: shared ? 'shared' : 'single', title: g.title, reward: text,
+        maxUses: g.maxUses, codes: g.codes, uses: g.uses, starts: g.starts, ends: g.ends, active: g.active, createdAt: g.createdAt,
+      };
+    });
+  }
+
+  /** 운영자 화면(/admin/gifts): 묶음의 코드들 */
+  giftCodes(grp: string): { code: string; uses: number; maxUses: number }[] {
+    return this.store.giftCodesOf(grp);
+  }
+
+  /** 운영자 화면(/admin/gifts): 묶음을 쓸 수 있게·없게 */
+  giftToggle(grp: string, active: boolean): string {
+    const n = this.store.setGiftActive(grp, active);
+    return n ? (active ? '다시 쓸 수 있게 했어요' : '더는 쓸 수 없게 멈췄어요') : '그 코드를 찾지 못했어요';
+  }
+
+  /**
+   * 운영자 화면(/admin/gifts): 코드 만들기.
+   * shared: 여러 사람이 같이 쓰는 코드 하나(code 를 정하지 않으면 만든다, maxUses: 받을 수 있는 사람 수, 0 이면 제한 없음).
+   * single: 한 사람만 쓰는 코드 count 개를 name 묶음으로(한 계정은 그 묶음에서 하나만)
+   */
+  giftCreate(req: AdminGiftCreate, now = Date.now()): { ok: true; message: string; grp: string; codes: string[] } | { ok: false; error: string } {
+    const title = typeof req.title === 'string' ? req.title.trim().replace(/\s+/g, ' ') : '';
+    if (!title || title.length > 30) return { ok: false, error: '선물 이름을 1~30글자로 적어 주세요' };
+    const reward = cleanGiftReward(req.reward);
+    if (!reward) return { ok: false, error: '보상(코인 0~100000, 캐릭터, 꾸미기 20개까지)을 하나 이상 골라 주세요' };
+    const starts = Number.isFinite(req.starts) && (req.starts as number) > 0 ? Math.floor(req.starts as number) : now;
+    const ends = Number.isFinite(req.ends) && (req.ends as number) > 0 ? Math.floor(req.ends as number) : 0;
+    if (ends && ends <= Math.max(starts, now)) return { ok: false, error: '끝나는 때는 시작보다, 그리고 지금보다 뒤여야 해요' };
+    const base = { title, reward: JSON.stringify(reward), starts, ends, createdAt: now };
+    if (req.kind === 'shared') {
+      const maxUses = Number.isInteger(req.maxUses) && (req.maxUses as number) >= 0 && (req.maxUses as number) <= 10_000_000 ? req.maxUses as number : 0;
+      let code: string | null;
+      if (typeof req.code === 'string' && req.code.trim()) {
+        code = normalizeGiftCode(req.code);
+        if (!code) return { ok: false, error: '코드는 영어 대문자·숫자 4~20글자로 적어 주세요' };
+        if (this.store.giftCode(code)) return { ok: false, error: '이미 있는 코드예요' };
+      } else code = this.newGiftCodes(1)[0]!;
+      this.store.addGiftCodes([{ ...base, code, grp: `code:${code}`, maxUses }]);
+      this.log('gift code created');
+      return { ok: true, message: `코드 ${code} 를 만들었어요(${maxUses ? `${maxUses}명까지` : '받는 사람 수 제한 없음'})`, grp: `code:${code}`, codes: [code] };
+    }
+    if (req.kind !== 'single') return { ok: false, error: '코드 방식을 골라 주세요' };
+    const count = Number.isInteger(req.count) ? req.count as number : 0;
+    if (count < 1 || count > GIFT_BATCH_MAX) return { ok: false, error: `코드 수는 1~${GIFT_BATCH_MAX}개로 적어 주세요` };
+    const name = typeof req.name === 'string' && req.name.trim() ? req.name.trim().replace(/\s+/g, ' ') : `${title} ${new Date(now + 9 * 3600_000).toISOString().slice(0, 10)}`;
+    if (name.length > 40) return { ok: false, error: '묶음 이름은 40글자까지예요' };
+    const grp = `batch:${name}`;
+    if (this.store.giftGroupExists(grp)) return { ok: false, error: '같은 이름의 묶음이 이미 있어요. 다른 이름을 적어 주세요' };
+    const codes = this.newGiftCodes(count);
+    this.store.addGiftCodes(codes.map((code) => ({ ...base, code, grp, maxUses: 1 })));
+    this.log(`gift batch created ${count}`);
+    return { ok: true, message: `'${name}' 묶음에 한 번만 쓰는 코드 ${count}개를 만들었어요`, grp, codes };
+  }
+
+  /** 아직 없는 새 코드 n 개(GIFT_CODE_LEN 글자) */
+  private newGiftCodes(n: number): string[] {
+    const out = new Set<string>();
+    while (out.size < n) {
+      let c = '';
+      for (let i = 0; i < GIFT_CODE_LEN; i++) c += GIFT_CODE_CHARS[randomInt(GIFT_CODE_CHARS.length)];
+      if (!this.store.giftCode(c)) out.add(c);
+    }
+    return [...out];
   }
 
   /** 운영자 화면(/admin/reports): 최근 신고 */

@@ -17,7 +17,7 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -121,6 +121,8 @@ export type ClientMsg =
   | { t: 'missionClaim'; idx: number | 'bonus' }
   /** 우편 받기: id 가 있으면 그 우편, 없으면 모두 */
   | { t: 'mailClaim'; id?: number }
+  /** 선물 코드 넣기(src/shared/gift.ts). 받으면 profile 과 gift 를, 아니면 error 를 받는다 */
+  | { t: 'redeem'; code: string }
   /** 카드 덱 저장(slot: 덱 칸, cards: 카드별 장수, name: 덱 이름) */
   | { t: 'setDeck'; slot: number; cards: DeckCards; name?: string }
   /** 판에 가져갈 덱 고르기 */
@@ -177,6 +179,8 @@ export type ServerMsg =
   | { t: 'season'; ended: SeasonRecord }
   /** 오늘 처음 접속해 출석 도장을 찍었다: 7일 판의 count 째 날, 선물 coins 는 우편함으로 갔다. total: 모두 몇 번 출석했나 */
   | { t: 'attend'; count: number; coins: number; total: number }
+  /** 선물 코드로 받은 것(title: 선물 이름, got: 받은 것 한 줄씩. 바뀐 프로필은 profile 로 먼저 온다) */
+  | { t: 'gift'; title: string; got: string[] }
   /** 관전하던 판이 끝났다(ranking: 순위 자리 번호) */
   | { t: 'watchEnd'; ranking: number[] }
   /** 판을 관전하는 사람 수가 바뀌었다(판 사람과 관전하는 사람 모두에게) */

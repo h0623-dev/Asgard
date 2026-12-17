@@ -8,7 +8,7 @@
  *   앱이 받는 /app/latest.json 도 여기서 읽어 둔 것을 내준다 → 업데이트를 요구한 빌드와 앱이 받는 빌드가 늘 같다
  *   (KV 는 데이터센터마다 1분쯤 늦게 바뀔 수 있어서, 앱이 KV 를 따로 읽으면 잠깐 예전 안내를 받을 수 있다).
  * - 오래 쓰지 않은 계정·오래된 신고 기록 정리는 하루에 한 번 알람으로 한다.
- * - 운영자 화면(/admin/reports, server/admin.ts): 비밀 값 ADMIN_TOKEN 이 있을 때만 열린다.
+ * - 운영자 화면(신고 /admin/reports, 선물 코드 /admin/gifts — server/admin.ts): 비밀 값 ADMIN_TOKEN 이 있을 때만 열린다.
  * - 접속이 하나라도 있는 동안 깨어 있다(판 진행 타이머가 돌아야 하므로 WebSocket Hibernation 을 쓰지 않는다).
  *   코드를 새로 올리거나 Cloudflare 가 옮기면 다시 시작되며, 그때 진행 중이던 판은 사라지고 앱은 다시 접속한다.
  */

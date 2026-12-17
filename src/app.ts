@@ -20,6 +20,7 @@ import { el } from './ui/dom.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
 import { showUpdateRequired } from './ui/update-ui.ts';
+import { giftFailed, showGift } from './ui/gift-ui.ts';
 import { playBgm, sfx } from './audio/sound.ts';
 import { icon, portrait } from './ui/pics.ts';
 import { tierPill } from './ui/tier.ts';
@@ -320,8 +321,12 @@ export class App implements LobbyHost, MatchHost {
           showModal('접속이 끊겼습니다', '다른 기기에서 같은 계정으로 접속했습니다.', [{ label: '다시 연결', primary: true, onClick: () => this.reconnect() }]);
         } else {
           this.match?.onError();
+          giftFailed();
           toast(m.message);
         }
+        break;
+      case 'gift':
+        showGift(m.title, m.got);
         break;
       case 'queue':
         this.state.queue = { mode: m.mode, waiting: m.waiting, need: m.need, seconds: m.seconds, at: Date.now() };

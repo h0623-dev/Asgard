@@ -9,6 +9,7 @@ import {
 import type { Profile } from '../shared/progression.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { el } from './dom.ts';
+import { askGiftCode } from './gift-ui.ts';
 import { showModal, toast } from './modal.ts';
 import { icon, uiIcon } from './pics.ts';
 
@@ -164,8 +165,10 @@ export class DailyUi {
     const now = Date.now();
     const live = p.mail.filter((m) => m.until > now);
     const box = el('div', { class: 'daily-in' });
+    const code = el('button', { type: 'button', class: 'btn small gift-open' }, '선물 코드 넣기');
+    code.addEventListener('click', () => askGiftCode(this.host));
     if (!live.length) {
-      box.append(el('p', { class: 'mail-empty' }, '우편이 없어요.'), el('p', { class: 'muted' }, '출석 선물과 기념 선물이 여기로 와요.'));
+      box.append(el('p', { class: 'mail-empty' }, '우편이 없어요.'), el('p', { class: 'muted' }, '출석 선물과 기념 선물이 여기로 와요.'), code);
       return box;
     }
     const total = live.reduce((a, m) => a + m.coins, 0);
@@ -174,7 +177,7 @@ export class DailyUi {
     all.addEventListener('click', () => { sfx('star'); this.host.send({ t: 'mailClaim' }); });
     box.append(all);
     for (const m of live) box.append(this.mailRow(m, now));
-    box.append(el('p', { class: 'daily-note muted' }, `받은 우편은 사라져요. 받지 않은 우편도 ${MAIL_DAYS}일이 지나면 사라져요.`));
+    box.append(el('p', { class: 'daily-note muted' }, `받은 우편은 사라져요. 받지 않은 우편도 ${MAIL_DAYS}일이 지나면 사라져요.`), code);
     return box;
   }
 

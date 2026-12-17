@@ -8,7 +8,7 @@
  *   RELEASE_MANIFEST  자동 업데이트 안내 파일(npm run release:web 이 만든 latest.json, compose 에서는 /release/latest.json).
  *                     빌드 번호가 다른 앱에는 "업데이트가 필요합니다"를 보낸다. 없으면 확인하지 않는다(개발용)
  *   GOOGLE_WEB_CLIENT_ID  Google 로그인(server/google.ts). Google Cloud 콘솔의 웹 OAuth 클라이언트 ID. 없으면 손님 계정만 쓴다
- *   ADMIN_TOKEN  운영자 신고 보기 /admin/reports(server/admin.ts)의 비밀 값(16자 이상). 없으면 그 화면이 없다
+ *   ADMIN_TOKEN  운영자 화면(신고 보기 /admin/reports, 선물 코드 /admin/gifts — server/admin.ts)의 비밀 값(16자 이상). 없으면 그 화면이 없다
  *
  * GET /health 로 상태를 확인할 수 있다. 게임은 같은 주소의 WebSocket(/ws)으로 접속한다.
  */
