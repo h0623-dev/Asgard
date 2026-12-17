@@ -346,6 +346,9 @@ a.btn { color: #fff; }
 /* 주사위·배틀 연출 */
 .dice-pop { background: rgba(10,16,30,.92); border: 2px solid var(--c); border-radius: 18px; padding: 10px 18px; display: flex; flex-direction: column; align-items: center; gap: 6px; animation: popin .18s ease-out; }
 .dice-pop.out { opacity: 0; transition: opacity .1s; }
+/* 굴린 말을 가리지 않게 말의 반대쪽에(match-view popAt) */
+.dice-pop.at-top { align-self: start; margin-top: 34px; }
+.dice-pop.at-bottom { align-self: end; margin-bottom: 54px; }
 .dice-who { font-size: 12px; font-weight: 800; color: var(--c); }
 /* 주사위: 붐힐 주사위 그림(22px, 정수배로 키움) + 나온 수 딱지. .plain = 그림 없이 수만 */
 .die { position: relative; width: 66px; height: 66px; }

@@ -220,8 +220,10 @@ export class BattleScene extends Phaser.Scene {
     const changed = e.a.changed.length + e.b.changed.length > 0;
     const n = Math.max(e.a.dice.length, e.b.dice.length);
     const seg = {
-      reveal: 650, dice: 900 + (n - 1) * 110 + 200, change: changed ? 500 : 0, total: 850, swap: e.swapped ? 800 : 0,
-      attack: 1300, ko: ko ? 700 : 0, result: 1150, close: 300,
+      reveal: 650, dice: 900 + (n - 1) * 110 + 200, change: changed ? 500 : 0, total: 750, swap: e.swapped ? 800 : 0,
+      // 결과(WIN/LOSE·결과 띠)를 다 보여 준 채로 머무는 시간을 늘렸다(예전엔 글자가 다 내려온 뒤 0.3초 만에 닫혔다).
+      // 합계·공격을 조금 줄여 전체 길이(서버가 기다리는 6초)는 그대로
+      attack: 1150, ko: ko ? 700 : 0, result: 1550, close: 300,
     };
     const k = Math.min(1, Math.max(0.3, ms - (Date.now() - t0)) / sum(Object.values(seg)));
     const T = (x: number) => x * k;
@@ -1040,9 +1042,9 @@ export class BattleScene extends Phaser.Scene {
       x += w * sc;
       img.y = y - 90 * u;
       img.setAlpha(0);
-      this.tweens.add({ targets: img, y, alpha: 1, duration: 380, delay: 150 + i * 70, ease: name === 'win' ? 'Bounce.easeOut' : 'Quad.easeIn' });
-      if (name === 'lose') this.tweens.add({ targets: img, angle: (i % 2 ? 1 : -1) * 8, duration: 180, delay: 550 + i * 70, yoyo: true, repeat: 1 });
-      else this.tweens.add({ targets: img, scale: sc * 1.12, duration: 200, delay: 650 + i * 70, yoyo: true });
+      this.tweens.add({ targets: img, y, alpha: 1, duration: 340, delay: 120 + i * 60, ease: name === 'win' ? 'Bounce.easeOut' : 'Quad.easeIn' });
+      if (name === 'lose') this.tweens.add({ targets: img, angle: (i % 2 ? 1 : -1) * 8, duration: 180, delay: 480 + i * 60, yoyo: true, repeat: 1 });
+      else this.tweens.add({ targets: img, scale: sc * 1.12, duration: 200, delay: 560 + i * 60, yoyo: true });
     });
   }
 }

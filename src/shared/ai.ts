@@ -8,13 +8,13 @@ import {
   type Action, type AnyState, type GameState, type Pick,
 } from './rules.ts';
 
-/** 정규분포 근사로 덤빈 팀(a)이 이길 확률. extraA/extraB: 주사위 추가 개수 */
-export function battleOdds(s: AnyState, a: number, b: number, extraA = 0, extraB = 0): number {
+/** 정규분포 근사로 덤빈 팀(a)이 이길 확률. extraA/extraB: 주사위 추가 개수, addA/addB: 최종 값에 더할 값(기대치) */
+export function battleOdds(s: AnyState, a: number, b: number, extraA = 0, extraB = 0, addA = 0, addB = 0): number {
   const A = battleBase(s, a, 'atk');
   const B = battleBase(s, b, 'def');
   const nA = A.dice + extraA;
   const nB = B.dice + extraB;
-  const mean = 3.5 * (nA - nB) + (A.add - B.add);
+  const mean = 3.5 * (nA - nB) + (A.add + addA - B.add - addB);
   const sd = Math.sqrt(((nA + nB) * 35) / 12);
   // 같으면 막는 쪽이 이기므로 0.5만큼 막는 쪽으로
   const z = (mean - 0.5) / sd;
@@ -41,12 +41,30 @@ function routeScore(s: GameState, first: number): number {
   return score;
 }
 
+/** 주사위 n개 가운데 2개를 바꿀 때 평균이 움직이는 양(슈퍼스타: 낮은 2개 → 6, 저격: 높은 2개 → 1) */
+const twoDiceSwing = (n: number) => Math.min(n, 2) * 2.5 + Math.max(0, n - 2) * 1.5;
+/** 카드·기술을 써도 이길 확률이 이만큼이 안 되면 아낀다 */
+export const HOPELESS = 0.25;
+
 function battlePick(s: GameState, seat: number): Pick {
   const bt = s.battle!;
   const me = s.players[seat];
   const attacker = bt.a === seat;
   const foe = s.players[attacker ? bt.b : bt.a];
-  const odds = attacker ? battleOdds(s, bt.a, bt.b) : 1 - battleOdds(s, bt.a, bt.b);
+  /** 내 쪽에 주사위 dice개·값 add 를 더했을 때 내가 이길 확률 */
+  const oddsWith = (dice = 0, add = 0) => attacker
+    ? battleOdds(s, bt.a, bt.b, dice, 0, add, 0)
+    : 1 - battleOdds(s, bt.a, bt.b, 0, dice, 0, add);
+  const odds = oddsWith();
+  const myDice = battleBase(s, seat, attacker ? 'atk' : 'def').dice;
+  const foeDice = battleBase(s, attacker ? bt.b : bt.a, attacker ? 'def' : 'atk').dice;
+  /** 이 카드·기술로 올릴 수 있는 확률(대략). 써도 HOPELESS 아래면 아낀다(예전엔 1% 전투에도 슈퍼스타를 버렸다) */
+  const lift: Record<string, number> = {
+    dao: oddsWith(2), potion: oddsWith(1), dizni: oddsWith(0, 7),
+    marid: oddsWith(0, 0.56 * Math.sqrt((myDice * 35) / 12)),
+    star: oddsWith(0, twoDiceSwing(myDice)), ethi: oddsWith(0, twoDiceSwing(foeDice)),
+  };
+  const worth = (id: string) => (lift[id] ?? 1) >= HOPELESS;
   const cards = me.hand.map((item, slot) => ({ item, slot })).filter(({ item }) => ITEMS[item].use === 'battle');
   const card = (id: string) => cards.find((c) => c.item === id);
   const skills = me.team.map((m, idx) => ({ id: m.id, idx }))
@@ -61,8 +79,8 @@ function battlePick(s: GameState, seat: number): Pick {
     if (card('shield') && (lethal || me.hp <= me.maxHp * 0.5)) return { k: 'card', slot: card('shield')!.slot };
   }
   if (odds < 0.75) {
-    for (const id of ['ethi', 'dao', 'dizni', 'marid']) if (skill(id)) return { k: 'skill', idx: skill(id)!.idx };
-    for (const id of ['star', 'potion']) if (card(id)) return { k: 'card', slot: card(id)!.slot };
+    for (const id of ['ethi', 'dao', 'dizni', 'marid']) if (skill(id) && worth(id)) return { k: 'skill', idx: skill(id)!.idx };
+    for (const id of ['star', 'potion']) if (card(id) && worth(id)) return { k: 'card', slot: card(id)!.slot };
     if (card('shield') && lethal) return { k: 'card', slot: card('shield')!.slot };
     if (skill('kephi') && lethal) return { k: 'skill', idx: skill('kephi')!.idx };
   }

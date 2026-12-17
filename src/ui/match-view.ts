@@ -28,7 +28,7 @@ import { showModal, toast, type ModalAction } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
-import { showBattle, showClash, showJudge, showMoveDice, showQuickBattle } from './overlays.ts';
+import { showBattle, showClash, showJudge, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
@@ -545,9 +545,29 @@ export class MatchView {
     this.updateTimer();
   }
 
+  /** 판 위 주사위 창을 이 자리 말과 겹치지 않는 쪽에(말이 화면 아래쪽이면 위, 위쪽이면 아래) */
+  private popAt(seat: number): PopAt {
+    const y = this.scene?.seatScreenY(seat);
+    if (y === null || y === undefined || !Number.isFinite(y)) return null;
+    return y >= 0.45 ? 'top' : 'bottom';
+  }
+
+  /** 연출 중 행동 칸의 안내 글만 새로(차례가 바뀌거나 전투가 열리고 닫힐 때) */
+  private refreshWait(): void {
+    const cur = this.action.firstElementChild;
+    if (this.playing && this.action.childElementCount === 1 && cur?.classList.contains('wait-text')) this.action.replaceChildren(this.waitText());
+  }
+
   private waitText(): HTMLElement {
     const f = this.final;
-    if (this.playing) return el('div', { class: 'wait-text' }, '…');
+    // 연출 중: 지금 그려지는 상태(view)로 누구 차례인지·누가 싸우는지(예전엔 '…'만 보여 무엇을 기다리는지 몰랐다)
+    if (this.playing) {
+      const v = this.view;
+      if (v.phase === 'ended') return el('div', { class: 'wait-text' }, '경기 끝');
+      if (v.phase === 'battle' && v.battle) return el('div', { class: 'wait-text' }, `전투! ${this.name(v.battle.a)} VS ${this.name(v.battle.b)}`);
+      const me = v.turn === this.seat && !this.watching;
+      return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[this.tint[v.turn]]}` }, me ? '내 차례!' : `${this.name(v.turn)}의 차례`);
+    }
     if (f.phase === 'battle' && f.battle) {
       const who = waitingSeats(f);
       const text = who.includes(this.seat) ? '처리 중…' : who.length ? `전투 준비 중… (${who.map((s) => this.name(s)).join(', ')})` : '전투!';
@@ -775,6 +795,7 @@ export class MatchView {
         }
         applyEvent(this.view, e);
         this.renderPlayers();
+        if (e.e === 'turn' || e.e === 'clash' || e.e === 'battle' || e.e === 'end') this.refreshWait();
       }
       this.view = structuredClone(job.state);
       this.final = job.state;
@@ -871,7 +892,7 @@ export class MatchView {
         await wait(ms(600));
         break;
       case 'roll':
-        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[this.tint[e.seat]], ms(950));
+        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[this.tint[e.seat]], ms(950), this.popAt(e.seat));
         break;
       case 'move':
         await sc.move(e.seat, e.path, ms(180));
@@ -912,7 +933,7 @@ export class MatchView {
         break;
       case 'fate': {
         const good = e.result === 'lucky';
-        await showJudge(this.fx, `${this.name(e.seat)} · 운명의 주사위`, e.dice, FATE_TEXT[e.result], good, ms(1280));
+        await showJudge(this.fx, `${this.name(e.seat)} · 운명의 주사위`, e.dice, FATE_TEXT[e.result], good, ms(1280), this.popAt(e.seat));
         break;
       }
       case 'jail':
@@ -922,7 +943,7 @@ export class MatchView {
         await sc.trap(e.seat, e.needle, ms(700), '감옥!');
         break;
       case 'escape':
-        await showJudge(this.fx, `${this.name(e.seat)} · 탈출 주사위`, e.dice, e.ok ? '같은 수! 탈출!' : `실패… ${e.left ? `남은 ${e.left}턴` : '다음 턴에 풀려난다'}`, e.ok, ms(1280));
+        await showJudge(this.fx, `${this.name(e.seat)} · 탈출 주사위`, e.dice, e.ok ? '같은 수! 탈출!' : `실패… ${e.left ? `남은 ${e.left}턴` : '다음 턴에 풀려난다'}`, e.ok, ms(1280), this.popAt(e.seat));
         if (e.ok) sc.release(e.seat);
         break;
       case 'draw':

@@ -253,6 +253,27 @@ export class BoardScene extends Phaser.Scene {
     cam.setScroll(nx - W / 2, ny - H / 2);
   }
 
+  /**
+   * 이 자리 말(발밑)이 화면 높이의 어디쯤 보이는지(0 = 맨 위, 1 = 맨 아래). 카메라가 따라가는 중이면 다 따라간 뒤의 자리.
+   * 판 위에 뜨는 창(주사위 등)을 말과 겹치지 않는 쪽에 두려고 쓴다
+   */
+  seatScreenY(seat: number): number | null {
+    const tk = this.tokens[seat];
+    if (!tk) return null;
+    const cam = this.cameras.main;
+    const H = this.scale.height;
+    const wide = this.overview || this.intro > 0;
+    const z = wide ? this.fitZoom() : this.free ? cam.zoom : 1;
+    let cy: number;
+    if (wide) cy = this.clampCenter(this.boardCenter().x, this.boardCenter().y, z).y;
+    else if (this.free) cy = cam.scrollY + H / 2;
+    else {
+      const f = this.tokens[this.followSeat >= 0 ? this.followSeat : this.turnSeat] ?? tk;
+      cy = this.clampCenter(f.root.x, f.root.y - this.cell * 0.5 - (H / z) * 0.1, z).y;
+    }
+    return (tk.root.y - (cy - H / (2 * z))) / (H / z);
+  }
+
   /** 세계 좌표의 칸(발판 윗면 기준) */
   private tileAt(wx: number, wy: number): Tile | undefined {
     const x = Math.floor((wx - this.ox) / this.cell);

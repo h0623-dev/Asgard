@@ -42,9 +42,13 @@ async function fadeOut(box: HTMLElement, ms: number): Promise<void> {
 
 const LUCK_TEXT: Record<'hi' | 'lo', string> = { hi: '행운! 4~6', lo: '먹구름… 1~3' };
 
+/** 판 위 주사위 창 자리: 굴린 말을 가리지 않게 말의 반대쪽(위 또는 아래). 없으면 가운데 */
+export type PopAt = 'top' | 'bottom' | null;
+const atClass = (at: PopAt) => (at ? ` at-${at}` : '');
+
 /** 이동 주사위: 굴러가다 멈추고 이동 칸 수를 보여 준다 */
-export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e: 'roll' }>, who: string, color: string, ms: number): Promise<void> {
-  const box = el('div', { class: 'dice-pop', style: `--c:${color}` }, el('div', { class: 'dice-who' }, who));
+export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e: 'roll' }>, who: string, color: string, ms: number, at: PopAt = null): Promise<void> {
+  const box = el('div', { class: `dice-pop${atClass(at)}`, style: `--c:${color}` }, el('div', { class: 'dice-who' }, who));
   if (e.luck) box.append(el('div', { class: `dice-luck ${e.luck}` }, LUCK_TEXT[e.luck as 'hi' | 'lo']));
   const row = el('div', { class: 'dice-row' });
   const slots = e.dice.map(() => el('div', { class: 'die-slot' }));
@@ -61,8 +65,8 @@ export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e:
 }
 
 /** 판정 주사위 2개(운명의 주사위, 감옥 탈출) */
-export async function showJudge(host: HTMLElement, title: string, dice: [number, number], verdict: string, good: boolean, ms: number): Promise<void> {
-  const box = el('div', { class: 'dice-pop judge' }, el('div', { class: 'dice-who' }, title));
+export async function showJudge(host: HTMLElement, title: string, dice: [number, number], verdict: string, good: boolean, ms: number, at: PopAt = null): Promise<void> {
+  const box = el('div', { class: `dice-pop judge${atClass(at)}` }, el('div', { class: 'dice-who' }, title));
   const row = el('div', { class: 'dice-row' });
   const slots = [el('div', { class: 'die-slot' }), el('div', { class: 'die-slot' })];
   row.append(...slots);
