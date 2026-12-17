@@ -579,8 +579,8 @@ export interface ModeDef {
 }
 export const MODES: Record<ModeId, ModeDef> = {
   solo: { id: 'solo', name: '개인전', seats: 4, sideSize: 1, versus: false, ring: false, desc: '4명이 각자 겨룬다. 골에 먼저 닿거나 상대 2명을 탈락시키면 승리' },
-  duo: { id: 'duo', name: '2:2 팀전', seats: 4, sideSize: 2, versus: true, ring: false, desc: '둘씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
-  trio: { id: 'trio', name: '3:3 팀전', seats: 6, sideSize: 3, versus: true, ring: false, desc: '셋씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리' },
+  duo: { id: 'duo', name: '2:2 팀전', seats: 4, sideSize: 2, versus: true, ring: false, desc: '둘씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리. 지나치는 우리 편은 최대 3칸 밀어 준다' },
+  trio: { id: 'trio', name: '3:3 팀전', seats: 6, sideSize: 3, versus: true, ring: false, desc: '셋씩 편을 나눈다. 우리 편 한 명이 골에 닿거나 상대 편을 모두 탈락시키면 승리. 지나치는 우리 편은 최대 3칸 밀어 준다' },
   duel: {
     id: 'duel', name: '1:1 대결', seats: 2, sideSize: 1, versus: true, ring: true,
     desc: '둘이 둥근 경기장을 돈다. 속성 깃발 4개를 모두 차지하거나 상대 체력을 0으로 만들면 승리. 20라운드가 지나면 깃발이 많은 쪽이 승리',

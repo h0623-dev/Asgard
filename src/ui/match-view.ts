@@ -849,6 +849,17 @@ export class MatchView {
         await sc.push(e.seat, e.path, ms(150));
         await wait(ms(300));
         break;
+      case 'help': {
+        const n = e.path.length;
+        sc.floatSeat(e.seat, '밀어주기!', '#9dffcf');
+        sc.floatSeat(e.ally, `우리 편 덕분에 +${n}칸`, '#9dffcf');
+        sfx('good');
+        this.log(`${this.name(e.seat)}: 우리 편 ${this.name(e.ally)}에게 밀어주기! ${n}칸 앞으로`);
+        this.alertMe(e.ally, '우리 편이 밀어 줬다!', `${this.name(e.seat)} 덕분에 ${n}칸 앞으로`, 'good');
+        await sc.move(e.ally, e.path, ms(170));
+        await wait(ms(400));
+        break;
+      }
       case 'jump':
         if (e.reason === 'warp') this.log(`${this.name(e.seat)}: 비밀 통로로 순간이동!`);
         await sc.jump(e.seat, e.to, ms(880));

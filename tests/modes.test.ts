@@ -136,6 +136,83 @@ describe('team modes', () => {
     expect(s.players[0].tile).toBe(T(14).id);
   });
 
+  it('pushes an ally it passes up to 3 tiles ahead, once per move', () => {
+    const s = game('duo');
+    clearOthers(s, [0, 2]);
+    place(s, 0, T(10).id);
+    place(s, 2, T(11).id);
+    rigMove(s, 3);
+    const ev = ok(act(s, 0, { t: 'roll' }));
+    expect(find(ev, 'help')).toEqual({ e: 'help', seat: 0, ally: 2, path: [12, 13, 14] });
+    expect(s.players[2].tile).toBe(14);
+    expect(s.players[2].trail.slice(-4)).toEqual([11, 12, 13, 14]);
+    // 밀려 간 칸(감옥)의 효과는 없다
+    expect(s.players[2].jail).toBe(0);
+    // 이동 연출: 내가 11칸까지 간 뒤 밀어 주고 나머지를 간다
+    expect(ev.filter((e) => e.e === 'move' || e.e === 'help').map((e) => e.e)).toEqual(['move', 'help', 'move']);
+
+    // 5칸: 11칸에서 밀어 준 우리 편을 14칸에서 다시 지나쳐도 한 번만
+    const s2 = game('duo');
+    clearOthers(s2, [0, 2]);
+    place(s2, 0, T(10).id);
+    place(s2, 2, T(11).id);
+    rigMove(s2, 5);
+    const ev2 = ok(act(s2, 0, { t: 'roll' }));
+    expect(ev2.filter((e) => e.e === 'help')).toHaveLength(1);
+    expect(s2.players[2].tile).toBe(14);
+  });
+
+  it('does not push an ally it lands on, or in solo games', () => {
+    const s = game('duo');
+    clearOthers(s, [0, 2]);
+    place(s, 0, T(10).id);
+    place(s, 2, T(12).id);
+    rigMove(s, 2);
+    expect(find(ok(act(s, 0, { t: 'roll' })), 'help')).toBeUndefined();
+    expect(s.players[2].tile).toBe(12);
+
+    const solo = game('solo');
+    clearOthers(solo, [0, 2]);
+    place(solo, 0, T(10).id);
+    place(solo, 2, T(11).id);
+    rigMove(solo, 3);
+    const ev = ok(act(solo, 0, { t: 'roll' }));
+    expect(find(ev, 'help')).toBeUndefined();
+    expect(find(ev, 'meet')).toMatchObject({ foe: 2 });
+  });
+
+  it('stops the push before a foe trap or the goal, and skips a trapped or jailed ally', () => {
+    const s = game('duo');
+    clearOthers(s, [0, 2]);
+    s.traps.push({ tile: 13, owner: 1, turns: 1 });
+    place(s, 0, T(10).id);
+    place(s, 2, T(11).id);
+    rigMove(s, 2);
+    expect(find(ok(act(s, 0, { t: 'roll' })), 'help')).toMatchObject({ path: [12] });
+    expect(s.players[2].tile).toBe(12);
+
+    const g = game('duo');
+    clearOthers(g, [0, 2]);
+    const goal = board.goal;
+    const p1 = before(goal), p2 = before(p1);
+    place(g, 0, before(p2));
+    place(g, 2, p2);
+    rigMove(g, 2);
+    expect(find(ok(act(g, 0, { t: 'roll' })), 'help')).toMatchObject({ path: [p1] });
+    expect(g.players[2].finished).toBe(false);
+
+    for (const stuck of ['skip', 'jail'] as const) {
+      const j = game('duo');
+      clearOthers(j, [0, 2]);
+      place(j, 0, T(10).id);
+      place(j, 2, T(11).id);
+      j.players[2][stuck] = 1;
+      rigMove(j, 3);
+      expect(find(ok(act(j, 0, { t: 'roll' })), 'help')).toBeUndefined();
+      expect(j.players[2].tile).toBe(11);
+    }
+  });
+
   it('aims banana and turtle at the leading foe, never an ally', () => {
     const s = game('duo');
     place(s, 2, T(40).id); // 같은 편이 가장 앞

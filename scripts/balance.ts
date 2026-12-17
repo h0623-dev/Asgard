@@ -29,13 +29,15 @@ interface Job { board: string; mode: ModeId; teams: Team[]; seed: number; noBond
 interface Result {
   ranking: number[]; winner: number; side: number; reason: string; rounds: number;
   battles: number; outs: number; challenges: number; skills: number; items: number;
+  /** 팀전 밀어주기 횟수 */
+  helps: number;
 }
 
 // ── 한 판 ──
 function play(job: Job): Result {
   const setups: PlayerSetup[] = job.teams.map((team, i) => ({ name: `P${i}`, bot: true, team }));
   const s: GameState = createGame(setups, job.seed, job.board, job.mode, { bonds: !job.noBonds });
-  let battles = 0, outs = 0, challenges = 0, skills = 0, items = 0, guard = 0;
+  let battles = 0, outs = 0, challenges = 0, skills = 0, items = 0, helps = 0, guard = 0;
   let end: Extract<GameEvent, { e: 'end' }> | null = null;
   while (s.phase !== 'ended') {
     const seat = waitingSeats(s)[0];
@@ -51,13 +53,14 @@ function play(job: Job): Result {
       else if (e.e === 'out') outs++;
       else if (e.e === 'skill') skills++;
       else if (e.e === 'item') items++;
+      else if (e.e === 'help') helps++;
       else if (e.e === 'end') end = e;
     }
     if (++guard > 6000) throw new Error('판이 끝나지 않음');
   }
   return {
     ranking: s.ranking!, winner: s.winner!, side: s.players[s.winner!].side, reason: end?.reason ?? '?',
-    rounds: s.round, battles, outs, challenges, skills, items,
+    rounds: s.round, battles, outs, challenges, skills, items, helps,
   };
 }
 
@@ -107,7 +110,8 @@ function summary(rs: Result[]): string {
   const avg = (f: (r: Result) => number) => (rs.reduce((x, r) => x + f(r), 0) / n).toFixed(1);
   const rn: Record<string, string> = { goal: '골인', ko: '탈락시키기', rounds: '라운드 끝', flags: '깃발' };
   return `끝난 방법 ${Object.entries(reasons).map(([k, v]) => `${rn[k] ?? k} ${pct(v, n)}`).join(' · ')}`
-    + ` | 평균 ${avg((r) => r.rounds)}라운드, 전투 ${avg((r) => r.battles)}번(덤비기 ${avg((r) => r.challenges)}), 탈락 ${avg((r) => r.outs)}팀, 기술 ${avg((r) => r.skills)}번, 카드 ${avg((r) => r.items)}장`;
+    + ` | 평균 ${avg((r) => r.rounds)}라운드, 전투 ${avg((r) => r.battles)}번(덤비기 ${avg((r) => r.challenges)}), 탈락 ${avg((r) => r.outs)}팀, 기술 ${avg((r) => r.skills)}번, 카드 ${avg((r) => r.items)}장`
+    + (rs.some((r) => r.helps) ? `, 밀어주기 ${avg((r) => r.helps)}번` : '');
 }
 
 // ── 1) 캐릭터별 1등 비율: 개인전 4명, 무작위 팀(같은 레벨), 길 판 전부 ──

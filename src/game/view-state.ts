@@ -74,6 +74,9 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'push':
       v.players[e.seat].tile = e.path[e.path.length - 1];
       break;
+    case 'help':
+      v.players[e.ally].tile = e.path[e.path.length - 1];
+      break;
     case 'jump':
       v.players[e.seat].tile = e.to;
       break;

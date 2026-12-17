@@ -13,6 +13,7 @@
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
+ *   밀어주기: 움직이다 우리 편이 선 칸을 지나치면 그 편이 최대 HELP_STEPS 칸 앞으로 간다(helpAllies, 2026-12-17).
  * 1:1 대결: 골 없는 둥근 판을 둘이 맞은편에서 출발해 서로 반대 방향으로 돈다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고(상대 것이면 빼앗고),
  *   내 깃발에 멈추면 체력을 조금 회복한다. 깃발 4개를 모두 차지하거나 상대를 탈락시키면 승리.
  *   DUEL_ROUNDS 라운드가 지나면 깃발이 많은 쪽, 같으면 남은 체력 비율이 높은 쪽이 이긴다.
@@ -44,6 +45,8 @@ export const WEATHER_BONUS = 2;
 export const KO_TO_WIN = 2;
 export const HEAL_GINSENG = 10;
 export const BANANA_STEPS = 3;
+/** 팀전: 움직이다 지나친 우리 편을 앞으로 밀어 주는 칸 수(최대) */
+export const HELP_STEPS = 3;
 /** 1:1 대결 라운드 수 */
 export const DUEL_ROUNDS = 20;
 /** 내 깃발 칸에 멈추면 회복하는 체력 */
@@ -130,8 +133,8 @@ export interface GameState {
   turnSteps: number;
   /** 이번 턴에 물살을 탔는지(한 턴에 1번) */
   boosted: boolean;
-  /** 진행 중인 이동(남은 칸) */
-  move: { steps: number; choice?: number } | null;
+  /** 진행 중인 이동(남은 칸). helped: 이번 이동에서 이미 밀어 준 우리 편 자리 */
+  move: { steps: number; choice?: number; helped?: number[] } | null;
   /** 갈림길 선택 대기 */
   pending: { steps: number; options: number[] } | null;
   /** 상대를 지나가는 중: 덤빌지 고르기 */
@@ -194,6 +197,8 @@ export type GameEvent =
   | { e: 'meet'; seat: number; foe: number; tile: number; steps: number }
   | { e: 'pass'; seat: number; foe: number }
   | { e: 'push'; seat: number; path: number[]; reason: 'banana' | 'lose' | 'fate' }
+  /** 팀전 밀어주기: seat 이 지나치며 우리 편 ally 를 path 대로 앞으로 보냄 */
+  | { e: 'help'; seat: number; ally: number; path: number[] }
   | { e: 'jump'; seat: number; to: number; reason: 'warp' | 'fate' }
   | { e: 'boost'; seat: number; steps: number }
   | { e: 'tile'; seat: number; tile: number; kind: TileType; gauge?: number; luck?: Luck; weather?: Element; lost?: number }
@@ -559,6 +564,8 @@ function advance(s: GameState, ev: GameEvent[]): void {
       return;
     }
     if (mv.steps > 0) {
+      const helps = helpAllies(s, p, nxt);
+      if (helps.length) { flush(); ev.push(...helps); }
       const foe = foeAt(s, p, nxt);
       if (foe) {
         flush();
@@ -573,6 +580,37 @@ function advance(s: GameState, ev: GameEvent[]): void {
   flush();
   s.move = null;
   land(s, p, ev);
+}
+
+/**
+ * 팀전 밀어주기: p 가 tile 을 지나칠 때 그 칸의 우리 편을 최대 HELP_STEPS 칸 앞으로 보낸다.
+ * 갈림길(고를 길이 둘 이상)·골·상대 함정 칸 앞에서 멈추고, 물풍선에 갇혔거나 감옥에 있는 편은 밀지 않는다.
+ * 밀려 간 칸의 발판 효과·전투는 없다. 한 번 움직이는 동안 같은 편은 한 번만 민다(s.move.helped).
+ */
+function helpAllies(s: GameState, p: PlayerState, tile: number): GameEvent[] {
+  if (!isTeamMode(s) || boardOf(s).ring || !s.move) return [];
+  const out: GameEvent[] = [];
+  for (const a of s.players) {
+    if (a.seat === p.seat || areFoes(s, p.seat, a.seat) || a.tile !== tile || !alive(a) || a.skip > 0 || a.jail > 0) continue;
+    const helped = (s.move.helped ??= []);
+    if (helped.includes(a.seat)) continue;
+    helped.push(a.seat);
+    const path: number[] = [];
+    let at = a.tile;
+    while (path.length < HELP_STEPS) {
+      const next = nextOf(s, a.seat, tileOf(s, at));
+      if (next.length !== 1) break;
+      const nx = next[0];
+      if (tileOf(s, nx).type === 'goal' || trapFor(s, a, nx)) break;
+      path.push(nx);
+      at = nx;
+    }
+    if (!path.length) continue;
+    a.tile = at;
+    a.trail.push(...path);
+    out.push({ e: 'help', seat: p.seat, ally: a.seat, path });
+  }
+  return out;
 }
 
 /** 멈춘 칸: 상대가 있으면 전투, 없으면 발판 효과 */
