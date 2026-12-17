@@ -29,6 +29,8 @@ export interface KitJson {
   characters: Record<string, SpriteMeta>;
   effects?: Record<string, SpriteMeta>;
   char_color?: Record<string, number[] | null>;
+  /** 색 번호(theme.ts SEAT_COLORS)마다 팀 색 [r, g, b]. null = 원본 그대로(빨강) */
+  team_tint?: (number[] | null)[];
 }
 export interface Rect { x: number; y: number; w: number; h: number }
 /** 지형·연출 아틀라스 조각: 크기와(움직이면) 프레임 순서 */
@@ -98,17 +100,22 @@ export function pieceFrame(atlas: Atlas, name: string, t: number): { frame: Rect
   return atlas.frames[`${name}:${i}`] ?? atlas.frames[`${name}:0`];
 }
 
-const sheets = new Map<CharId, Promise<Sheet | null>>();
-/** 캐릭터 그림(저마다의 색으로 칠한 것). 처음 한 번 만든다. 없으면 null */
-export function charSheet(id: CharId): Promise<Sheet | null> {
-  let p = sheets.get(id);
+const sheets = new Map<string, Promise<Sheet | null>>();
+/**
+ * 캐릭터 그림. 처음 한 번 만든다. 없으면 null
+ * - seat 를 주지 않으면 저마다의 색(kit.json char_color, 로비 마당·꾸미기 미리 보기)
+ * - seat(색 번호, theme.ts SEAT_COLORS)를 주면 그 자리 색(kit.json team_tint, 판과 같은 색. 0번은 원본 빨강)
+ */
+export function charSheet(id: CharId, seat?: number): Promise<Sheet | null> {
+  const key = `${id}|${seat ?? 'own'}`;
+  let p = sheets.get(key);
   if (!p) {
     p = (async () => {
       const kit = await loadKit();
       const meta = kit.characters[id];
       if (!meta) return null;
       const img = await loadImage(ART_BASE + 'kit/' + meta.file);
-      const tint = kit.char_color?.[id];
+      const tint = seat === undefined ? kit.char_color?.[id] : kit.team_tint?.[seat];
       if (!tint || !meta.team) return img;
       try {
         return recolor(img, await loadImage(ART_BASE + 'kit/' + meta.team), tint);
@@ -116,7 +123,7 @@ export function charSheet(id: CharId): Promise<Sheet | null> {
         return img;
       }
     })().catch(() => null);
-    sheets.set(id, p);
+    sheets.set(key, p);
   }
   return p;
 }
@@ -152,24 +159,91 @@ export async function preloadArt(onProgress: (done: number, total: number) => vo
   await Promise.all(jobs.map((j) => j.catch(() => null).then(() => onProgress(++done, jobs.length))));
 }
 
-const dressed = new Map<string, Promise<{ sheet: Sheet; meta: SpriteMeta } | null>>();
+type Dressed = { sheet: Sheet; meta: SpriteMeta };
+const dressed = new Map<string, Promise<Dressed | null>>();
+/** 다 만든 차림(그릴 때 기다리지 않고 바로 쓰려고) */
+const dressedDone = new Map<string, Dressed | null>();
 /**
- * 장식을 입힌 캐릭터 그림(저마다의 색). 장식이 없거나 꾸미기 그림이 없는 예전 에셋이면 입히지 않은 그림.
- * 같은 차림은 한 번만 만든다
+ * 장식을 입힌 캐릭터 그림. 장식이 없거나 꾸미기 그림이 없는 예전 에셋이면 입히지 않은 그림.
+ * seat: charSheet 와 같다(주지 않으면 저마다의 색). 같은 차림은 한 번만 만든다
  */
-export function dressedChar(id: CharId, wear: CharWear | undefined): Promise<{ sheet: Sheet; meta: SpriteMeta } | null> {
-  const key = `${id}|${wearKey(wear)}`;
+export function dressedChar(id: CharId, wear: CharWear | undefined, seat?: number): Promise<Dressed | null> {
+  const key = `${id}|${seat ?? 'own'}|${wearKey(wear)}`;
   let p = dressed.get(key);
   if (!p) {
     p = (async () => {
-      const [kit, sheet, parts] = await Promise.all([loadKit(), charSheet(id), wearArt(wear)]);
+      const [kit, sheet, parts] = await Promise.all([loadKit(), charSheet(id, seat), wearArt(wear)]);
       const meta = kit.characters[id];
       if (!sheet || !meta) return null;
       if (!parts.length) return { sheet, meta };
       const d = dressSheet(sheet, meta, parts);
       return { sheet: d.sheet, meta: { ...meta, ...d.meta } };
     })().catch(() => null);
+    p.then((x) => dressedDone.set(key, x), () => {});
     dressed.set(key, p);
   }
   return p;
+}
+
+/** 그림 한 프레임에서 그려진(투명하지 않은) 부분 */
+function opaqueBox(sheet: Sheet, m: SpriteMeta, f: number): Rect {
+  const c = document.createElement('canvas');
+  c.width = m.frame_w;
+  c.height = m.frame_h;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(sheet, (f % m.columns) * m.frame_w, Math.floor(f / m.columns) * m.frame_h, m.frame_w, m.frame_h, 0, 0, m.frame_w, m.frame_h);
+  const d = g.getImageData(0, 0, m.frame_w, m.frame_h).data;
+  let x0 = m.frame_w, y0 = m.frame_h, x1 = -1, y1 = -1;
+  for (let y = 0; y < m.frame_h; y++) {
+    for (let x = 0; x < m.frame_w; x++) {
+      if (d[(y * m.frame_w + x) * 4 + 3] < 16) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  return x1 < 0 ? { x: 0, y: 0, w: m.frame_w, h: m.frame_h } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * 장식을 입고 서 있는 캐릭터(정면, 숨쉬기)를 그린 캔버스(방 자리 칸).
+ * 칸(size × size, 그림 px)에 맞게 줄이고(키우지는 않는다) 발을 아래에 맞춘다. 그림이 없으면 onFail.
+ * 화면에서 빠지면 멈춘다
+ */
+export function standingChar(id: CharId, wear: CharWear | undefined, seat: number | undefined, onFail: () => void, size = 84): HTMLCanvasElement {
+  const Z = 2; // 선명하게: 캔버스는 그림 px 의 2배
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size * Z;
+  canvas.className = 'stand-char';
+  const g = canvas.getContext('2d');
+  const start = performance.now();
+  const run = (art: Dressed | null) => {
+    if (!art || !g) { onFail(); return; }
+    const m = art.meta;
+    const a = m.animations.idle_down;
+    const box = opaqueBox(art.sheet, m, a?.frames[0] ?? 0);
+    const s = Math.min(1, (size - 4) / box.w, (size - 4) / box.h) * Z;
+    const ox = size * Z / 2 - (box.x + box.w / 2) * s;
+    const oy = (size - 2) * Z - (box.y + box.h) * s;
+    let seen = false;
+    let last = -1;
+    const draw = (now: number) => {
+      if (canvas.isConnected) seen = true;
+      else if (seen || now - start > 3000) return;
+      const f = a ? frameAt(a, now - start) : 0;
+      if (f !== last) {
+        last = f;
+        g.clearRect(0, 0, canvas.width, canvas.height);
+        g.imageSmoothingEnabled = false;
+        g.drawImage(art.sheet, (f % m.columns) * m.frame_w, Math.floor(f / m.columns) * m.frame_h, m.frame_w, m.frame_h, ox, oy, m.frame_w * s, m.frame_h * s);
+      }
+      requestAnimationFrame(draw);
+    };
+    draw(start);
+  };
+  const key = `${id}|${seat ?? 'own'}|${wearKey(wear)}`;
+  if (dressedDone.has(key)) run(dressedDone.get(key) ?? null);
+  else void dressedChar(id, wear, seat).then(run);
+  return canvas;
 }

@@ -1,6 +1,6 @@
 /**
- * 꾸미기 화면(캐릭터 탭의 '꾸미기'): 캐릭터 고르기, 입은 모습 미리 보기(걷는 모습·물풍선·이름표),
- * 머리·등·손 장식과 물풍선·이름표 고르기, 사기 전에 미리 입어 보기.
+ * 꾸미기 화면(캐릭터 탭의 '꾸미기'): 캐릭터 고르기, 입은 모습 미리 보기(걷는 모습·물풍선 또는 주사위·이름표),
+ * 머리·등·손 장식과 물풍선·주사위·이름표 고르기, 사기 전에 미리 입어 보기.
  * 규칙은 shared/deco.ts. 사기·입기는 서버에 요청만 하고, 서버가 보낸 프로필로 다시 그린다
  */
 import { sfx } from '../audio/sound.ts';
@@ -9,6 +9,7 @@ import { DECOS, DECO_IDS, DECO_KINDS, KIND_NAMES, isPart, type CharWear, type De
 import type { Profile } from '../shared/progression.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { CELL, dressedChar, effectSheet, frameAt, loadKit, type Anim, type Sheet, type SpriteMeta } from './canvas-art.ts';
+import { DIE_CYCLE, DIE_REST, dieSrc } from './dice.ts';
 import { decoImage, loadDecoJson, type BombInfo } from './dress.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
@@ -25,7 +26,10 @@ export interface DecoHost {
 type Dir = 'down' | 'left' | 'up' | 'right';
 const TURN: Dir[] = ['down', 'left', 'up', 'right'];
 /** '없음' 칸 이름 */
-const NONE_NAME: Record<DecoKind, string> = { head: '장식 없음', back: '장식 없음', hand: '장식 없음', bomb: '기본 물풍선', plate: '이름표 없음' };
+const NONE_NAME: Record<DecoKind, string> = { head: '장식 없음', back: '장식 없음', hand: '장식 없음', bomb: '기본 물풍선', dice: '기본 주사위', plate: '이름표 없음' };
+/** 미리 보기 주사위: 이만큼 쉬었다가(ms) 한 번 구른다 */
+const DIE_REST_MS = 1600;
+const DIE_ROLL_MS = 640;
 
 /** 미리 보기 캔버스(원본 픽셀, 화면에서는 2배) */
 const PW = 140;
@@ -59,17 +63,18 @@ export class DecoEditor {
   }
 
   /** 미리 보기 차림(미리 입어 보는 것을 얹어서) */
-  private previewLook(p: Profile, char: CharId): { wear: CharWear; bomb: DecoId | null; plate: DecoId | null } {
+  private previewLook(p: Profile, char: CharId): { wear: CharWear; bomb: DecoId | null; dice: DecoId | null; plate: DecoId | null } {
     const wear: CharWear = { ...p.wear[char] };
-    let { bomb, plate } = p;
+    let { bomb, dice, plate } = p;
     const t = this.trying;
     if (t) {
       const k = DECOS[t].kind;
       if (isPart(k)) wear[k] = t;
       else if (k === 'bomb') bomb = t;
+      else if (k === 'dice') dice = t;
       else plate = t;
     }
-    return { wear, bomb, plate };
+    return { wear, bomb, dice, plate };
   }
 
   view(): HTMLElement {
@@ -93,7 +98,9 @@ export class DecoEditor {
 
     // 미리 보기
     const canvas = el('canvas', { class: 'deco-canvas', width: String(PW), height: String(PH), 'aria-label': `${CHARACTERS[char].name} 미리 보기` }) as HTMLCanvasElement;
-    this.animate(canvas, char, look.wear, look.bomb);
+    // 주사위를 고르는 중이면 물풍선 대신 주사위를 보여 준다
+    const showDice = this.kind === 'dice' || (!!this.trying && DECOS[this.trying].kind === 'dice');
+    this.animate(canvas, char, look.wear, look.bomb, showDice ? { skin: look.dice } : null);
     const turn = el('button', { type: 'button', class: 'btn small deco-turn', 'aria-label': '돌려 보기' }, '돌려 보기');
     turn.addEventListener('click', () => { this.dir = TURN[(TURN.indexOf(this.dir) + 1) % TURN.length]; this.host.render(); });
     const stage = el('div', { class: 'deco-stage' }, canvas, turn, el('div', { class: 'deco-plate' }, plateName(p.name, look.plate)));
@@ -101,7 +108,7 @@ export class DecoEditor {
     // 입은 것 요약
     const parts = el('div', { class: 'deco-worn' });
     for (const k of DECO_KINDS) {
-      const id = isPart(k) ? look.wear[k] : k === 'bomb' ? look.bomb : look.plate;
+      const id = isPart(k) ? look.wear[k] : k === 'bomb' ? look.bomb : k === 'dice' ? look.dice : look.plate;
       parts.append(el('span', { class: `deco-worn-item${id ? ' on' : ''}` }, el('b', {}, KIND_NAMES[k]), id ? DECOS[id].name : '없음'));
     }
 
@@ -128,7 +135,7 @@ export class DecoEditor {
     }
     const grid = el('div', { class: 'deco-grid' });
     const kind = this.kind;
-    const cur = isPart(kind) ? p.wear[char]?.[kind] ?? null : kind === 'bomb' ? p.bomb : p.plate;
+    const cur = isPart(kind) ? p.wear[char]?.[kind] ?? null : kind === 'bomb' ? p.bomb : kind === 'dice' ? p.dice : p.plate;
     const none = el('button', { type: 'button', class: `deco-item none${!cur && !(this.trying && DECOS[this.trying].kind === kind) ? ' on' : ''}` },
       el('div', { class: 'pic deco-ico none', style: '--s:44px' }, el('span', { class: 'pic-txt' }, '×')), el('b', {}, NONE_NAME[kind]), el('small', {}, cur ? '벗기' : '쓰는 중'));
     none.addEventListener('click', () => {
@@ -160,13 +167,15 @@ export class DecoEditor {
     // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기
     const card = el('section', { class: 'card deco-top' },
       el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins)))),
-      el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선과 이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
+      el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선·주사위·이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
       chars,
       el('div', { class: 'deco-pin' }, stage, trybar),
       parts, seg,
       el('p', { class: 'muted deco-hint' }, isPart(kind)
         ? `${CHARACTERS[char].name}의 ${KIND_NAMES[kind]} 장식이에요. 가진 것은 누르면 입고(입은 것을 다시 누르면 벗어요), 안 가진 것은 누르면 먼저 입어 볼 수 있어요.`
-        : kind === 'bomb' ? '판에 놓는 물풍선과 전투에서 던지는 물풍선이 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.' : '광장·방·판에서 이름 뒤에 깔려요. 안 가진 것은 누르면 먼저 볼 수 있어요.'),
+        : kind === 'bomb' ? '판에 놓는 물풍선과 전투에서 던지는 물풍선이 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.'
+          : kind === 'dice' ? '판에서 굴리는 주사위(이동·운명·탈출·전투)가 바뀌어요. 같은 이름의 물풍선 무늬예요. 안 가진 것은 누르면 먼저 볼 수 있어요.'
+            : '광장·방·판에서 이름 뒤에 깔려요. 안 가진 것은 누르면 먼저 볼 수 있어요.'),
       grid);
     if (!online) card.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
     box.append(card);
@@ -194,8 +203,11 @@ export class DecoEditor {
     ]);
   }
 
-  /** 미리 보기: 걷는 캐릭터와 그 옆의 물풍선. 캔버스가 화면에서 빠지면 멈춘다 */
-  private animate(canvas: HTMLCanvasElement, char: CharId, wear: CharWear, bomb: DecoId | null): void {
+  /**
+   * 미리 보기: 걷는 캐릭터와 그 옆의 물풍선(die 를 주면 물풍선 대신 가끔 구르는 주사위, skin 이 null 이면 기본 주사위).
+   * 캔버스가 화면에서 빠지면 멈춘다
+   */
+  private animate(canvas: HTMLCanvasElement, char: CharId, wear: CharWear, bomb: DecoId | null, die: { skin: DecoId | null } | null): void {
     const g = canvas.getContext('2d');
     if (!g || !hasArt()) return;
     g.imageSmoothingEnabled = false;
@@ -203,7 +215,18 @@ export class DecoEditor {
     let body: { sheet: Sheet; meta: SpriteMeta } | null = null;
     let ball: { sheet: Sheet; meta: { frame_w: number; frame_h: number; columns: number; offset: { x: number; y: number }; animations: Record<string, Anim> } } | null = null;
     void dressedChar(char, wear).then((x) => { body = x; });
-    void (async () => {
+    // 주사위 장면들(기본 주사위는 꾸미기 주사위의 반 크기라 2배로 그린다)
+    let faces: Map<string, HTMLImageElement> | null = null;
+    if (die) {
+      const load = (skin: DecoId | null) => Promise.all(DIE_CYCLE.map((f) => new Promise<[string, HTMLImageElement]>((ok, no) => {
+        const img = new Image();
+        img.onload = () => ok([f, img]);
+        img.onerror = no;
+        img.src = dieSrc(f, skin);
+      })));
+      void load(die.skin).catch(() => load(null)).then((list) => { faces = new Map(list); }, () => {});
+    }
+    if (!die) void (async () => {
       if (bomb) {
         const json = await loadDecoJson();
         const info: BombInfo | undefined = json?.bomb[bomb];
@@ -224,6 +247,21 @@ export class DecoEditor {
       // 발밑 그림자
       g.fillStyle = 'rgba(20,40,15,.28)';
       g.beginPath(); g.ellipse(BODY_X, FEET - 2, 16, 4, 0, 0, Math.PI * 2); g.fill();
+      if (faces) {
+        // 쉬다가 한 번 통통 튀며 구른다
+        const k = t % (DIE_REST_MS + DIE_ROLL_MS);
+        const rolling = k >= DIE_REST_MS;
+        const step = Math.floor((k - DIE_REST_MS) / 80);
+        const img = faces.get(rolling ? DIE_CYCLE[step % DIE_CYCLE.length] : DIE_REST);
+        if (img) {
+          const s = img.width < 32 ? 2 : 1;
+          const w = img.width * s, h = img.height * s;
+          const hop = rolling ? Math.sin(((k - DIE_REST_MS) / DIE_ROLL_MS) * Math.PI) * 12 : 0;
+          g.fillStyle = 'rgba(20,40,15,.28)';
+          g.beginPath(); g.ellipse(BALL_X, FEET - 2, 15, 4, 0, 0, Math.PI * 2); g.fill();
+          g.drawImage(img, Math.round(BALL_X - w / 2), Math.round(FEET - 2 - h - hop), w, h);
+        }
+      }
       if (ball) {
         const a = ball.meta.animations.idle;
         const f = a ? frameAt(a, t) : 0;

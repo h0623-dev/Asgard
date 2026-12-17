@@ -16,7 +16,10 @@ export type WearFrame = [number, number, number, number, number, number];
 export interface WearInfo { file: string; part: DecoPart; dirs: Partial<Record<Dir, { frames: WearFrame[]; seq: number[]; ms: number[] }>> }
 export interface BombInfo { file: string; frame_w: number; frame_h: number; columns: number; frame_count: number; offset: { x: number; y: number }; animations: Record<string, Anim> }
 export interface PlateInfo { file: string; w: number; h: number }
-export interface DecoJson { wear: Record<string, WearInfo>; bomb: Record<string, BombInfo>; plate: Record<string, PlateInfo> }
+/** 주사위: 그림은 deco/dice/{id}_{die|die_roll1~3}.png(src/ui/dice.ts DIE_CYCLE 과 같은 이름). from = 무늬를 가져온 물풍선 */
+export interface DiceInfo { dir: string; from: string }
+/** dice: 예전 에셋에는 없다 */
+export interface DecoJson { wear: Record<string, WearInfo>; bomb: Record<string, BombInfo>; plate: Record<string, PlateInfo>; dice?: Record<string, DiceInfo> }
 
 /** 입힐 그림 한 장(장식 정보와 시트) */
 export interface WearArt { info: WearInfo; img: HTMLImageElement | HTMLCanvasElement }

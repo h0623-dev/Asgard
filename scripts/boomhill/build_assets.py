@@ -306,6 +306,18 @@ DECO_BOMB = {
     'bomb_cherry': 'Bomb253', 'bomb_frog': 'Bomb320', 'bomb_squirrel': 'Bomb347', 'bomb_apple': 'Bomb504',
     'bomb_penguin': 'Bomb616',
 }
+# 주사위 장식: id -> 무늬로 쓸 물풍선 장식(DECO_BOMB). 붐힐 주사위(DICE, kit/icons/die*.png)를 2배로 키우고
+#  빨간 몸통에 그 물풍선의 첫 프레임 몸통 무늬(dice_texture)를 입힌다(주사위의 밝고 어두운 면·모서리 빛은 살린다).
+#  구르는 모습(die_roll1~3)은 무늬를 90°씩 돌려 굴러가는 것처럼. 새로 그린 그림은 없다(붐힐 그림 두 장을 합친 것)
+DECO_DICE = {
+    'dice_watermelon': 'bomb_watermelon', 'dice_rainbow': 'bomb_rainbow', 'dice_snowglobe': 'bomb_snowglobe',
+    'dice_skull': 'bomb_skull', 'dice_snowman': 'bomb_snowman', 'dice_fire': 'bomb_fire', 'dice_burger': 'bomb_burger',
+    'dice_sun': 'bomb_sun', 'dice_candy': 'bomb_candy', 'dice_baseball': 'bomb_baseball', 'dice_flamingo': 'bomb_flamingo',
+    'dice_duck': 'bomb_duck', 'dice_cherry': 'bomb_cherry', 'dice_frog': 'bomb_frog', 'dice_squirrel': 'bomb_squirrel',
+    'dice_apple': 'bomb_apple', 'dice_penguin': 'bomb_penguin',
+}
+DICE_SCALE = 2
+
 # 이름표: id -> 원본 IDDeco(첫 프레임). 글자·로고가 든 것은 고르지 않았다
 DECO_PLATE = {
     'plate_night_town': 'C0029', 'plate_gold': 'C0171', 'plate_leopard': 'C0183', 'plate_starsea': 'C0372',
@@ -671,13 +683,15 @@ def build_deco(bnb_dir, out_dir, Image):
       왼쪽 위에서 본 프레임 왼쪽 위(키트 offset 과 같은 기준). seq 는 프레임 번호 순서, ms 는 단계별 시간.
     bomb(물풍선 장식) deco/bomb/{id}.png: 키트 물풍선(kit.json effects.balloon)과 같은 형식(같은 크기 프레임, offset, idle 애니메이션)
     plate(이름표) deco/plate/{id}.png: 첫 프레임
-    icon deco/icon/{id}.png: 상점 목록 그림(장식은 정면 첫 프레임, 물풍선은 첫 프레임, 이름표는 이름표 그림)
+    dice(주사위) deco/dice/{id}_{die|die_roll1~3}.png: 기본 주사위(kit/icons/die*.png, 먼저 만들어 둔다)와 같은 이름의 네 장(DECO_DICE)
+    icon deco/icon/{id}.png: 상점 목록 그림(장식은 정면 첫 프레임, 물풍선은 첫 프레임, 이름표는 이름표 그림, 주사위는 멈춘 모습)
     """
     avatar = os.path.join(bnb_dir, '2d', '030_avatar')
-    for sub in ('wear', 'bomb', 'plate', 'icon'):
+    for sub in ('wear', 'bomb', 'plate', 'dice', 'icon'):
         os.makedirs(os.path.join(out_dir, 'deco', sub), exist_ok=True)
     names = os.listdir(avatar)
-    out = {'wear': {}, 'bomb': {}, 'plate': {}}
+    out = {'wear': {}, 'bomb': {}, 'plate': {}, 'dice': {}}
+    bomb_first = {}
 
     for did, code in DECO_WEAR.items():
         dirs, rows = {}, []
@@ -734,6 +748,7 @@ def build_deco(bnb_dir, out_dir, Image):
             sheet.paste(cv.crop((x0, y0, x1, y1)), (k * fw, 0))
         sheet.save(os.path.join(out_dir, 'deco', 'bomb', f'{did}.png'), optimize=True)
         frames[uniq[0]][0].save(os.path.join(out_dir, 'deco', 'icon', f'{did}.png'), optimize=True)
+        bomb_first[did] = frames[uniq[0]][0]
         out['bomb'][did] = {'file': f'deco/bomb/{did}.png', 'frame_w': fw, 'frame_h': fh, 'columns': len(canvases), 'frame_count': len(canvases),
                             'offset': {'x': x0 - A, 'y': y0 - A},
                             'animations': {'idle': {'frames': [uniq.index(i) for i in order], 'frame_ms': [max(m, 120) for m in ms], 'loop': True}}}
@@ -745,9 +760,69 @@ def build_deco(bnb_dir, out_dir, Image):
         shutil.copyfile(os.path.join(out_dir, 'deco', 'plate', f'{did}.png'), os.path.join(out_dir, 'deco', 'icon', f'{did}.png'))
         out['plate'][did] = {'file': f'deco/plate/{did}.png', 'w': im.width, 'h': im.height}
 
+    dies = {name: Image.open(os.path.join(out_dir, 'kit', 'icons', f'{name}.png')).convert('RGBA') for name in DICE}
+    turn = {'die': 0, 'die_roll1': 90, 'die_roll2': 180, 'die_roll3': 270}
+    for did, bomb in DECO_DICE.items():
+        size = max(max(im.size) for im in dies.values()) * DICE_SCALE
+        tex, light = dice_texture(bomb_first[bomb], size, Image)
+        for name, die in dies.items():
+            dressed_die(die, tex.rotate(turn[name]), light, Image).save(os.path.join(out_dir, 'deco', 'dice', f'{did}_{name}.png'), optimize=True)
+        shutil.copyfile(os.path.join(out_dir, 'deco', 'dice', f'{did}_die.png'), os.path.join(out_dir, 'deco', 'icon', f'{did}.png'))
+        out['dice'][did] = {'dir': 'deco/dice/', 'from': bomb}
+
     with open(os.path.join(out_dir, 'deco.json'), 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
     return {k: len(v) for k, v in out.items()}
+
+
+DICE_CROP = 0.85  # 물풍선 몸통의 이만큼(가운데)을 주사위 면에 채운다: 둥근 테두리가 빠져 정육면체로 보이고, 무늬(얼굴 등)는 남는다
+
+
+def dice_texture(ball, size, Image):
+    """주사위에 입힐 무늬(size x size): 물풍선 그림의 몸통(가장 넓은 줄·칸들)의 가운데 DICE_CROP 만큼을 오려
+    가까운 픽셀로 늘린다. 빈 곳(투명)은 몸통의 평균 색. light: 밝은 무늬인지(그러면 주사위 눈을 어둡게)"""
+    px = ball.load()
+    solid = [[px[x, y][3] >= 200 for x in range(ball.width)] for y in range(ball.height)]
+    rows = [sum(r) for r in solid]
+    cols = [sum(solid[y][x] for y in range(ball.height)) for x in range(ball.width)]
+    ys = [y for y, n in enumerate(rows) if n >= max(rows) * 0.6]
+    xs = [x for x, n in enumerate(cols) if n >= max(cols) * 0.6]
+    cx, cy = (min(xs) + max(xs) + 1) / 2, (min(ys) + max(ys) + 1) / 2
+    w = max(8, round(min(max(xs) - min(xs) + 1, max(ys) - min(ys) + 1) * DICE_CROP))
+    x0, y0 = round(cx - w / 2), round(cy - w / 2)
+    tex = Image.new('RGBA', (w, w), (0, 0, 0, 0))
+    tex.paste(ball, (-x0, -y0))
+    tp = tex.load()
+    body = [tp[x, y] for y in range(w) for x in range(w) if tp[x, y][3] >= 200]
+    avg = tuple(sum(p[i] for p in body) // len(body) for i in range(3))
+    for y in range(w):
+        for x in range(w):
+            if tp[x, y][3] < 200:
+                tp[x, y] = avg + (255,)
+    lum = sum(0.3 * p[0] + 0.59 * p[1] + 0.11 * p[2] for p in body) / len(body)
+    return tex.resize((size, size), Image.NEAREST), lum > 165
+
+
+def dressed_die(die, tex, light, Image):
+    """붐힐 주사위(빨강)를 DICE_SCALE 배로 키우고 빨간 몸통을 무늬로 바꾼다. 몸통의 밝기·옅은 정도(면·모서리 빛)는
+    recolor_red 와 같은 식으로 살린다. 흰 눈은 그대로, 밝은 무늬면 무늬의 어두운 색으로"""
+    big = die.resize((die.width * DICE_SCALE, die.height * DICE_SCALE), Image.NEAREST)
+    out = Image.new('RGBA', tex.size, (0, 0, 0, 0))
+    ox, oy = (tex.width - big.width) // 2, (tex.height - big.height) // 2
+    bp, tp, op = big.load(), tex.load(), out.load()
+    for y in range(big.height):
+        for x in range(big.width):
+            r, g, b, a = bp[x, y]
+            if not a:
+                continue
+            t = tp[x + ox, y + oy]
+            if min(r, g, b) > 150:
+                k = min(r, g, b) / 246
+                op[x + ox, y + oy] = tuple(round(c * 0.35 * k) for c in t[:3]) + (a,) if light else (r, g, b, a)
+                continue
+            v, lt = r / 255, min(g, b) / r
+            op[x + ox, y + oy] = tuple(round(min(255, c * v * (1 - lt) + 255 * v * lt)) for c in t[:3]) + (a,)
+    return out
 
 
 def bomber_layers(bnb_dir, code, action):
@@ -1054,7 +1129,7 @@ def build(hub_dir, bnb_dir, out_dir):
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},
-                   'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE},
+                   'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE, 'dice': DECO_DICE},
                    'ui': ui}, f, ensure_ascii=False, indent=1)
     print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, dice {len(DICE)}, '
           f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]}), deco {n_deco}, '

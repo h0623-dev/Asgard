@@ -3,6 +3,7 @@
  * 시간(ms)은 서버가 기다려 주는 시간(protocol.ts animMs)에 맞춘다.
  */
 import { CHARACTERS, ITEMS } from '../shared/data.ts';
+import type { DecoId } from '../shared/deco.ts';
 import type { SeatInfo } from '../shared/protocol.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
@@ -11,16 +12,16 @@ import { DieView } from './dice.ts';
 import { cardIcon, portrait } from './pics.ts';
 import { SEAT_CSS, wait } from './theme.ts';
 
-/** 멈춘 주사위(나온 수 딱지) */
-function dieFace(n: number, cls = ''): HTMLElement {
-  return new DieView(cls).show(n).el;
+/** 멈춘 주사위(나온 수 딱지). skin: 굴린 사람의 꾸미기 주사위 */
+function dieFace(n: number, cls = '', skin: DecoId | null = null): HTMLElement {
+  return new DieView(cls, skin).show(n).el;
 }
 
-/** 주사위 여러 개를 굴리다가 멈춘다(주사위마다 장면을 어긋나게 해 따로 구르는 것처럼) */
-async function tumble(slots: HTMLElement[], values: number[], ms: number, cls = ''): Promise<void> {
+/** 주사위 여러 개를 굴리다가 멈춘다(주사위마다 장면을 어긋나게 해 따로 구르는 것처럼). skin: 굴린 사람의 꾸미기 주사위 */
+async function tumble(slots: HTMLElement[], values: number[], ms: number, cls = '', skin: DecoId | null = null): Promise<void> {
   const until = Date.now() + ms;
   const dice = slots.map((s) => {
-    const d = new DieView(cls);
+    const d = new DieView(cls, skin);
     s.classList.add('rolling');
     s.replaceChildren(d.el);
     return d;
@@ -46,8 +47,8 @@ const LUCK_TEXT: Record<'hi' | 'lo', string> = { hi: '행운! 4~6', lo: '먹구�
 export type PopAt = 'top' | 'bottom' | null;
 const atClass = (at: PopAt) => (at ? ` at-${at}` : '');
 
-/** 이동 주사위: 굴러가다 멈추고 이동 칸 수를 보여 준다 */
-export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e: 'roll' }>, who: string, color: string, ms: number, at: PopAt = null): Promise<void> {
+/** 이동 주사위: 굴러가다 멈추고 이동 칸 수를 보여 준다. skin: 굴린 사람의 꾸미기 주사위 */
+export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e: 'roll' }>, who: string, color: string, ms: number, at: PopAt = null, skin: DecoId | null = null): Promise<void> {
   const box = el('div', { class: `dice-pop${atClass(at)}`, style: `--c:${color}` }, el('div', { class: 'dice-who' }, who));
   if (e.luck) box.append(el('div', { class: `dice-luck ${e.luck}` }, LUCK_TEXT[e.luck as 'hi' | 'lo']));
   const row = el('div', { class: 'dice-row' });
@@ -56,7 +57,7 @@ export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e:
   const label = el('div', { class: 'dice-total' });
   box.append(row, label);
   host.append(box);
-  await tumble(slots, e.dice, ms * 0.45);
+  await tumble(slots, e.dice, ms * 0.45, '', skin);
   const parts = [...e.dice.map(String)];
   if (e.bonus) parts.push(`+${e.bonus}`);
   label.textContent = parts.length > 1 ? `${parts.join(' + ').replace('+ +', '+ ')} = ${e.total}칸` : `${e.total}칸`;
@@ -65,7 +66,7 @@ export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e:
 }
 
 /** 판정 주사위 2개(운명의 주사위, 감옥 탈출) */
-export async function showJudge(host: HTMLElement, title: string, dice: [number, number], verdict: string, good: boolean, ms: number, at: PopAt = null): Promise<void> {
+export async function showJudge(host: HTMLElement, title: string, dice: [number, number], verdict: string, good: boolean, ms: number, at: PopAt = null, skin: DecoId | null = null): Promise<void> {
   const box = el('div', { class: `dice-pop judge${atClass(at)}` }, el('div', { class: 'dice-who' }, title));
   const row = el('div', { class: 'dice-row' });
   const slots = [el('div', { class: 'die-slot' }), el('div', { class: 'die-slot' })];
@@ -73,7 +74,7 @@ export async function showJudge(host: HTMLElement, title: string, dice: [number,
   const label = el('div', { class: `dice-total ${good ? 'good' : 'bad'}` });
   box.append(row, label);
   host.append(box);
-  await tumble(slots, dice, ms * 0.4, 'judge');
+  await tumble(slots, dice, ms * 0.4, 'judge', skin);
   label.textContent = verdict;
   sfx(good ? 'good' : 'bad');
   await wait(ms * 0.5);
@@ -149,14 +150,15 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
 
   // 2) 주사위(굴리던 눈 → 바뀌기 전 눈)
   const changedFrom = (s: BattleSide) => s.dice.map((v, i) => (s.changed.includes(i) ? Math.max(1, Math.min(6, v === 6 ? 2 : 5)) : v));
-  await Promise.all(parts.map((p) => tumble(p.slots, changedFrom(p.side), ms * 0.2)));
+  const skin = (s: BattleSide) => seats[s.seat]?.look?.dice ?? null;
+  await Promise.all(parts.map((p) => tumble(p.slots, changedFrom(p.side), ms * 0.2, '', skin(p.side))));
   await wait(ms * 0.04);
   // 3) 슈퍼스타·저격으로 바뀐 눈
   if (parts.some((p) => p.side.changed.length)) {
     for (const p of parts) {
       for (const i of p.side.changed) {
         const v = p.side.dice[i];
-        p.slots[i].replaceChildren(dieFace(v, v === 6 ? 'star' : 'snipe'));
+        p.slots[i].replaceChildren(dieFace(v, v === 6 ? 'star' : 'snipe', skin(p.side)));
         p.slots[i].classList.add('changed');
       }
     }

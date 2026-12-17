@@ -16,6 +16,7 @@ import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progress
 import { tierOf } from '../shared/ranking.ts';
 import { BATTLE_SECONDS, EMOTES, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import type { FriendRel } from '../shared/friends.ts';
+import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { Coach, type CoachLink } from './coach.ts';
@@ -546,6 +547,11 @@ export class MatchView {
   }
 
   /** 판 위 주사위 창을 이 자리 말과 겹치지 않는 쪽에(말이 화면 아래쪽이면 위, 위쪽이면 아래) */
+  /** 그 자리의 꾸미기 주사위(없으면 기본) */
+  private diceOf(seat: number): DecoId | null {
+    return this.seats[seat]?.look?.dice ?? null;
+  }
+
   private popAt(seat: number): PopAt {
     const y = this.scene?.seatScreenY(seat);
     if (y === null || y === undefined || !Number.isFinite(y)) return null;
@@ -892,7 +898,7 @@ export class MatchView {
         await wait(ms(600));
         break;
       case 'roll':
-        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[this.tint[e.seat]], ms(950), this.popAt(e.seat));
+        await showMoveDice(this.fx, e, this.name(e.seat), SEAT_CSS[this.tint[e.seat]], ms(950), this.popAt(e.seat), this.diceOf(e.seat));
         break;
       case 'move':
         await sc.move(e.seat, e.path, ms(180));
@@ -933,7 +939,7 @@ export class MatchView {
         break;
       case 'fate': {
         const good = e.result === 'lucky';
-        await showJudge(this.fx, `${this.name(e.seat)} · 운명의 주사위`, e.dice, FATE_TEXT[e.result], good, ms(1280), this.popAt(e.seat));
+        await showJudge(this.fx, `${this.name(e.seat)} · 운명의 주사위`, e.dice, FATE_TEXT[e.result], good, ms(1280), this.popAt(e.seat), this.diceOf(e.seat));
         break;
       }
       case 'jail':
@@ -943,7 +949,7 @@ export class MatchView {
         await sc.trap(e.seat, e.needle, ms(700), '감옥!');
         break;
       case 'escape':
-        await showJudge(this.fx, `${this.name(e.seat)} · 탈출 주사위`, e.dice, e.ok ? '같은 수! 탈출!' : `실패… ${e.left ? `남은 ${e.left}턴` : '다음 턴에 풀려난다'}`, e.ok, ms(1280), this.popAt(e.seat));
+        await showJudge(this.fx, `${this.name(e.seat)} · 탈출 주사위`, e.dice, e.ok ? '같은 수! 탈출!' : `실패… ${e.left ? `남은 ${e.left}턴` : '다음 턴에 풀려난다'}`, e.ok, ms(1280), this.popAt(e.seat), this.diceOf(e.seat));
         if (e.ok) sc.release(e.seat);
         break;
       case 'draw':

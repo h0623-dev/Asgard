@@ -18,8 +18,8 @@ import { sfx } from '../audio/sound.ts';
 import { FONT_STACK } from '../ui/font.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
-import { FX_KEY, MAP_INFO_KEY, MAP_KEY, bombArt, cardKey, charMeta, diceReady, iconKey, kitKey, kitOrigin, plateArt, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
-import type { Look } from '../shared/deco.ts';
+import { FX_KEY, MAP_INFO_KEY, MAP_KEY, bombArt, cardKey, charMeta, diceReady, dieTexture, kitKey, kitOrigin, plateArt, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
+import type { DecoId, Look } from '../shared/deco.ts';
 import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
@@ -69,6 +69,8 @@ interface Die {
   size: number;
   value: number;
   style: DieStyle;
+  /** 던진 팀의 꾸미기 주사위(없으면 기본) */
+  skin: DecoId | null;
 }
 
 interface Side {
@@ -693,7 +695,7 @@ export class BattleScene extends Phaser.Scene {
     d.g.clear();
     if (st.glow !== null) d.back.fillStyle(st.glow, 0.3).fillCircle(0, 0, s * 0.66).fillStyle(st.glow, 0.4).fillCircle(0, 0, s * 0.5);
     if (d.img) {
-      d.img.setTexture(iconKey(DIE_REST)).setDisplaySize(s, s);
+      d.img.setTexture(dieTexture(this, d.skin, DIE_REST)).setDisplaySize(s, s);
       const r = s * 0.24;
       const b = s * 0.38;
       d.g.fillStyle(0x000000, 0.3).fillCircle(b, b + s * 0.04, r);
@@ -714,7 +716,7 @@ export class BattleScene extends Phaser.Scene {
   /** 구르는 중 step 번째 장면(그림이 없으면 아무 수나 번갈아) */
   private rollFrame(d: Die, step: number): void {
     if (!d.img) { this.drawDie(d, roll6()); return; }
-    d.img.setTexture(iconKey(DIE_CYCLE[step % DIE_CYCLE.length])).setDisplaySize(d.size, d.size);
+    d.img.setTexture(dieTexture(this, d.skin, DIE_CYCLE[step % DIE_CYCLE.length])).setDisplaySize(d.size, d.size);
     d.back.clear();
     d.g.clear();
     d.t.setVisible(false);
@@ -731,18 +733,19 @@ export class BattleScene extends Phaser.Scene {
     const size = Math.min((rows === 1 ? 50 : 34) * u, avail / per - 12 * u);
     const gap = size + 8 * u;
     const ys = rows === 1 ? [this.Y(PANEL + 44)] : [this.Y(PANEL + 24), this.Y(PANEL + 24) + gap];
+    const skin = s.info.look?.dice ?? null;
     s.dice = values.map((v, i) => {
       const r = rows === 1 ? 0 : Math.floor(i / per);
       const inRow = rows === 1 ? n : r === 0 ? per : n - per;
       const k = rows === 1 ? i : i - r * per;
       const x = s.col + (k - (inRow - 1) / 2) * gap;
       const back = this.add.graphics();
-      const img = art ? this.add.image(0, 0, iconKey(DIE_REST)) : null;
+      const img = art ? this.add.image(0, 0, dieTexture(this, skin, DIE_REST)) : null;
       const g = this.add.graphics();
       const t = this.label(0, 0, '', 10, '#1b2238', '#00000000');
       const c = this.add.container(x, ys[r], img ? [back, img, g, t] : [back, g, t]);
       this.root!.add(c);
-      const d: Die = { c, img, back, g, t, size, value: v, style: 'plain' };
+      const d: Die = { c, img, back, g, t, size, value: v, style: 'plain', skin };
       this.rollFrame(d, i * 2);
       c.y = ys[r] - 70 * u;
       this.tweens.add({ targets: c, y: ys[r], duration: Math.min(520, tumble * 0.6), ease: 'Bounce.easeOut', delay: i * 40 });

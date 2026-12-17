@@ -38,6 +38,7 @@ import { openReport } from './report-ui.ts';
 import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
+import { standingChar } from './canvas-art.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 
@@ -570,10 +571,17 @@ export class Lobby {
   private roomView(room: NonNullable<LobbyState['room']>): HTMLElement {
     const mode = MODES[room.mode];
     const team = mode.sideSize > 1;
-    // 자리 = 붐힐 대기실처럼 네모 칸(그림 조각 slot) 안에 캐릭터 얼굴, 아래에 이름
+    // 자리 = 붐힐 대기실처럼 네모 칸(그림 조각 slot) 안에 대표 캐릭터가 입은 차림 그대로(판 색으로) 서 있고, 아래에 이름.
+    // 그림이 없으면 얼굴
+    const pic = (m: RoomMember, color: number): HTMLElement => {
+      const face = () => portrait(m.team[0].id, 44, '', color);
+      if (!hasArt()) return face();
+      const c = standingChar(m.team[0].id, m.wear, color, () => c.replaceWith(face()));
+      return c;
+    };
     const seat = (m: RoomMember | undefined, color: number, mine: boolean) => m
       ? el('div', { class: `room-seat${mine ? ' me' : ''}` },
-        el('div', { class: 'seat-slot' }, portrait(m.team[0].id, 44, '', color), m.host ? el('small', { class: 'host' }, '방장') : ''),
+        el('div', { class: 'seat-slot' }, pic(m, color), m.host ? el('small', { class: 'host' }, '방장') : ''),
         plateName(m.name, m.plate))
       : el('div', { class: 'room-seat empty' }, el('div', { class: 'seat-slot' }, el('b', { class: 'seat-ai' }, 'AI')), el('span', {}, '빈자리'));
     let list: HTMLElement;

@@ -51,7 +51,7 @@ export interface Profile extends DecoState {
   tutorial: boolean;
   /** 채팅 신고가 쌓여 이 시각까지 채팅을 막는다(0 이면 막지 않음, src/shared/report.ts) */
   mutedUntil: number;
-  // 꾸미기(decos·wear·bomb·plate)는 DecoState(src/shared/deco.ts)
+  // 꾸미기(decos·wear·bomb·dice·plate)는 DecoState(src/shared/deco.ts)
 }
 
 export const RECENT_MAX = 20;

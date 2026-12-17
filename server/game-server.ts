@@ -601,6 +601,8 @@ export class GameServer {
     s.profile = r.profile;
     this.store.save(r.profile);
     this.send(s, { t: 'profile', profile: r.profile, note: r.note, summoned: r.summoned });
+    // 방에 있으면 바뀐 팀·꾸미기를 방 사람들에게도
+    if (s.room) this.roomStatus(s.room);
   }
 
   private busy(s: Session): boolean {
@@ -756,9 +758,15 @@ export class GameServer {
   }
 
   private roomStatus(room: Room): void {
-    const members = room.members.map((m) => ({
-      name: m.s.profile!.name, team: teamOf(m.s.profile!), side: m.side, host: room.host === m.s, ...(m.s.profile!.plate ? { plate: m.s.profile!.plate } : {}),
-    }));
+    const members = room.members.map((m) => {
+      const p = m.s.profile!;
+      const lead = p.team[0];
+      const wear = lead ? p.wear[lead] : undefined;
+      return {
+        name: p.name, team: teamOf(p), side: m.side, host: room.host === m.s, ...(p.plate ? { plate: p.plate } : {}),
+        ...(wear && Object.keys(wear).length ? { wear: { ...wear } } : {}),
+      };
+    });
     room.members.forEach((m, me) => this.send(m.s, { t: 'room', code: room.code, host: room.host === m.s, mode: room.mode, board: room.board, members, me }));
   }
 

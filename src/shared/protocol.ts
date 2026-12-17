@@ -3,7 +3,7 @@
  * 서버가 판의 모든 난수와 규칙을 처리하고, 클라이언트는 행동 요청만 보낸다.
  */
 import type { BoardId, CharId, DeckCards, ModeId } from './data.ts';
-import type { DecoId, DecoKind, Look } from './deco.ts';
+import type { CharWear, DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
 import type { ReportReason } from './report.ts';
@@ -17,7 +17,7 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look, 광장·방의 plate, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -25,7 +25,7 @@ export const PROTOCOL_VERSION = 4;
 export const EMOTES = ['hi', 'gg', 'wow', 'sorry'] as const;
 export type EmoteId = (typeof EMOTES)[number];
 
-/** look: 그 자리의 꾸미기(팀 캐릭터 장식·물풍선·이름표, src/shared/deco.ts) */
+/** look: 그 자리의 꾸미기(팀 캐릭터 장식·물풍선·주사위·이름표, src/shared/deco.ts) */
 /** uid: 사람 자리의 공개 번호(차단·친구 신청·신고에 쓴다, AI·튜토리얼은 없음) */
 export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[]; look?: Look; uid?: string }
 /** 방에서 고르는 판: 판 id 또는 무작위 */
@@ -62,7 +62,8 @@ export const PLAZA_HISTORY = 40;
 export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string; points?: number }
 
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
-export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean; plate?: DecoId }
+/** wear: 대표 캐릭터(team[0])가 입은 장식(방 자리에 입은 모습으로 세운다) */
+export interface RoomMember { name: string; team: { id: CharId; level: number }[]; side: number; host: boolean; plate?: DecoId; wear?: CharWear }
 
 export type ClientMsg =
   /** build: 앱의 빌드 번호(config.ts BUILD_ID). 서버가 내보낸 최신 묶음과 다르면 update 를 받는다 */

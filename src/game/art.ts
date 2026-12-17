@@ -8,7 +8,7 @@ import { ART_BASE } from '../config.ts';
 import { CHAR_IDS, ITEM_IDS } from '../shared/data.ts';
 import type { CharWear, DecoId, Look } from '../shared/deco.ts';
 import { dressSheet, wearKey, wornIds, type DecoJson, type WearArt } from '../ui/dress.ts';
-import { DIE_CYCLE } from '../ui/dice.ts';
+import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
 import { recolor } from '../ui/recolor.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
@@ -71,6 +71,8 @@ export const cardKey = (id: string) => iconKey(`card_${id}`);
 /** 꾸미기 정보(deco.json)와 그림 키 */
 export const DECO_KEY = 'bh-deco';
 export const decoKey = (id: DecoId) => `deco-${id}`;
+/** 꾸미기 주사위 그림 키(장면 이름은 DIE_CYCLE). 예전 에셋에는 없다(없으면 기본 주사위) */
+export const diceKey = (id: DecoId, frame: string) => `deco-${id}-${frame}`;
 /** 물풍선 장식: 그림 키 kitKey(bombName(id)), 애니메이션 `${bombName(id)}:idle` */
 export const bombName = (id: DecoId) => `bomb~${id}`;
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
@@ -78,14 +80,15 @@ export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_
 export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
 
 /**
- * 판에 나온 사람들의 꾸미기 그림을 받는다(preload 에서). 장식·이름표는 그림 한 장, 물풍선은 키트처럼 스프라이트시트.
- * 같은 게임에서 이미 받은 것은 다시 받지 않는다
+ * 판에 나온 사람들의 꾸미기 그림을 받는다(preload 에서). 장식·이름표는 그림 한 장, 물풍선은 키트처럼 스프라이트시트,
+ * 주사위는 장면마다 한 장(diceKey). 같은 게임에서 이미 받은 것은 다시 받지 않는다
  */
 export function queueDecos(scene: Phaser.Scene, looks: (Look | undefined)[]): void {
   const ids = new Set<DecoId>();
   for (const look of looks) {
     for (const w of Object.values(look?.wear ?? {})) for (const id of wornIds(w)) ids.add(id);
     if (look?.bomb) ids.add(look.bomb);
+    if (look?.dice) ids.add(look.dice);
     if (look?.plate) ids.add(look.plate);
   }
   if (!ids.size) return;
@@ -93,11 +96,12 @@ export function queueDecos(scene: Phaser.Scene, looks: (Look | undefined)[]): vo
   load.setPath(ART_BASE);
   const queue = (json: DecoJson) => {
     for (const id of ids) {
-      if (scene.textures.exists(decoKey(id)) || scene.textures.exists(kitKey(bombName(id)))) continue;
-      const wear = json.wear[id], plate = json.plate[id], bomb = json.bomb[id];
+      if (scene.textures.exists(decoKey(id)) || scene.textures.exists(kitKey(bombName(id))) || scene.textures.exists(diceKey(id, DIE_REST))) continue;
+      const wear = json.wear[id], plate = json.plate[id], bomb = json.bomb[id], dice = json.dice?.[id];
       if (wear) load.image(decoKey(id), wear.file);
       else if (plate) load.image(decoKey(id), plate.file);
       else if (bomb) load.spritesheet(kitKey(bombName(id)), bomb.file, { frameWidth: bomb.frame_w, frameHeight: bomb.frame_h });
+      else if (dice) for (const f of DIE_CYCLE) load.image(diceKey(id, f), `${dice.dir}${id}_${f}.png`);
     }
   };
   if (scene.cache.json.exists(DECO_KEY)) queue(scene.cache.json.get(DECO_KEY) as DecoJson);
@@ -116,6 +120,19 @@ export function bombArt(scene: Phaser.Scene, id: DecoId | undefined): { name: st
   const meta: KitSprite = { ...info };
   createAnims(scene, name, meta);
   return { name, meta };
+}
+
+/**
+ * 주사위 한 장면의 그림 키: 꾸미기 주사위를 다 받았으면 그것, 아니면 기본 주사위(iconKey).
+ * 픽셀 그림이라 키울 때 번지지 않게 한다
+ */
+export function dieTexture(scene: Phaser.Scene, skin: DecoId | null | undefined, frame: string): string {
+  if (skin && DIE_CYCLE.every((f) => scene.textures.exists(diceKey(skin, f)))) {
+    const key = diceKey(skin, frame);
+    scene.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    return key;
+  }
+  return iconKey(frame);
 }
 
 /** 이름표 그림 키(받았으면) */

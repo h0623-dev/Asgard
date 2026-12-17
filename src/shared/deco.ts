@@ -1,18 +1,19 @@
 /**
- * 꾸미기: 캐릭터 장식(머리·등·손), 물풍선 장식, 이름표. 그림은 모두 붐힐마을 에셋(CharDeco·BombDeco·IDDeco)이고
- * id 와 원본 그림은 에셋 파이프라인(scripts/boomhill/build_assets.py DECO_WEAR·DECO_BOMB·DECO_PLATE)에 같은 이름으로 있다.
+ * 꾸미기: 캐릭터 장식(머리·등·손), 물풍선 장식, 주사위, 이름표. 그림은 모두 붐힐마을 에셋(CharDeco·BombDeco·IDDeco)이고
+ * id 와 원본 그림은 에셋 파이프라인(scripts/boomhill/build_assets.py DECO_WEAR·DECO_BOMB·DECO_DICE·DECO_PLATE)에 같은 이름으로 있다.
+ * 주사위는 붐힐 주사위에 같은 이름의 물풍선 무늬를 입힌 것(dice_수박 ↔ bomb_수박).
  * 판 게임 코인으로 사고(결제 아님), 한 번 사면 가진 캐릭터 누구에게나 입힐 수 있다.
- * 장식은 캐릭터마다 부위별로 하나씩, 물풍선·이름표는 계정에 하나씩. 남에게는 판(자리 정보)·광장·방에서 보인다.
+ * 장식은 캐릭터마다 부위별로 하나씩, 물풍선·주사위·이름표는 계정에 하나씩. 남에게는 판(자리 정보)·광장·방에서 보인다.
  */
 import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
 import type { Profile, ProfileResult } from './progression.ts';
 
 /** 캐릭터 장식 부위 */
 export type DecoPart = 'head' | 'back' | 'hand';
-export type DecoKind = DecoPart | 'bomb' | 'plate';
+export type DecoKind = DecoPart | 'bomb' | 'dice' | 'plate';
 export const DECO_PARTS: readonly DecoPart[] = ['head', 'back', 'hand'];
-export const DECO_KINDS: readonly DecoKind[] = ['head', 'back', 'hand', 'bomb', 'plate'];
-export const KIND_NAMES: Record<DecoKind, string> = { head: '머리', back: '등', hand: '손', bomb: '물풍선', plate: '이름표' };
+export const DECO_KINDS: readonly DecoKind[] = ['head', 'back', 'hand', 'bomb', 'dice', 'plate'];
+export const KIND_NAMES: Record<DecoKind, string> = { head: '머리', back: '등', hand: '손', bomb: '물풍선', dice: '주사위', plate: '이름표' };
 
 export interface DecoDef { kind: DecoKind; name: string; price: number }
 
@@ -82,6 +83,24 @@ export const DECOS = {
   bomb_squirrel: { kind: 'bomb', name: '다람쥐 물풍선', price: 600 },
   bomb_apple: { kind: 'bomb', name: '사과 물풍선', price: 400 },
   bomb_penguin: { kind: 'bomb', name: '펭귄 물풍선', price: 700 },
+  // 주사위(같은 이름의 물풍선 무늬)
+  dice_watermelon: { kind: 'dice', name: '수박 주사위', price: 400 },
+  dice_rainbow: { kind: 'dice', name: '무지개 주사위', price: 600 },
+  dice_snowglobe: { kind: 'dice', name: '눈 오는 주사위', price: 500 },
+  dice_skull: { kind: 'dice', name: '해골 주사위', price: 600 },
+  dice_snowman: { kind: 'dice', name: '눈사람 주사위', price: 500 },
+  dice_fire: { kind: 'dice', name: '불꽃 주사위', price: 800 },
+  dice_burger: { kind: 'dice', name: '햄버거 주사위', price: 500 },
+  dice_sun: { kind: 'dice', name: '해님 주사위', price: 600 },
+  dice_candy: { kind: 'dice', name: '줄무늬 사탕 주사위', price: 400 },
+  dice_baseball: { kind: 'dice', name: '야구공 주사위', price: 400 },
+  dice_flamingo: { kind: 'dice', name: '홍학 튜브 주사위', price: 700 },
+  dice_duck: { kind: 'dice', name: '오리 주사위', price: 500 },
+  dice_cherry: { kind: 'dice', name: '벚꽃 주사위', price: 500 },
+  dice_frog: { kind: 'dice', name: '개구리 주사위', price: 500 },
+  dice_squirrel: { kind: 'dice', name: '다람쥐 주사위', price: 600 },
+  dice_apple: { kind: 'dice', name: '사과 주사위', price: 400 },
+  dice_penguin: { kind: 'dice', name: '펭귄 주사위', price: 700 },
   // 이름표
   plate_night_town: { kind: 'plate', name: '밤하늘 마을', price: 300 },
   plate_gold: { kind: 'plate', name: '황금 반짝이', price: 600 },
@@ -107,8 +126,8 @@ const isChar = (c: unknown): c is CharId => typeof c === 'string' && (CHAR_IDS a
 
 /** 한 캐릭터가 입은 장식(부위마다 하나) */
 export type CharWear = Partial<Record<DecoPart, DecoId>>;
-/** 남에게 보이는 꾸미기: 판에 나온 캐릭터들의 장식, 물풍선, 이름표 */
-export interface Look { wear?: Partial<Record<CharId, CharWear>>; bomb?: DecoId; plate?: DecoId }
+/** 남에게 보이는 꾸미기: 판에 나온 캐릭터들의 장식, 물풍선, 주사위, 이름표 */
+export interface Look { wear?: Partial<Record<CharId, CharWear>>; bomb?: DecoId; dice?: DecoId; plate?: DecoId }
 
 /** 프로필에 저장하는 꾸미기 */
 export interface DecoState {
@@ -116,12 +135,13 @@ export interface DecoState {
   decos: DecoId[];
   /** 캐릭터마다 입은 장식 */
   wear: Partial<Record<CharId, CharWear>>;
-  /** 쓰는 물풍선·이름표(없으면 기본) */
+  /** 쓰는 물풍선·주사위·이름표(없으면 기본) */
   bomb: DecoId | null;
+  dice: DecoId | null;
   plate: DecoId | null;
 }
 
-export const emptyDecoState = (): DecoState => ({ decos: [], wear: {}, bomb: null, plate: null });
+export const emptyDecoState = (): DecoState => ({ decos: [], wear: {}, bomb: null, dice: null, plate: null });
 
 const charName = (c: CharId) => CHARACTERS[c].name;
 
@@ -142,12 +162,12 @@ export function wearDeco(p: Profile, kind: unknown, id: unknown, char?: unknown)
     return { ok: true, profile: { ...p, wear }, note };
   }
   const note = id === null
-    ? (kind === 'bomb' ? '기본 물풍선으로 바꿨어요' : '이름표를 뗐어요')
-    : (kind === 'bomb' ? `이제 '${DECOS[id].name}'을(를) 써요` : `'${DECOS[id].name}' 이름표를 달았어요`);
+    ? (kind === 'bomb' ? '기본 물풍선으로 바꿨어요' : kind === 'dice' ? '기본 주사위로 바꿨어요' : '이름표를 뗐어요')
+    : (kind === 'bomb' ? `이제 '${DECOS[id].name}'을(를) 써요` : kind === 'dice' ? `이제 '${DECOS[id].name}'을(를) 굴려요` : `'${DECOS[id].name}' 이름표를 달았어요`);
   return { ok: true, profile: { ...p, [kind]: id }, note };
 }
 
-/** 코인으로 사기. 사면 바로 입힌다(장식은 char 에게, 물풍선·이름표는 계정에) */
+/** 코인으로 사기. 사면 바로 입힌다(장식은 char 에게, 물풍선·주사위·이름표는 계정에) */
 export function buyDeco(p: Profile, id: unknown, char?: unknown): ProfileResult {
   if (!isDeco(id)) return { ok: false, error: '없는 꾸미기입니다' };
   if (p.decos.includes(id)) return { ok: false, error: '이미 가진 꾸미기입니다' };
@@ -161,18 +181,19 @@ export function buyDeco(p: Profile, id: unknown, char?: unknown): ProfileResult 
 }
 
 /** 남에게 보이는 꾸미기(판에 나온 캐릭터들 것만) */
-export function lookOf(p: Pick<Profile, 'wear' | 'bomb' | 'plate'>, chars: readonly CharId[]): Look {
+export function lookOf(p: Pick<Profile, 'wear' | 'bomb' | 'dice' | 'plate'>, chars: readonly CharId[]): Look {
   const look: Look = {};
   for (const c of chars) {
     const w = p.wear?.[c];
     if (w && Object.keys(w).length) (look.wear ??= {})[c] = { ...w };
   }
   if (p.bomb) look.bomb = p.bomb;
+  if (p.dice) look.dice = p.dice;
   if (p.plate) look.plate = p.plate;
   return look;
 }
 
-/** AI 의 꾸미기: 부위마다 1/3 쯤 무작위 장식, 물풍선은 1/4 쯤. 이름표는 달지 않는다 */
+/** AI 의 꾸미기: 부위마다 1/3 쯤 무작위 장식, 물풍선·주사위는 1/4 쯤. 이름표는 달지 않는다 */
 export function botLook(randInt: (n: number) => number, chars: readonly CharId[]): Look {
   const byKind = (k: DecoKind) => DECO_IDS.filter((id) => DECOS[id].kind === k);
   const look: Look = {};
@@ -189,6 +210,10 @@ export function botLook(randInt: (n: number) => number, chars: readonly CharId[]
     const list = byKind('bomb');
     look.bomb = list[randInt(list.length)];
   }
+  if (randInt(4) === 0) {
+    const list = byKind('dice');
+    look.dice = list[randInt(list.length)];
+  }
   return look;
 }
 
@@ -204,5 +229,5 @@ export function repairDecoState(p: Partial<Profile>): DecoState {
     for (const part of DECO_PARTS) if (own(w[part], part)) ok[part] = w[part];
     if (Object.keys(ok).length) wear[c] = ok;
   }
-  return { decos, wear, bomb: own(p.bomb, 'bomb') ? p.bomb : null, plate: own(p.plate, 'plate') ? p.plate : null };
+  return { decos, wear, bomb: own(p.bomb, 'bomb') ? p.bomb : null, dice: own(p.dice, 'dice') ? p.dice : null, plate: own(p.plate, 'plate') ? p.plate : null };
 }

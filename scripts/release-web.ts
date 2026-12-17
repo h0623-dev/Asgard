@@ -207,6 +207,10 @@ function main(): void {
     if (!opt['allow-no-art'] && !existsSync('dist/boomhill/deco.json')) {
       fail('꾸미기 그림(boomhill/deco.json)이 빌드에 없습니다. npm run assets 를 다시 하세요');
     }
+    // 꾸미기 주사위(2026-12-17, deco/dice/)가 없는 예전 에셋이면 산 주사위가 기본 주사위로만 보인다
+    if (!opt['allow-no-art'] && !existsSync('dist/boomhill/deco/dice/dice_duck_die.png')) {
+      fail('꾸미기 주사위 그림(boomhill/deco/dice/)이 빌드에 없습니다. npm run assets 를 다시 하세요');
+    }
     // 화면 조각(버튼·판넬·창, boomhill/ui/)이 없는 예전 에셋이면 붐힐 화면 대신 평범한 파랑 화면으로 보인다
     if (!opt['allow-no-art'] && !existsSync('dist/boomhill/ui/btn_blue.png')) {
       fail('화면 조각 그림(boomhill/ui/)이 빌드에 없습니다. npm run assets 를 다시 하세요');

@@ -17,12 +17,21 @@ describe('deco catalog', () => {
     const py = readFileSync(new URL('../scripts/boomhill/build_assets.py', import.meta.url), 'utf8');
     const table = (name: string) => {
       const body = py.match(new RegExp(`^${name} = \\{([\\s\\S]*?)^\\}`, 'm'))?.[1] ?? '';
-      return Object.fromEntries([...body.matchAll(/'([a-z_]+)': '([A-Za-z0-9]+)'/g)].map((m) => [m[1], m[2]]));
+      return Object.fromEntries([...body.matchAll(/'([a-z_]+)': '([A-Za-z0-9_]+)'/g)].map((m) => [m[1], m[2]]));
     };
     const want: Record<string, DecoKind> = {};
     for (const [id, code] of Object.entries(table('DECO_WEAR'))) want[id] = ({ A: 'head', E: 'back', G: 'hand' } as const)[code[0] as 'A' | 'E' | 'G'];
     for (const id of Object.keys(table('DECO_BOMB'))) want[id] = 'bomb';
     for (const id of Object.keys(table('DECO_PLATE'))) want[id] = 'plate';
+    // 주사위는 같은 이름의 물풍선 무늬
+    const dice = table('DECO_DICE');
+    expect(Object.keys(dice).length).toBe(Object.keys(table('DECO_BOMB')).length);
+    for (const [id, bomb] of Object.entries(dice)) {
+      want[id] = 'dice';
+      const b = DECOS[bomb as keyof typeof DECOS];
+      expect(b.kind).toBe('bomb');
+      expect(DECOS[id as keyof typeof DECOS].name.replace(/ 주사위$/, '')).toBe(b.name.replace(/ 물풍선$/, ''));
+    }
     expect(Object.keys(want).length).toBeGreaterThan(50);
     expect(Object.fromEntries(DECO_IDS.map((id) => [id, DECOS[id].kind]))).toEqual(want);
     for (const id of DECO_IDS) expect(DECOS[id].price).toBeGreaterThan(0);
@@ -32,7 +41,7 @@ describe('deco catalog', () => {
 describe('buying and wearing', () => {
   it('a new profile owns nothing and wears nothing', () => {
     const p = newProfile('p1', '나', 1);
-    expect(p).toMatchObject({ decos: [], wear: {}, bomb: null, plate: null });
+    expect(p).toMatchObject({ decos: [], wear: {}, bomb: null, dice: null, plate: null });
     expect(lookOf(p, p.team)).toEqual({});
   });
 
@@ -94,6 +103,23 @@ describe('buying and wearing', () => {
     expect(wearDeco(p, 'plate', 'bomb_fire').ok).toBe(false);
   });
 
+  it('switches dice and back to the default; others see it', () => {
+    let p = must(buyDeco(fresh(), 'dice_duck')).profile;
+    expect(p.dice).toBe('dice_duck');
+    expect(p.coins).toBe(5000 - DECOS.dice_duck.price);
+    p = must(buyDeco(p, 'dice_skull')).profile;
+    const back = must(wearDeco(p, 'dice', 'dice_duck'));
+    expect(back.profile.dice).toBe('dice_duck');
+    expect(back.note).toBe("이제 '오리 주사위'을(를) 굴려요");
+    expect(lookOf(back.profile, ['dizni'])).toEqual({ dice: 'dice_duck' });
+    const def = must(wearDeco(p, 'dice', null));
+    expect(def.profile.dice).toBeNull();
+    expect(def.note).toBe('기본 주사위로 바꿨어요');
+    expect(wearDeco(p, 'dice', 'bomb_duck').ok).toBe(false);
+    expect(wearDeco(p, 'bomb', 'dice_duck').ok).toBe(false);
+    expect(wearDeco(fresh(), 'dice', 'dice_apple')).toEqual({ ok: false, error: '아직 가지지 않은 꾸미기입니다' });
+  });
+
   it('shows only the chars in the match', () => {
     let p = must(buyDeco(fresh(), 'crown', 'dizni')).profile;
     p = must(buyDeco(p, 'lollipop', 'dao')).profile;
@@ -102,11 +128,13 @@ describe('buying and wearing', () => {
   });
 
   it('repairs saved values', () => {
-    const p = { ...fresh(), decos: ['crown', 'crown', 'nope', 'bomb_fire', 'plate_gold'], wear: { dizni: { head: 'crown', back: 'crown', hand: 'lollipop' }, kephi: { head: 'crown' }, dao: 'x' }, bomb: 'plate_gold', plate: 'plate_gold' } as unknown as Profile;
-    expect(repairDecoState(p)).toEqual({ decos: ['crown', 'bomb_fire', 'plate_gold'], wear: { dizni: { head: 'crown' } }, bomb: null, plate: 'plate_gold' });
+    const p = { ...fresh(), decos: ['crown', 'crown', 'nope', 'bomb_fire', 'plate_gold', 'dice_sun'], wear: { dizni: { head: 'crown', back: 'crown', hand: 'lollipop' }, kephi: { head: 'crown' }, dao: 'x' }, bomb: 'plate_gold', dice: 'dice_sun', plate: 'plate_gold' } as unknown as Profile;
+    expect(repairDecoState(p)).toEqual({ decos: ['crown', 'bomb_fire', 'plate_gold', 'dice_sun'], wear: { dizni: { head: 'crown' } }, bomb: null, dice: 'dice_sun', plate: 'plate_gold' });
+    expect(repairDecoState({ ...p, dice: 'dice_fire' } as unknown as Profile).dice).toBeNull(); // 가지지 않은 주사위
+    expect(repairDecoState({ ...p, dice: 'bomb_fire' } as unknown as Profile).dice).toBeNull(); // 주사위가 아님
     const old = { ...fresh() } as Partial<Profile>;
-    delete old.decos; delete old.wear; delete old.bomb; delete old.plate;
-    expect(repairProfile(old as Profile)).toMatchObject({ decos: [], wear: {}, bomb: null, plate: null });
+    delete old.decos; delete old.wear; delete old.bomb; delete old.dice; delete old.plate;
+    expect(repairProfile(old as Profile)).toMatchObject({ decos: [], wear: {}, bomb: null, dice: null, plate: null });
   });
 
   it('bots wear random things of the right part', () => {
@@ -118,6 +146,11 @@ describe('buying and wearing', () => {
       for (const [part, id] of Object.entries(w)) expect(DECOS[id].kind).toBe(part);
     }
     if (look.bomb) expect(DECOS[look.bomb].kind).toBe('bomb');
+    if (look.dice) expect(DECOS[look.dice].kind).toBe('dice');
+    // 늘 0 이 나오면 모두 고른다(물풍선·주사위 포함)
+    const all = botLook(() => 0, ['dao']);
+    expect(DECOS[all.bomb!].kind).toBe('bomb');
+    expect(DECOS[all.dice!].kind).toBe('dice');
     expect(look.plate).toBeUndefined();
     expect(botLook(() => 1, ['dao'])).toEqual({});
   });
@@ -160,11 +193,13 @@ describe('deco server', () => {
     await a.wait('profile');
     a.send({ t: 'buyDeco', id: 'plate_gold' });
     await a.wait('profile');
+    a.send({ t: 'buyDeco', id: 'dice_frog' });
+    expect((await a.wait('profile')).profile.dice).toBe('dice_frog');
     a.send({ t: 'wearDeco', kind: 'back', id: 'crown', char: 'dizni' });
     expect((await a.wait('error')).message).toBe('없는 꾸미기입니다');
     a.send({ t: 'wearDeco', kind: 'head', id: 'crown', char: 'kephi' });
     expect((await a.wait('error')).message).toBe('가지지 않은 캐릭터입니다');
-    expect(store.byId(w.profile.id)).toMatchObject({ decos: ['crown', 'bomb_fire', 'plate_gold'], bomb: 'bomb_fire', plate: 'plate_gold' });
+    expect(store.byId(w.profile.id)).toMatchObject({ decos: ['crown', 'bomb_fire', 'plate_gold', 'dice_frog'], bomb: 'bomb_fire', dice: 'dice_frog', plate: 'plate_gold' });
 
     a.send({ t: 'plaza', open: true });
     const pz = await a.wait('plaza');
@@ -173,7 +208,7 @@ describe('deco server', () => {
 
     a.send({ t: 'practice' });
     const st = await a.wait('start');
-    expect(st.seats[st.seat].look).toEqual({ wear: { dizni: { head: 'crown' } }, bomb: 'bomb_fire', plate: 'plate_gold' });
+    expect(st.seats[st.seat].look).toEqual({ wear: { dizni: { head: 'crown' } }, bomb: 'bomb_fire', dice: 'dice_frog', plate: 'plate_gold' });
     for (const s of st.seats) {
       for (const w2 of Object.values(s.look?.wear ?? {})) for (const [part, id] of Object.entries(w2)) expect(DECOS[id].kind).toBe(part);
     }
