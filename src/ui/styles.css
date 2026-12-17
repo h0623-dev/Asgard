@@ -920,6 +920,7 @@ a.btn { color: #fff; }
 /* 탭 안 위쪽 바꾸기 버튼(광장/친구, 캐릭터/덱/꾸미기) */
 .tab-seg .btn { flex: 1; }
 .tab-seg .tab-badge { right: auto; left: -5px; }
+.char-seg .btn:not(.on) .tab-badge { left: auto; right: -3px; }
 .team-hp { font-size: 13px; color: var(--muted); }
 .team-slot { gap: 2px; font-size: 14px; }
 .team-slot .pic { border-radius: 14px; }
@@ -1028,3 +1029,43 @@ a.btn { color: #fff; }
 .gift-title { font-family: var(--disp); font-size: 18px; color: var(--gold); }
 .gift-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }
 .gift-list li { background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }
+
+/* ── 도감·인연(src/ui/dex-ui.ts) ── */
+.bond-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.bond-line .bl-head { font-size: 12px; font-weight: 900; color: var(--gold); }
+.bond-line .muted { font-size: 12px; }
+.bond-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.bond-chip { display: inline-flex; flex-direction: column; gap: 1px; padding: 3px 9px; border-radius: 10px; border: 1.5px dashed var(--line); background: rgba(0,0,0,.12); color: var(--muted); line-height: 1.25; }
+.bond-chip b { font-size: 13px; }
+.bond-chip small { font-size: 12px; }
+.bond-chip .bc-who { opacity: .85; }
+.bond-chip.on { border: 1.5px solid var(--gold); background: rgba(255,210,63,.16); color: #fff; }
+.bond-chip.on b { color: var(--gold); }
+.char-bonds { margin-top: 4px; }
+.char-bonds h4, .dex-char h4 { margin: 6px 0 2px; }
+.dex { display: flex; flex-direction: column; gap: 10px; }
+.dex-sum { display: flex; flex-direction: column; gap: 6px; }
+.dex-prog { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; }
+.dex-prog span { flex: 0 0 9.5em; }
+.dex-bar { flex: 1; height: 10px; border-radius: 5px; background: rgba(0,0,0,.25); overflow: hidden; border: 1px solid var(--edge); }
+.dex-bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold), var(--accent)); border-radius: 5px; }
+.dex-all { margin-top: 4px; }
+.dex-grid .char-cell { position: relative; }
+.dex-grid .char-cell small.r-rare { color: var(--rare); }
+.dex-grid .char-cell small.r-legend { color: var(--legend); }
+.char-cell.unmet > span { color: var(--muted); }
+.pic.dex-dark img { filter: brightness(0) opacity(.55); }
+.pic.dex-dark { background: #1a2340; }
+.dex-gift { position: absolute; top: -4px; right: -3px; padding: 0 5px; border-radius: 8px; background: var(--danger); color: #fff; font-size: 11px; font-style: normal; font-weight: 900; line-height: 17px; }
+.dex-state { font-size: 13px; color: var(--muted); }
+.dex-char .row, .bond-card .row { gap: 10px; }
+.bond-card.active { border-color: var(--gold); box-shadow: 0 4px 0 var(--edge), 0 0 0 2px var(--gold), 0 8px 16px rgba(0,0,0,.18); }
+.bond-card .pill { font-size: 12px; font-weight: 900; padding: 1px 9px; border-radius: 99px; border: 1px solid var(--ok); color: var(--ok); margin-left: auto; }
+.bond-card .pill.on { background: var(--gold); border-color: #8a5a00; color: #6b3a00; }
+.bond-card .pill.dim { border-color: var(--line); color: var(--muted); }
+.bond-faces { display: flex; gap: 12px; margin: 4px 0; }
+.bond-faces .bf { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 12px; font-weight: 800; }
+.bond-fx { font-size: 14px; }
+.bond-fx b { color: var(--gold); }
+.team-info .bond-list { margin: 2px 0 0; }
+.dex-el { font-weight: 900; text-shadow: 0 1px 0 #fff3, 0 0 3px #0008; }

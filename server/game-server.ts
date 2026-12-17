@@ -28,6 +28,7 @@ import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { addMail, claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
 import { setDeck, useDeck, deckOf } from '../src/shared/deck.ts';
+import { claimDex } from '../src/shared/dex.ts';
 import { botLook, buyDeco, lookOf, wearDeco, type Look } from '../src/shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../src/shared/match.ts';
 import {
@@ -447,6 +448,10 @@ export class GameServer {
         this.applyProfile(s, claimMail(s.profile, msg.id, Date.now()));
         return;
       case 'redeem': this.redeem(s, msg.code); return;
+      case 'dexClaim':
+        if (typeof msg.key !== 'string' || msg.key.length > 24) return;
+        this.applyProfile(s, claimDex(s.profile, msg.key));
+        return;
       default: return;
     }
   }

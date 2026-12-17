@@ -19,6 +19,7 @@ import type { FriendRel } from '../shared/friends.ts';
 import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
+import { bondChip } from './dex-ui.ts';
 import { Coach, type CoachLink } from './coach.ts';
 import {
   battleBase, flagCount, isTeamMode, isVersus, itemBlockReason, pickBlockReason, roundsOf, skillBlockReason, startOf, teamPower, waitingSeats, headStart,
@@ -1164,6 +1165,8 @@ export class MatchView {
           el('span', { class: 'ti-role' }, role),
           el('small', {}, `기술 ${def.skill.name}(${def.skill.cost}%): ${def.skill.desc}`))));
     }
+    const bonds = p.bonds ?? [];
+    if (bonds.length) list.append(el('div', { class: 'bond-list' }, ...bonds.map((b) => bondChip(b))));
     list.append(el('p', { class: 'ti-lead' }, `팀 체력 ${p.hp}/${p.maxHp} · 기술 게이지 ${p.gauge}% · 카드 ${p.hand.length}장 · 덱 남은 ${p.pile}장 · 전투 ${p.stats.battles}번(승 ${p.stats.wins}) · 탈락시킴 ${p.stats.kos}`));
     const title = this.team ? `${s.name} · ${SIDE_NAMES[p.side]}${p.side === this.tint[this.seat] ? '(우리 편)' : ''}` : s.name;
     const actions: ModalAction[] = [{ label: '닫기', back: true }];

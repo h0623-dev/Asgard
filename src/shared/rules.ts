@@ -7,7 +7,8 @@
  *
  * 한 턴: (카드·기술 1번씩) → 이동 주사위 → 한 칸씩 이동 → 멈춘 발판 효과.
  * 전투: 덤빈 팀(공격 자리 캐릭터의 공격 주사위) 대 막는 팀(수비 자리 캐릭터의 방어 주사위).
- *   주사위 합 + 작전 보너스 + 날씨로 겨뤄 높은 쪽이 이기고, 진 팀은 체력이 깎이고 차이만큼 밀려난다.
+ *   주사위 합 + 작전 보너스 + 날씨 + 인연으로 겨뤄 높은 쪽이 이기고, 진 팀은 체력이 깎이고 차이만큼 밀려난다.
+ *   인연(src/shared/bonds.ts): 정해 둔 캐릭터끼리 한 팀이면 판 내내 체력·공격력·전투 값·처음 기술 게이지에 작은 보너스.
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
@@ -20,6 +21,7 @@ import {
   BOARDS, CHARACTERS, DEFAULT_DECK, ELEMENT_RIVAL, HAND_MAX, HAND_START, ITEMS, ITEM_IDS, JOKER_POOL, MODES, charStats, deckError, deckList, sideOf,
   type Board, type CharId, type DeckCards, type Element, type ItemId, type ModeId, type Tile, type TileType,
 } from './data.ts';
+import { bondFx, bondsOf, type BondId } from './bonds.ts';
 import { randomInt } from './rng.ts';
 
 export const MAX_ROUNDS = 30;
@@ -62,6 +64,8 @@ export interface PlayerState {
   bot: boolean;
   /** [공격, 수비, 작전] */
   team: TeamMember[];
+  /** 이 팀에서 켜진 인연(src/shared/bonds.ts). 판 내내 그대로 */
+  bonds: BondId[];
   hp: number;
   maxHp: number;
   tile: number;
@@ -165,6 +169,8 @@ export interface BattleSide {
   changed: number[];
   wit: number;
   weather: number;
+  /** 인연으로 더한 값 */
+  bond: number;
   /** 기술로 더한 값 */
   bonus: number;
   /** 악마로 바뀌기 전 값 */
@@ -231,12 +237,15 @@ export function teamMaxHp(team: TeamMember[]): number {
   return team.reduce((sum, m) => sum + charStats(m.id, m.level).hp, 0);
 }
 
-/** 팀 공격력: 공격 자리 캐릭터 */
-export function teamPower(p: { team: TeamMember[] }): number {
-  return charStats(p.team[0].id, p.team[0].level).power;
+/** 팀 공격력: 공격 자리 캐릭터 + 인연 */
+export function teamPower(p: { team: TeamMember[]; bonds?: readonly BondId[] }): number {
+  return charStats(p.team[0].id, p.team[0].level).power + bondFx(p.bonds).power;
 }
 
-export function createGame(setups: PlayerSetup[], seed: number, board = 'village', mode: ModeId = 'solo'): GameState {
+/** bonds: false 면 인연을 켜지 않는다(정해진 흐름대로 가야 하는 튜토리얼 판) */
+export interface GameOptions { bonds?: boolean }
+
+export function createGame(setups: PlayerSetup[], seed: number, board = 'village', mode: ModeId = 'solo', opts: GameOptions = {}): GameState {
   const def = MODES[mode];
   if (!def) throw new Error('없는 판 방식입니다');
   if (mode === 'solo' ? setups.length < 2 || setups.length > 4 : setups.length !== def.seats) {
@@ -247,11 +256,13 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
   if (!!b.ring !== def.ring) throw new Error(`${def.name}에서 쓸 수 없는 판입니다`);
   const players: PlayerState[] = setups.map((su, seat) => {
     if (su.team.length !== 3) throw new Error('팀은 3명입니다');
-    const maxHp = teamMaxHp(su.team);
+    const bonds = opts.bonds === false ? [] : bondsOf(su.team);
+    const fx = bondFx(bonds);
+    const maxHp = teamMaxHp(su.team) + fx.hp;
     const start = b.starts?.[seat] ?? b.start;
     return {
-      seat, side: sideOf(mode, seat), name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })),
-      hp: maxHp, maxHp, tile: start, trail: [start], hand: [], deck: setupDeck(su.deck), pile: [], gauge: 0, skip: 0, jail: 0,
+      seat, side: sideOf(mode, seat), name: su.name, bot: su.bot, team: su.team.map((m) => ({ ...m })), bonds,
+      hp: maxHp, maxHp, tile: start, trail: [start], hand: [], deck: setupDeck(su.deck), pile: [], gauge: Math.min(GAUGE_MAX, fx.gauge), skip: 0, jail: 0,
       luck: null, peace: 0, out: false, finished: false, stats: { wins: 0, kos: 0, battles: 0 },
     };
   });
@@ -413,13 +424,19 @@ export function weatherMod(weather: Element | null, char: CharId): number {
   return 0;
 }
 
-/** 전투에 쓰는 값(카드·기술 빼고): 주사위 수와 더하는 값 */
+/** 인연으로 더하는 전투 값: 덤빌 때(atk)·막을 때(def) */
+export function bondBattle(p: { bonds?: readonly BondId[] }, role: 'atk' | 'def'): number {
+  const fx = bondFx(p.bonds);
+  return role === 'atk' ? fx.atk : fx.def;
+}
+
+/** 전투에 쓰는 값(카드·기술 빼고): 주사위 수와 더하는 값(작전·날씨·인연) */
 export function battleBase(s: AnyState, seat: number, role: 'atk' | 'def'): { char: CharId; dice: number; add: number } {
   const p = s.players[seat];
   const m = p.team[role === 'atk' ? 0 : 1];
   const st = charStats(m.id, m.level);
   const helper = p.team[2];
-  return { char: m.id, dice: role === 'atk' ? st.atk : st.def, add: charStats(helper.id, helper.level).wit + weatherMod(s.weather, m.id) };
+  return { char: m.id, dice: role === 'atk' ? st.atk : st.def, add: charStats(helper.id, helper.level).wit + weatherMod(s.weather, m.id) + bondBattle(p, role) };
 }
 
 /** 행동 하나를 처리한다. 상태를 직접 바꾸고 일어난 일을 이벤트로 돌려준다. */
@@ -975,6 +992,8 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
   const witB = charStats(B.team[2].id, B.team[2].level).wit;
   const wA = weatherMod(s.weather, baseA.char);
   const wB = weatherMod(s.weather, baseB.char);
+  const bA = bondBattle(A, 'atk');
+  const bB = bondBattle(B, 'def');
 
   let rerolls = 0;
   let dA: number[] = [];
@@ -996,8 +1015,8 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
     if (pa.mods.snipe) for (const i of pickIdx(dB, 2, true)) { dB[i] = 1; chB.push(i); }
     if (pb.mods.snipe) for (const i of pickIdx(dA, 2, true)) { dA[i] = 1; chA.push(i); }
     const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
-    rawA = Math.max(0, sum(dA) + witA + wA + pa.mods.flat);
-    rawB = Math.max(0, sum(dB) + witB + wB + pb.mods.flat);
+    rawA = Math.max(0, sum(dA) + witA + wA + bA + pa.mods.flat);
+    rawB = Math.max(0, sum(dB) + witB + wB + bB + pb.mods.flat);
     [tA, tB] = swapped ? [rawB, rawA] : [rawA, rawB];
     if (tA !== tB || rerolls >= 5) break;
     rerolls++;
@@ -1012,15 +1031,15 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
   const push = lm.guard ? 0 : Math.min(diff, MAX_PUSH);
   L.hp = Math.max(0, L.hp - damage);
 
-  const side = (p: PlayerState, role: 'atk' | 'def', base: { char: CharId }, dice: number[], changed: number[], wit: number, weather: number, mods: Mods, info: BattleSide['pick'], raw: number, total: number): BattleSide => ({
-    seat: p.seat, role, char: base.char, helper: p.team[2].id, dice, changed: [...new Set(changed)], wit, weather, bonus: mods.flat,
+  const side = (p: PlayerState, role: 'atk' | 'def', base: { char: CharId }, dice: number[], changed: number[], wit: number, weather: number, bond: number, mods: Mods, info: BattleSide['pick'], raw: number, total: number): BattleSide => ({
+    seat: p.seat, role, char: base.char, helper: p.team[2].id, dice, changed: [...new Set(changed)], wit, weather, bond, bonus: mods.flat,
     before: raw, total, pick: info, damage: p === L ? damage : 0, blocked: p === L ? blocked : null,
     push: p === L && L.hp > 0 ? push : 0, hpAfter: p.hp,
   });
   ev.push({
     e: 'battle', id: bt.id, tile: bt.tile, winner, rerolls, swapped,
-    a: side(A, 'atk', baseA, dA, chA, witA, wA, pa.mods, pa.info, rawA, tA),
-    b: side(B, 'def', baseB, dB, chB, witB, wB, pb.mods, pb.info, rawB, tB),
+    a: side(A, 'atk', baseA, dA, chA, witA, wA, bA, pa.mods, pa.info, rawA, tA),
+    b: side(B, 'def', baseB, dB, chB, witB, wB, bB, pb.mods, pb.info, rawB, tB),
   });
   A.stats.battles++;
   B.stats.battles++;

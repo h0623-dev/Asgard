@@ -2,7 +2,7 @@
  * 밸런스 재기: 봇끼리 많은 판을 두고 캐릭터·자리·판·판 방식·레벨별로 결과를 센다.
  *   npm run balance                 # 전부(판 수는 기본값)
  *   npm run balance -- chars 4000   # 한 부분만, 판 수 지정
- * 부분: chars(캐릭터별 1등 비율) · seats(자리 이점) · teams(팀전 편 승률) · levels(레벨 차이) · duel(1:1 대결)
+ * 부분: chars(캐릭터별 1등 비율) · seats(자리 이점) · teams(팀전 편 승률) · levels(레벨 차이) · duel(1:1 대결) · bonds(인연)
  * 봇 판단(src/shared/ai.ts)은 사람보다 단순해서, 숫자는 '봇끼리'의 경향으로만 본다.
  * 팀은 무작위 3명을 '맞는 자리'에 놓는다(공격: 공격 주사위·공격력, 수비: 방어 주사위, 작전: 작전 보너스).
  * 고치기 전에 숫자를 시험해 보려면(파일은 그대로):
@@ -12,6 +12,7 @@ import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { botAction } from '../src/shared/ai.ts';
+import { BOND_IDS, BONDS, bondFxText, bondsOf, type BondId } from '../src/shared/bonds.ts';
 import { BOARDS, CHAR_IDS, CHARACTERS, boardsFor, type CharId, type ModeId } from '../src/shared/data.ts';
 import { act, createGame, waitingSeats, type GameEvent, type GameState, type PlayerSetup, type TeamMember } from '../src/shared/rules.ts';
 
@@ -24,7 +25,7 @@ for (const [id, patch] of Object.entries(TRY)) {
 }
 
 type Team = TeamMember[];
-interface Job { board: string; mode: ModeId; teams: Team[]; seed: number }
+interface Job { board: string; mode: ModeId; teams: Team[]; seed: number; noBonds?: boolean }
 interface Result {
   ranking: number[]; winner: number; side: number; reason: string; rounds: number;
   battles: number; outs: number; challenges: number; skills: number; items: number;
@@ -33,7 +34,7 @@ interface Result {
 // ── 한 판 ──
 function play(job: Job): Result {
   const setups: PlayerSetup[] = job.teams.map((team, i) => ({ name: `P${i}`, bot: true, team }));
-  const s: GameState = createGame(setups, job.seed, job.board, job.mode);
+  const s: GameState = createGame(setups, job.seed, job.board, job.mode, { bonds: !job.noBonds });
   let battles = 0, outs = 0, challenges = 0, skills = 0, items = 0, guard = 0;
   let end: Extract<GameEvent, { e: 'end' }> | null = null;
   while (s.phase !== 'ended') {
@@ -194,6 +195,44 @@ async function duel(games: number): Promise<void> {
   console.log(`먼저 굴리는 자리 승률 ${pct(first, games)} | ${summary(rs)}`);
 }
 
+// ── 6) 인연: 같은 판들을 인연을 켜고·끄고 두어, 인연이 있는 팀이 얼마나 더 1등하는지 ──
+async function bonds(games: number): Promise<void> {
+  const rnd = rngOf(97);
+  const boards = boardsFor('solo');
+  const base: Job[] = Array.from({ length: games }, (_, g) => ({
+    board: boards[g % boards.length], mode: 'solo', seed: 60_000 + g, teams: [0, 1, 2, 3].map(() => randomTeam(rnd)),
+  }));
+  const on = await runAll(base);
+  const off = await runAll(base.map((j) => ({ ...j, noBonds: true })));
+  console.log(`\n■ 인연 — 개인전 4명, 무작위 팀, Lv.1, ${games}판을 인연 켜고·끄고. 고르게면 25%`);
+  console.log(`켜고: ${summary(on)}`);
+  const row = (label: string, has: (t: Team) => boolean) => {
+    let n = 0, wOn = 0, wOff = 0;
+    base.forEach((j, g) => j.teams.forEach((t, seat) => {
+      if (!has(t)) return;
+      n++;
+      if (on[g].winner === seat) wOn++;
+      if (off[g].winner === seat) wOff++;
+    }));
+    console.log(`${label.padEnd(22)} 팀 ${pad(n, 6)}  켜고 ${pad(pct(wOn, n), 6)}  끄고 ${pad(pct(wOff, n), 6)}  차이 ${pad(n ? (((wOn - wOff) / n) * 100).toFixed(1) : '-', 5)}%p`);
+  };
+  for (const k of [0, 1, 2]) row(k === 2 ? '인연 2개 이상' : `인연 ${k}개`, (t) => (k === 2 ? bondsOf(t).length >= 2 : bondsOf(t).length === k));
+  for (const b of BOND_IDS as readonly BondId[]) {
+    const d = BONDS[b];
+    row(`${d.name}(${bondFxText(d.fx)})`, (t) => bondsOf(t).includes(b));
+  }
+  // 캐릭터별(켜고): 인연이 많은 캐릭터가 너무 앞서지 않는지
+  const t: Record<string, [number, number, number]> = {};
+  for (const id of CHAR_IDS) t[id] = [0, 0, 0];
+  base.forEach((j, g) => j.teams.forEach((team, seat) => team.forEach((m) => {
+    t[m.id][0] += on[g].winner === seat ? 1 : 0;
+    t[m.id][1] += off[g].winner === seat ? 1 : 0;
+    t[m.id][2]++;
+  })));
+  console.log('캐릭터별 1등(켜고 / 끄고)');
+  console.log([...CHAR_IDS].sort((a, b) => t[b][0] - t[a][0]).map((id) => `${name(id)} ${pct(t[id][0], t[id][2])}/${pct(t[id][1], t[id][2])}`).join(' · '));
+}
+
 async function main(): Promise<void> {
   const [part = 'all', nArg] = process.argv.slice(2);
   const n = (d: number) => Number(nArg ?? d);
@@ -203,6 +242,7 @@ async function main(): Promise<void> {
   if (part === 'all' || part === 'teams') await teams(n(2000));
   if (part === 'all' || part === 'levels') await levels(n(4000));
   if (part === 'all' || part === 'duel') await duel(n(4000));
+  if (part === 'all' || part === 'bonds') await bonds(n(20000));
   console.log(`\n(${((Date.now() - t0) / 1000).toFixed(0)}초)`);
 }
 

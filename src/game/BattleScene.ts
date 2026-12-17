@@ -796,6 +796,7 @@ export class BattleScene extends Phaser.Scene {
     const bits = [`주사위 ${sum(bs.dice)}`];
     if (bs.wit) bits.push(`작전 +${bs.wit}`);
     if (bs.weather) bits.push(`날씨 ${bs.weather > 0 ? '+' : ''}${bs.weather}`);
+    if (bs.bond) bits.push(`인연 +${bs.bond}`);
     if (bs.bonus) bits.push(`기술 +${bs.bonus}`);
     s.calcY = y + 27 * u;
     const calc = this.label(s.col, s.calcY, bits.join(' · '), 11, '#cfe0ff');

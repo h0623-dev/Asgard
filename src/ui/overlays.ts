@@ -171,6 +171,7 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
     const bits = [`주사위 ${sum(s.dice)}`];
     if (s.wit) bits.push(`작전 +${s.wit}`);
     if (s.weather) bits.push(`날씨 ${s.weather > 0 ? '+' : ''}${s.weather}`);
+    if (s.bond) bits.push(`인연 +${s.bond}`);
     if (s.bonus) bits.push(`기술 +${s.bonus}`);
     p.calc.textContent = bits.join(' ');
     p.total.textContent = String(s.before);

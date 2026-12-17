@@ -279,7 +279,8 @@ describe('battle', () => {
       if (L.hpAfter > 0) expect(L.push).toBe(Math.min(Math.abs(b.a.total - b.b.total), MAX_PUSH));
       expect(b.a.dice).toHaveLength(battleBase(s, 0, 'atk').dice + 1);
       expect(b.b.dice).toHaveLength(battleBase(s, 1, 'def').dice);
-      expect(b.a.total).toBe(b.a.dice.reduce((x, y) => x + y, 0) + b.a.wit + b.a.weather + b.a.bonus);
+      expect(b.a.total).toBe(b.a.dice.reduce((x, y) => x + y, 0) + b.a.wit + b.a.weather + b.a.bond + b.a.bonus);
+      expect(b.a.bond).toBe(1); // 디지니·다오·배찌: 단짝(전투 +1)
       expect(s.players[0].hand).toHaveLength(0);
     }
   });

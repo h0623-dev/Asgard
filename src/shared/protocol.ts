@@ -17,7 +17,7 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid 를 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim 을 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -123,6 +123,8 @@ export type ClientMsg =
   | { t: 'mailClaim'; id?: number }
   /** 선물 코드 넣기(src/shared/gift.ts). 받으면 profile 과 gift 를, 아니면 error 를 받는다 */
   | { t: 'redeem'; code: string }
+  /** 도감 선물 받기(src/shared/dex.ts): key 는 'c:캐릭터' · 'b:인연', 'all' 이면 받을 수 있는 것 모두 */
+  | { t: 'dexClaim'; key: string }
   /** 카드 덱 저장(slot: 덱 칸, cards: 카드별 장수, name: 덱 이름) */
   | { t: 'setDeck'; slot: number; cards: DeckCards; name?: string }
   /** 판에 가져갈 덱 고르기 */

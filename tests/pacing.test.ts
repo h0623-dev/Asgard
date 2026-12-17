@@ -3,7 +3,7 @@ import { QUICK_BATTLE_MS, QUICK_CLASH_MS, animMs, quickBattle } from '../src/sha
 import type { BattleSide, GameEvent } from '../src/shared/rules.ts';
 
 const side = (seat: number): BattleSide => ({
-  seat, role: seat === 0 ? 'atk' : 'def', char: 'dao', helper: 'bazzi', dice: [3], changed: [], wit: 0, weather: 0, bonus: 0,
+  seat, role: seat === 0 ? 'atk' : 'def', char: 'dao', helper: 'bazzi', dice: [3], changed: [], wit: 0, weather: 0, bond: 0, bonus: 0,
   before: 3, total: 3, pick: null, damage: 0, blocked: null, push: 0, hpAfter: 10,
 });
 const fight: GameEvent[] = [

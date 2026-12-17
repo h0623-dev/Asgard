@@ -8,6 +8,7 @@ import {
   BUILD_ID, CONTENT_ID_LABEL, COPYRIGHT_TEXT, SOURCE_NOTICE_EN, SOURCE_NOTICE_KO, privacyUrl, serverUrl,
 } from '../config.ts';
 import type { NetStatus } from '../net/connection.ts';
+import { bondFx, bondsOf } from '../shared/bonds.ts';
 import {
   BOARDS, CHARACTERS, CHAR_IDS, ELEMENT_NAMES, HAND_MAX, ITEMS, ITEM_IDS, MAX_LEVEL, MODES, MODE_IDS, POSITIONS, SIDE_NAMES, TILE_NAMES, boardFits, boardsFor,
   charStats, isBoardId, isModeId, levelGain, type CharId, type ModeId, type TileType,
@@ -31,6 +32,7 @@ import { ChatBox } from './chat-box.ts';
 import { DailyUi, sideButton } from './daily-ui.ts';
 import { DeckEditor, deckMix } from './deck-ui.ts';
 import { DecoEditor } from './deco-ui.ts';
+import { DexBook, charBondList, teamBonds } from './dex-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { giftCodeForm } from './gift-ui.ts';
@@ -165,10 +167,11 @@ export class Lobby {
   private rankAsked = 0;
   /** 머리줄의 미션·우편 버튼과 그 창 */
   private readonly daily: DailyUi;
-  /** 캐릭터 탭: 캐릭터 / 카드 덱 / 꾸미기 */
-  private charView: 'chars' | 'deck' | 'deco' = 'chars';
+  /** 캐릭터 탭: 캐릭터 / 도감 / 카드 덱 / 꾸미기 */
+  private charView: 'chars' | 'dex' | 'deck' | 'deco' = 'chars';
   private readonly decks: DeckEditor;
   private readonly decos: DecoEditor;
+  private readonly dex: DexBook;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -189,6 +192,13 @@ export class Lobby {
       get online() { return host.state.net === 'online'; },
       send: (msg) => host.send(msg),
       render: () => this.render(),
+    });
+    this.dex = new DexBook({
+      get profile() { return host.state.profile; },
+      get online() { return host.state.net === 'online'; },
+      send: (msg) => host.send(msg),
+      render: () => this.render(),
+      openChar: (id) => { this.selected = id; this.charView = 'chars'; this.body.scrollTop = 0; this.render(); },
     });
     ({ mode: this.mode, board: this.board } = loadPrefs());
     this.head = el('header', { class: 'l-head' });
@@ -287,7 +297,7 @@ export class Lobby {
     for (const [id, b] of this.tabBtns) {
       b.classList.toggle('active', id === cur);
       const badge = b.querySelector('.tab-badge') as HTMLElement;
-      const n = id === 'social' ? this.unread + this.friendRequests().length : 0;
+      const n = id === 'social' ? this.unread + this.friendRequests().length : id === 'chars' ? this.dex.pending() : 0;
       badge.textContent = n > 99 ? '99+' : String(n);
       badge.hidden = n === 0;
     }
@@ -645,7 +655,7 @@ export class Lobby {
       slots.append(el('div', { class: 'team-slot' }, el('b', { class: 'pos' }, POSITIONS[i]), portrait(id, 48),
         el('span', {}, CHARACTERS[id].name), el('small', {}, `Lv.${p?.chars[id] ?? 1}`), el('small', {}, role)));
     });
-    const hp = team.reduce((sum, id) => sum + charStats(id, p?.chars[id] ?? 1).hp, 0);
+    const hp = team.reduce((sum, id) => sum + charStats(id, p?.chars[id] ?? 1).hp, 0) + bondFx(bondsOf(team)).hp;
     const deck = p?.decks[p.deckSlot];
     const deckBtn = el('button', { type: 'button', class: 'btn small' }, '덱 고치기');
     deckBtn.addEventListener('click', () => { this.charView = 'deck'; this.decks.openActive(); this.go('chars'); });
@@ -654,8 +664,9 @@ export class Lobby {
         '공격 자리 캐릭터는 덤빌 때 주사위를 굴리고, 판 위에서 내 말이 됩니다.',
         '수비 자리 캐릭터는 공격을 막을 때 주사위를 굴립니다.',
         '작전 자리 캐릭터는 전투 값에 보너스를 더합니다.',
-        `세 캐릭터의 체력을 더한 것이 팀 체력(지금 ${hp})입니다. 아래 캐릭터를 눌러 자리를 바꿀 수 있어요.`))),
-      slots,
+        `세 캐릭터의 체력을 더한 것이 팀 체력(지금 ${hp})입니다. 아래 캐릭터를 눌러 자리를 바꿀 수 있어요.`,
+        '인연이 있는 캐릭터끼리 한 팀이면 판 내내 작은 보너스가 붙어요. 인연은 캐릭터 탭의 도감에서 볼 수 있어요.'))),
+      slots, teamBonds(team),
       deck ? el('div', { class: 'deck-line' }, el('div', { class: 'grow' }, el('b', {}, `카드 덱 · ${deck.name}`), el('small', {}, deckMix(deck.cards))), deckBtn) : '');
   }
 
@@ -1025,8 +1036,11 @@ export class Lobby {
     const p = this.p;
     const box = el('div', { class: 'tab-chars' });
     const seg = el('div', { class: 'seg char-seg tab-seg' });
-    for (const [v, label] of [['chars', '캐릭터'], ['deck', '카드 덱'], ['deco', '꾸미기']] as const) {
-      const b = el('button', { type: 'button', class: `btn${this.charView === v ? ' on' : ''}` }, label);
+    for (const [v, label] of [['chars', '캐릭터'], ['dex', '도감'], ['deck', '카드 덱'], ['deco', '꾸미기']] as const) {
+      const n = v === 'dex' ? this.dex.pending() : 0;
+      const badge = el('i', { class: 'tab-badge' }, String(n));
+      badge.hidden = n === 0;
+      const b = el('button', { type: 'button', class: `btn${this.charView === v ? ' on' : ''}` }, label, badge);
       b.addEventListener('click', () => {
         if (v === 'deck') this.decks.openActive();
         if (v === 'deco' && this.charView !== 'deco') this.decos.open();
@@ -1035,6 +1049,7 @@ export class Lobby {
       seg.append(b);
     }
     box.append(seg);
+    if (this.charView === 'dex') { box.append(this.dex.view()); return box; }
     if (this.charView === 'deck') { box.append(this.decks.view()); return box; }
     if (this.charView === 'deco') { box.append(this.decos.view()); return box; }
     box.append(this.teamCard());
@@ -1069,6 +1084,7 @@ export class Lobby {
       el('p', { class: 'muted' }, def.bio),
       statRow,
       el('p', {}, el('b', {}, `기술 · ${def.skill.name} (게이지 ${def.skill.cost}%, ${def.skill.when === 'battle' ? '전투 준비 때' : '내 차례'})`), ` ${def.skill.desc}`),
+      this.charBonds(id),
     );
     if (!lv || !p) {
       box.append(el('p', { class: 'notice' }, '뽑기에서 얻을 수 있습니다'));
@@ -1108,6 +1124,13 @@ export class Lobby {
     return box;
   }
 
+  /** 캐릭터 정보의 인연 줄 */
+  private charBonds(id: CharId): HTMLElement {
+    const more = el('button', { type: 'button', class: 'btn small' }, '인연 도감');
+    more.addEventListener('click', () => { sfx('click'); this.dex.open('bonds'); this.charView = 'dex'; this.body.scrollTop = 0; this.render(); });
+    return el('div', { class: 'char-bonds' }, el('div', { class: 'row' }, el('h4', { class: 'grow' }, '인연'), more), charBondList(id, this.p?.team ?? []));
+  }
+
   // ── 뽑기 ──────────────────────────────────────────
   private summonTab(): HTMLElement {
     const p = this.p;
@@ -1139,7 +1162,7 @@ export class Lobby {
     const def = CHARACTERS[r.id];
     const body = el('div', { class: 'summon-result' }, portrait(r.id, 96),
       el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]),
-      el('p', {}, r.duplicate ? `이미 있는 캐릭터라 ${DUPLICATE_REFUND} 코인을 돌려받았습니다` : '새 캐릭터를 얻었습니다!'));
+      el('p', {}, r.duplicate ? `이미 있는 캐릭터라 ${DUPLICATE_REFUND} 코인을 돌려받았습니다` : '새 캐릭터를 얻었습니다! 도감에서 처음 만난 선물을 받을 수 있어요.'));
     showModal(r.duplicate ? '중복' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
     this.render();
   }

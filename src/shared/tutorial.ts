@@ -30,7 +30,7 @@ export function tutorialGame(name: string): GameState {
   const s = createGame([
     { name, bot: false, team: TUTORIAL_TEAM },
     { name: TUTORIAL_FOE_NAME, bot: true, team: TUTORIAL_FOE },
-  ], 1, TUTORIAL_BOARD, 'solo');
+  ], 1, TUTORIAL_BOARD, 'solo', { bonds: false }); // 정해진 흐름(체력·전투 값)이 바뀌지 않게 인연은 끈다
   const [me, foe] = s.players;
   me.hand = [...MY_HAND];
   me.pile = [...MY_PILE];
