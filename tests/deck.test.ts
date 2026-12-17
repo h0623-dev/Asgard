@@ -71,7 +71,7 @@ class Client extends WsClient { constructor() { super(url); } }
 
 beforeAll(async () => {
   store = new MemoryStore();
-  game = new GameServer({ store, animScale: 0, botThinkMs: 0, turnSeconds: 30, battleSeconds: 30, queueSeconds: 0.2, plazaMs: 50 });
+  game = new GameServer({ store, animScale: 0, botThinkMs: 0, turnSeconds: 30, queueSeconds: 0.2, plazaMs: 50 });
   http = createServer();
   game.attach(new WebSocketServer({ server: http, path: '/ws' }));
   await new Promise<void>((r) => http.listen(0, r));

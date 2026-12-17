@@ -214,8 +214,6 @@ export type ServerMsg =
 
 /** 행동 제한 시간(초) */
 export const TURN_SECONDS = 15;
-/** 전투 준비(카드·기술 고르기) 제한 시간(초) */
-export const BATTLE_SECONDS = 8;
 /** 빠른 대전: 사람을 기다리는 최대 시간(초). 지나면 빈자리를 봇으로 채운다(기다리기 싫으면 '바로 시작') */
 export const QUEUE_SECONDS = 6;
 
@@ -229,8 +227,6 @@ export function quickBattle(bots: readonly boolean[], a: number, b: number): boo
 /** 짧은 전투를 보여 주는 시간(ms): 맞붙음, 결과 */
 export const QUICK_CLASH_MS = 500;
 export const QUICK_BATTLE_MS = 2000;
-/** 짧은 전투에서 AI 가 카드·기술을 고르는 데 쓰는 시간(ms) */
-export const QUICK_PICK_MS = 150;
 
 /**
  * 이벤트를 화면에 보여 주는 데 걸리는 대략의 시간(ms).

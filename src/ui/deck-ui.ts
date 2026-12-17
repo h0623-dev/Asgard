@@ -19,7 +19,7 @@ export interface DeckHost {
   render(): void;
 }
 
-export const USE_NAMES: Record<'turn' | 'battle' | 'auto', string> = { turn: '내 차례', battle: '전투', auto: '저절로' };
+export const USE_NAMES: Record<'turn' | 'battle' | 'auto', string> = { turn: '내 차례', battle: '전투(무작위)', auto: '저절로' };
 
 /** '내 차례 7 · 전투 6 · 저절로 2' */
 export function deckMix(cards: DeckCards): string {

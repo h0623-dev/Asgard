@@ -56,7 +56,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 beforeAll(async () => {
   // 사람 차례가 길어야 판 도중에 채팅을 시험할 수 있다
-  game = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 30, battleSeconds: 30, queueSeconds: 30, plazaMs: 50 });
+  game = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 30, queueSeconds: 30, plazaMs: 50 });
   http = createServer();
   game.attach(new WebSocketServer({ server: http, path: '/ws' }));
   await new Promise<void>((r) => http.listen(0, r));

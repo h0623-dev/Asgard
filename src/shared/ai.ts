@@ -2,10 +2,10 @@
  * 봇(AI) 행동. 온라인 판의 빈자리, 연결이 끊긴 사람, 시간 초과, 연습 모드에서 쓴다.
  * 게임 난수를 쓰지 않는 결정적 규칙이라 서버와 클라이언트에서 같은 판단을 한다.
  */
-import { BOARDS, CHARACTERS, ITEMS, type TileType } from './data.ts';
+import { BOARDS, CHARACTERS, type TileType } from './data.ts';
 import {
-  areFoes, battleBase, itemBlockReason, leaderFoe, moveDir, pickBlockReason, skillBlockReason, teamPower,
-  type Action, type AnyState, type GameState, type Pick,
+  areFoes, battleBase, itemBlockReason, leaderFoe, moveDir, skillBlockReason, teamPower,
+  type Action, type AnyState, type GameState,
 } from './rules.ts';
 
 /** 정규분포 근사로 덤빈 팀(a)이 이길 확률. extraA/extraB: 주사위 추가 개수, addA/addB: 최종 값에 더할 값(기대치) */
@@ -41,53 +41,6 @@ function routeScore(s: GameState, first: number): number {
   return score;
 }
 
-/** 주사위 n개 가운데 2개를 바꿀 때 평균이 움직이는 양(슈퍼스타: 낮은 2개 → 6, 저격: 높은 2개 → 1) */
-const twoDiceSwing = (n: number) => Math.min(n, 2) * 2.5 + Math.max(0, n - 2) * 1.5;
-/** 카드·기술을 써도 이길 확률이 이만큼이 안 되면 아낀다 */
-export const HOPELESS = 0.25;
-
-function battlePick(s: GameState, seat: number): Pick {
-  const bt = s.battle!;
-  const me = s.players[seat];
-  const attacker = bt.a === seat;
-  const foe = s.players[attacker ? bt.b : bt.a];
-  /** 내 쪽에 주사위 dice개·값 add 를 더했을 때 내가 이길 확률 */
-  const oddsWith = (dice = 0, add = 0) => attacker
-    ? battleOdds(s, bt.a, bt.b, dice, 0, add, 0)
-    : 1 - battleOdds(s, bt.a, bt.b, 0, dice, 0, add);
-  const odds = oddsWith();
-  const myDice = battleBase(s, seat, attacker ? 'atk' : 'def').dice;
-  const foeDice = battleBase(s, attacker ? bt.b : bt.a, attacker ? 'def' : 'atk').dice;
-  /** 이 카드·기술로 올릴 수 있는 확률(대략). 써도 HOPELESS 아래면 아낀다(예전엔 1% 전투에도 슈퍼스타를 버렸다) */
-  const lift: Record<string, number> = {
-    dao: oddsWith(2), potion: oddsWith(1), dizni: oddsWith(0, 7),
-    marid: oddsWith(0, 0.56 * Math.sqrt((myDice * 35) / 12)),
-    star: oddsWith(0, twoDiceSwing(myDice)), ethi: oddsWith(0, twoDiceSwing(foeDice)),
-  };
-  const worth = (id: string) => (lift[id] ?? 1) >= HOPELESS;
-  const cards = me.hand.map((item, slot) => ({ item, slot })).filter(({ item }) => ITEMS[item].use === 'battle');
-  const card = (id: string) => cards.find((c) => c.item === id);
-  const skills = me.team.map((m, idx) => ({ id: m.id, idx }))
-    .filter(({ idx }) => pickBlockReason(s, seat, { k: 'skill', idx }) === null);
-  const skill = (id: string) => skills.find((x) => x.id === id);
-  // 피해는 공격력 + 차이의 절반: 보통 차이(4 안팎)의 절반인 2를 더해 본다
-  const lethal = me.hp <= teamPower(foe) + 2;
-
-  if (odds < 0.3) {
-    if (card('devil')) return { k: 'card', slot: card('devil')!.slot };
-    if (skill('kephi')) return { k: 'skill', idx: skill('kephi')!.idx };
-    if (card('shield') && (lethal || me.hp <= me.maxHp * 0.5)) return { k: 'card', slot: card('shield')!.slot };
-  }
-  if (odds < 0.75) {
-    for (const id of ['ethi', 'dao', 'dizni', 'marid']) if (skill(id) && worth(id)) return { k: 'skill', idx: skill(id)!.idx };
-    for (const id of ['star', 'potion']) if (card(id) && worth(id)) return { k: 'card', slot: card(id)!.slot };
-    if (card('shield') && lethal) return { k: 'card', slot: card('shield')!.slot };
-    if (skill('kephi') && lethal) return { k: 'skill', idx: skill('kephi')!.idx };
-  }
-  if (odds >= 0.5 && skill('lodumani') && foe.hand.length) return { k: 'skill', idx: skill('lodumani')!.idx };
-  return { k: 'none' };
-}
-
 /** 둥근 판에서 from 칸에서 앞으로 몇 칸 가야 to 칸인지(칸 번호가 길 순서) */
 function ringGap(n: number, from: number, to: number): number {
   return (((to - from) % n) + n) % n;
@@ -99,8 +52,6 @@ export function botAction(s: GameState, seat: number): Action {
   const ring = !!b.ring;
   /** 앞으로 갈 길이 넉넉한지(골이 가까우면 이동 카드·기술을 아낀다. 둥근 판은 늘 넉넉) */
   const longWay = (n: number) => ring || b.dist[p.tile] > n;
-
-  if (s.phase === 'battle' && s.battle) return { t: 'battle', pick: battlePick(s, seat) };
 
   if (s.phase === 'branch' && s.pending) {
     const scores = s.pending.options.map((o) => routeScore(s, o));
@@ -153,7 +104,6 @@ export function botAction(s: GameState, seat: number): Action {
 /** 봇 행동이 실패했을 때 판이 멈추지 않도록 하는 가장 단순한 행동 */
 export function fallbackAction(s: GameState): Action {
   switch (s.phase) {
-    case 'battle': return { t: 'battle', pick: { k: 'none' } };
     case 'branch': return { t: 'branch', choice: 0 };
     case 'challenge': return { t: 'challenge', fight: false };
     default: return { t: 'roll' };

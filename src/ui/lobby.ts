@@ -1102,7 +1102,7 @@ export class Lobby {
           el('small', {}, lv ? `Lv.${lv}` : '미보유'))),
       el('p', { class: 'muted' }, def.bio),
       statRow,
-      el('p', {}, el('b', {}, `기술 · ${def.skill.name} (게이지 ${def.skill.cost}%, ${def.skill.when === 'battle' ? '전투 준비 때' : '내 차례'})`), ` ${def.skill.desc}`),
+      el('p', {}, el('b', {}, `기술 · ${def.skill.name} (게이지 ${def.skill.cost}%, ${def.skill.when === 'battle' ? '전투 때 무작위' : '내 차례'})`), ` ${def.skill.desc}`),
       this.charBonds(id),
     );
     if (!lv || !p) {
@@ -1204,7 +1204,7 @@ export class Lobby {
       return box;
     };
     const items = () => {
-      const box = el('div', { class: 'legend' }, el('p', {}, `선물 상자·요정의 축복·운명의 주사위에서 얻고, ${HAND_MAX}장까지 들 수 있습니다. 내 차례 카드는 굴리기 전에, 전투 카드는 전투 준비 때 씁니다.`));
+      const box = el('div', { class: 'legend' }, el('p', {}, `선물 상자·요정의 축복·운명의 주사위에서 얻고, ${HAND_MAX}장까지 들 수 있습니다. 내 차례 카드는 굴리기 전에 쓰고, 전투 카드는 전투 때 무작위로 나옵니다.`));
       for (const id of ITEM_IDS) box.append(el('div', { class: 'legend-row' }, cardIcon(id, 26), el('b', {}, ITEMS[id].name), el('span', {}, ITEMS[id].desc)));
       return box;
     };

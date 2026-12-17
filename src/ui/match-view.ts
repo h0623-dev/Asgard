@@ -3,7 +3,7 @@
  *
  * 서버가 보낸 이벤트 묶음을 차례대로 연출한다(큐). 연출하는 동안 HUD는 이벤트마다 조금씩 바뀌고
  * (view-state.ts), 묶음이 끝나면 서버가 보낸 상태로 맞춘다. 행동 버튼은 연출이 끝난 뒤에만 켜진다.
- * 전투 준비 때는 덤빈 팀과 막는 팀이 동시에 고른다(waitingSeats).
+ * 전투 카드·기술은 서버가 무작위로 정하므로 전투 때 고르는 창은 없다.
  */
 import { sfx } from '../audio/sound.ts';
 import type { BattleScene, StageInfo } from '../game/BattleScene.ts';
@@ -14,7 +14,7 @@ import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
 import { tierOf } from '../shared/ranking.ts';
-import { BATTLE_SECONDS, EMOTES, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { EMOTES, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import type { FriendRel } from '../shared/friends.ts';
 import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
@@ -22,8 +22,8 @@ import { ChatBox } from './chat-box.ts';
 import { bondChip } from './dex-ui.ts';
 import { Coach, type CoachLink } from './coach.ts';
 import {
-  battleBase, flagCount, isTeamMode, isVersus, itemBlockReason, pickBlockReason, roundsOf, skillBlockReason, startOf, teamPower, waitingSeats, headStart,
-  type GameEvent, type GameView, type Pick, type PlayerView,
+  battleBase, flagCount, isTeamMode, isVersus, itemBlockReason, roundsOf, skillBlockReason, startOf, teamPower, waitingSeats, headStart,
+  type GameEvent, type GameView, type PlayerView,
 } from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
 import { showModal, toast, type ModalAction } from './modal.ts';
@@ -467,18 +467,17 @@ export class MatchView {
   /** 지금 쓸 수 있는 카드인지(못 쓰면 이유) */
   private cardReason(slot: number): string | null {
     const f = this.final;
-    if (!this.canAct()) return '내 차례(또는 전투 준비)에 쓸 수 있습니다';
     const item = f.players[this.seat].hand[slot];
-    if (f.phase === 'battle') return pickBlockReason(f, this.seat, { k: 'card', slot });
+    if (item && ITEMS[item].use === 'battle') return '전투 때 무작위로 나오는 카드입니다';
+    if (!this.canAct()) return '내 차례에 쓸 수 있습니다';
     if (f.phase !== 'act') return '지금은 쓸 수 없습니다';
-    if (item && ITEMS[item].use === 'battle') return '전투 준비 때 쓰는 카드입니다';
     return itemBlockReason(f, this.seat, slot);
   }
 
   private skillReason(idx: number): string | null {
     const f = this.final;
-    if (!this.canAct()) return '내 차례(또는 전투 준비)에 쓸 수 있습니다';
-    if (f.phase === 'battle') return pickBlockReason(f, this.seat, { k: 'skill', idx });
+    if (CHARACTERS[f.players[this.seat].team[idx].id].skill.when === 'battle') return '게이지가 되면 전투 때 무작위로 나오는 기술입니다';
+    if (!this.canAct()) return '내 차례에 쓸 수 있습니다';
     if (f.phase !== 'act') return '지금은 쓸 수 없습니다';
     return skillBlockReason(f, this.seat, idx);
   }
@@ -522,8 +521,6 @@ export class MatchView {
       this.renderBranch();
     } else if (mine && f.phase === 'challenge' && f.challenge) {
       this.renderChallenge();
-    } else if (mine && f.phase === 'battle' && f.battle) {
-      this.renderPrep();
     } else if (mine) {
       const jailed = f.players[this.seat].jail > 0;
       const roll = el('button', { type: 'button', class: 'btn primary roll' }, jailed ? '탈출 주사위' : '주사위 굴리기',
@@ -540,7 +537,7 @@ export class MatchView {
   /** 관전: 카드·기술 대신 안내, 행동 칸에는 누구 차례인지 */
   private renderWatchControls(): void {
     const f = this.final;
-    this.hand.replaceChildren(el('div', { class: 'hand-empty watch-note' }, '관전 중 · 카드와 전투 준비는 보이지 않아요'));
+    this.hand.replaceChildren(el('div', { class: 'hand-empty watch-note' }, '관전 중 · 카드는 보이지 않아요'));
     this.skills.replaceChildren();
     this.prompt.hidden = true;
     this.action.replaceChildren(this.ended || f.phase === 'ended' ? el('div', { class: 'wait-text' }, '경기 끝') : this.waitText());
@@ -574,11 +571,6 @@ export class MatchView {
       if (v.phase === 'battle' && v.battle) return el('div', { class: 'wait-text' }, `전투! ${this.name(v.battle.a)} VS ${this.name(v.battle.b)}`);
       const me = v.turn === this.seat && !this.watching;
       return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[this.tint[v.turn]]}` }, me ? '내 차례!' : `${this.name(v.turn)}의 차례`);
-    }
-    if (f.phase === 'battle' && f.battle) {
-      const who = waitingSeats(f);
-      const text = who.includes(this.seat) ? '처리 중…' : who.length ? `전투 준비 중… (${who.map((s) => this.name(s)).join(', ')})` : '전투!';
-      return el('div', { class: 'wait-text' }, text);
     }
     const text = f.turn === this.seat ? '처리 중…' : `${this.name(f.turn)}의 차례`;
     return el('div', { class: 'wait-text', style: `--c:${SEAT_CSS[this.tint[f.turn]]}` }, text);
@@ -645,77 +637,16 @@ export class MatchView {
     this.scene?.highlight([f.challenge!.tile]);
   }
 
-  /**
-   * 전투 준비: 카드나 기술 1개(사용자 2026-12-17 시안 '아이콘 한 줄'). 작은 칸을 가로로 놓고 칸마다 그림·이름·짧은 효과,
-   * 오른쪽 끝이 '그냥 싸우기'. 누르면 바로 고르고, 길게 누르면 자세한 설명. 쓸 수 없는 칸(게이지 모자람)은 흐리고 누르면 이유.
-   * 위쪽 줄을 누르면 주사위 수(공격 주사위 3개 +2 VS 방어 주사위 2개 +4)
-   */
-  private renderPrep(): void {
-    const f = this.final;
-    const bt = f.battle!;
-    const me = f.players[this.seat];
-    const atk = bt.a === this.seat;
-    const foe = atk ? bt.b : bt.a;
-    const odds = battleOdds(f, bt.a, bt.b);
-    const my = atk ? odds : 1 - odds;
-    const pick = (p: Pick) => this.sendAct({ t: 'act', a: { t: 'battle', pick: p } });
-    // 자세한 설명 말풍선(줄 위에 뜬다)
-    const tip = el('div', { class: 'prep-tip' });
-    tip.hidden = true;
-    const say = (title: string, text: string) => { tip.replaceChildren(el('b', {}, title), el('span', {}, text)); tip.hidden = false; };
-    let held = false;
-    let timer = 0;
-    const tile = (pic: HTMLElement, name: string, short: string, desc: string, p: Pick, cost?: number) => {
-      const why = pickBlockReason(f, this.seat, p);
-      const b = el('button', { type: 'button', class: `btn prep${why ? ' dim' : ''}`, 'aria-label': `${name}: ${desc}` },
-        pic, el('b', {}, name), el('small', {}, short));
-      if (cost !== undefined) b.append(el('span', { class: 'prep-cost' }, `${cost}%`));
-      const stop = () => clearTimeout(timer);
-      b.addEventListener('pointerdown', () => { held = false; stop(); timer = window.setTimeout(() => { held = true; say(name, desc); }, 450); });
-      for (const ev of ['pointerup', 'pointerleave', 'pointercancel'] as const) b.addEventListener(ev, stop);
-      b.addEventListener('contextmenu', (e) => e.preventDefault());
-      b.addEventListener('click', () => {
-        if (held) { held = false; return; }
-        if (why) say(name, why);
-        else pick(p);
-      });
-      return b;
-    };
-    const tiles: HTMLElement[] = [];
-    me.hand.forEach((item, slot) => {
-      if (!item || ITEMS[item].use !== 'battle') return;
-      const def = ITEMS[item];
-      tiles.push(tile(cardIcon(item, 32), def.name, def.short, def.desc.replace('전투 때 쓴다. ', ''), { k: 'card', slot }));
-    });
-    me.team.forEach((m, idx) => {
-      const sk = CHARACTERS[m.id].skill;
-      if (sk.when !== 'battle') return;
-      tiles.push(tile(portrait(m.id, 32, '', this.seat), sk.name, sk.short, `${CHARACTERS[m.id].name} 기술 · ${sk.desc}`, { k: 'skill', idx }, sk.cost));
-    });
-    const none = el('button', { type: 'button', class: 'btn prep none', 'aria-label': '그냥 싸우기' }, el('b', {}, '그냥', el('br'), '싸우기'));
-    none.addEventListener('click', () => pick({ k: 'none' }));
-    const A = battleBase(f, bt.a, 'atk');
-    const B = battleBase(f, bt.b, 'def');
-    const head = el('div', { class: 'prep-head' },
-      el('b', {}, `${atk ? '덤빈 팀' : '막는 팀'} · VS ${this.name(foe)}`),
-      el('em', { class: my >= 0.5 ? 'good' : 'bad' }, `이길 확률 ${Math.round(my * 100)}%`));
-    head.addEventListener('click', () => say('주사위', `공격 주사위 ${A.dice}개 ${A.add >= 0 ? '+' : ''}${A.add} VS 방어 주사위 ${B.dice}개 ${B.add >= 0 ? '+' : ''}${B.add}`));
-    this.action.append(el('div', { class: 'wait-text' }, '전투 준비!'));
-    this.showPrompt(tip, head, el('div', { class: 'prep-list' }, ...tiles, none));
-    this.prompt.classList.add('prep-row');
-  }
-
   private updateTimer(): void {
     const f = this.final;
     const left = Math.max(0, this.deadline - Date.now());
     const waiting = f.phase === 'ended' || this.ended ? [] : waitingSeats(f).filter((s) => !this.seats[s]?.bot);
-    const battle = f.phase === 'battle';
-    const full = (battle ? BATTLE_SECONDS : TURN_SECONDS) * 1000;
+    const full = TURN_SECONDS * 1000;
     const show = waiting.length > 0 && left > 0 && !this.playing && !this.queue.length && left <= full + 500;
     const ratio = Math.min(1, left / full);
     this.timerFill.style.width = show ? `${ratio * 100}%` : '0%';
     this.timerFill.classList.toggle('low', ratio < 0.3);
-    const label = waiting.includes(this.seat) ? (battle ? '전투 준비' : '남은 시간') : waiting.map((s) => this.name(s)).join(', ');
+    const label = waiting.includes(this.seat) ? '남은 시간' : waiting.map((s) => this.name(s)).join(', ');
     setText(this.timerText, show ? `${label} ${Math.ceil(left / 1000)}초` : '');
   }
 
@@ -743,11 +674,10 @@ export class MatchView {
     if (!refresh && this.popKey === key && !this.pop.hidden) { this.closePop(); return; }
     this.popKey = key;
     const def = ITEMS[item];
-    const when = def.use === 'auto' ? '자동' : def.use === 'battle' ? '전투 카드' : '내 차례 카드';
+    const when = def.use === 'auto' ? '자동' : def.use === 'battle' ? '전투 카드(무작위)' : '내 차례 카드';
     const reason = def.use === 'auto' ? '필요할 때 저절로 쓰입니다' : this.cardReason(slot);
-    const f = this.final;
-    const use = el('button', { type: 'button', class: 'btn primary' }, f.phase === 'battle' ? '이 카드로 싸우기' : '사용');
-    use.addEventListener('click', () => this.sendAct({ t: 'act', a: f.phase === 'battle' ? { t: 'battle', pick: { k: 'card', slot } } : { t: 'item', slot } }));
+    const use = el('button', { type: 'button', class: 'btn primary' }, '사용');
+    use.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'item', slot } }));
     const body = el('div', { class: 'pop-body' }, cardIcon(item, 40), el('div', {}, el('b', {}, `${def.name} · ${when}`), el('p', {}, def.desc)));
     this.pop.replaceChildren(body, reason ? el('div', { class: 'pop-why' }, reason) : use);
     this.pop.hidden = false;
@@ -762,11 +692,10 @@ export class MatchView {
     this.popKey = key;
     const sk = CHARACTERS[m.id].skill;
     const reason = this.skillReason(idx);
-    const f = this.final;
-    const use = el('button', { type: 'button', class: 'btn primary' }, f.phase === 'battle' ? '이 기술로 싸우기' : '기술 쓰기');
-    use.addEventListener('click', () => this.sendAct({ t: 'act', a: f.phase === 'battle' ? { t: 'battle', pick: { k: 'skill', idx } } : { t: 'skill', idx } }));
+    const use = el('button', { type: 'button', class: 'btn primary' }, '기술 쓰기');
+    use.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'skill', idx } }));
     const body = el('div', { class: 'pop-body' }, portrait(m.id, 40, '', this.seat),
-      el('div', {}, el('b', {}, `${CHARACTERS[m.id].name} · ${sk.name} (${sk.cost}%)`), el('p', {}, `${sk.when === 'battle' ? '전투 준비 때' : '내 차례에 굴리기 전'} · ${sk.desc}`)));
+      el('div', {}, el('b', {}, `${CHARACTERS[m.id].name} · ${sk.name} (${sk.cost}%)`), el('p', {}, `${sk.when === 'battle' ? '전투 때 무작위' : '내 차례에 굴리기 전'} · ${sk.desc}`)));
     this.pop.replaceChildren(body, reason ? el('div', { class: 'pop-why' }, reason) : use);
     this.pop.hidden = false;
     this.markSel();
@@ -807,7 +736,7 @@ export class MatchView {
       this.view = structuredClone(job.state);
       this.final = job.state;
       this.deadline = job.deadline;
-      // 전투 준비가 끝났는데 무대가 남아 있으면(연출을 건너뛴 경우) 닫는다
+      // 전투가 끝났는데 무대가 남아 있으면(연출을 건너뛴 경우) 닫는다
       if (job.state.phase !== 'battle') this.closeStage();
       this.scene.sync(job.state);
       this.renderPlayers();
@@ -835,12 +764,12 @@ export class MatchView {
   }
 
   /** 전투 무대에 세울 두 팀(지금 보고 있는 상태 기준) */
-  private stageInfo(a: number, b: number, forced: boolean, ready?: [boolean, boolean]): StageInfo {
+  private stageInfo(a: number, b: number, forced: boolean): StageInfo {
     const f = (seat: number) => {
       const p = this.view.players[seat];
       return { seat, tint: this.tint[seat], name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp, look: this.seats[seat]?.look };
     };
-    return { a: f(a), b: f(b), forced, mySeat: this.seat, board: this.final.board, ready };
+    return { a: f(a), b: f(b), forced, mySeat: this.seat, board: this.final.board };
   }
 
   private setStageOpen(on: boolean): void {
@@ -987,16 +916,11 @@ export class MatchView {
           const stage = this.stageOf();
           if (stage) {
             this.setStageOpen(true);
-            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced, e.ready), ms(1350))]);
+            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced), ms(1350))]);
           } else {
             await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, this.tint, ms(1350))]);
           }
         }
-        break;
-      case 'ready':
-        if (this.view.battle && this.quick(this.view.battle.a, this.view.battle.b)) break;
-        this.stageOf()?.ready(e.seat);
-        if (e.seat !== this.seat) sc.floatSeat(e.seat, '준비 완료', '#cfe6ff');
         break;
       case 'battle': {
         const stage = this.stageOf();

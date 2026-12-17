@@ -1,7 +1,7 @@
 /**
  * 전투 무대(Phaser 장면 'battle'). 보드 장면 위에 덮어 그린다.
  *
- * - 결투(open): 두 팀이 양쪽에서 들어오고 VS 가 쾅. 전투 준비(카드·기술 고르기)가 끝날 때까지 무대에 남는다.
+ * - 결투(open): 두 팀이 양쪽에서 들어오고 VS 가 쾅. 카드·기술은 무작위로 나오므로 바로 전투(fight)로 이어진다.
  * - 전투(fight): 고른 카드·기술 공개 → 큰 주사위가 굴러 하나씩 멈춤 → (슈퍼스타·저격으로 바뀐 눈) → 합계가 올라감
  *   → (악마로 값 맞바꿈) → 이긴 쪽이 달려가 물풍선을 던짐(물보라·물줄기, HIT·피해 숫자, 체력 줄어듦, 탈락이면 물풍선에 갇힘)
  *   → WIN!!/LOSE!! 글자와 색종이 → 닫기
@@ -55,7 +55,7 @@ const DIE_STYLE: Record<DieStyle, { fill: number; edge: number; text: string; gl
 export interface Fighter { seat: number; tint: number; name: string; team: CharId[]; hp: number; maxHp: number; look?: Look }
 /** a = 덤빈 팀(왼쪽), b = 막는 팀(오른쪽) */
 /** board: 판 id(배경을 판 테마로) */
-export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; board: string; ready?: [boolean, boolean] }
+export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; board: string }
 
 /** 전투 주사위 하나: 붐힐 주사위 그림 + 나온 수 딱지. 그림이 없으면(예전 에셋) 판에 수만 쓴다 */
 interface Die {
@@ -92,7 +92,6 @@ interface Side {
   hpBar: Phaser.GameObjects.Graphics;
   hpText: Phaser.GameObjects.Text;
   hp: number;
-  readyTag: Phaser.GameObjects.Container | null;
   dice: Die[];
   total: Phaser.GameObjects.Text | null;
   /** 합계 아래 계산 줄의 y */
@@ -153,7 +152,7 @@ export class BattleScene extends Phaser.Scene {
 
   get isOpen(): boolean { return !!this.root; }
 
-  /** 결투 시작: 무대를 펼치고 두 팀이 들어온다. 닫지 않고 전투 준비 동안 남는다 */
+  /** 결투 시작: 무대를 펼치고 두 팀이 들어온다. 닫지 않고 바로 이어지는 전투(fight)까지 남는다 */
   async open(info: StageInfo, ms: number): Promise<void> {
     if (this.dead) return;
     this.build(info);
@@ -169,11 +168,6 @@ export class BattleScene extends Phaser.Scene {
       const py = s.plate.y;
       s.plate.y = py - 120 * u;
       this.tweens.add({ targets: s.plate, y: py, duration: ms * 0.3, ease: 'Back.easeOut', delay: ms * 0.12 });
-    }
-    for (const s of this.sides) {
-      if (!s.readyTag) continue;
-      s.readyTag.setAlpha(0);
-      this.tweens.add({ targets: s.readyTag, alpha: 1, duration: 250, delay: ms * 0.6 });
     }
     const vs = this.vs!;
     vs.setScale(4).setAlpha(0);
@@ -193,13 +187,6 @@ export class BattleScene extends Phaser.Scene {
     if (this.sub) this.tweens.add({ targets: this.sub, alpha: 1, duration: 200 });
     if (this.prep) this.tweens.add({ targets: this.prep, alpha: 1, duration: 250, delay: 150 });
     await wait(ms * 0.44);
-  }
-
-  /** 전투 준비 완료 표시 */
-  ready(seat: number): void {
-    if (!this.root || this.fighting) return;
-    const s = this.sides.find((x) => x.info.seat === seat);
-    if (s) this.markReady(s, true);
   }
 
   /** 무대를 바로 닫는다 */
@@ -230,10 +217,9 @@ export class BattleScene extends Phaser.Scene {
     const k = Math.min(1, Math.max(0.3, ms - (Date.now() - t0)) / sum(Object.values(seg)));
     const T = (x: number) => x * k;
 
-    // 준비 표시 걷기
+    // 운에 맡기는 안내 걷기
     if (this.prep) this.tweens.add({ targets: this.prep, alpha: 0, duration: 150 });
     if (this.sub) this.tweens.add({ targets: this.sub, alpha: 0, duration: 150 });
-    for (const s of this.sides) this.markReady(s, false);
     if (this.vs) this.tweens.add({ targets: this.vs, scale: 0.7, y: this.Y(258), duration: 250 });
 
     // 1) 고른 카드·기술 공개
@@ -328,10 +314,9 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private onResize(): void {
-    // 준비 중이면 새 크기로 다시 그린다(전투 중에는 끝나면 닫히므로 그대로 둔다). 숨겨져 아주 작아졌으면 그리지 않는다
+    // 결투 무대가 열려 있으면 새 크기로 다시 그린다(전투 중에는 끝나면 닫히므로 그대로 둔다). 숨겨져 아주 작아졌으면 그리지 않는다
     if (this.dead || !this.root || this.fighting || !this.info || this.scale.width < 64 || this.scale.height < 64) return;
     const info = this.info;
-    info.ready = [this.sides[0]?.readyTag !== null, this.sides[1]?.readyTag !== null];
     this.build(info);
   }
 
@@ -413,7 +398,7 @@ export class BattleScene extends Phaser.Scene {
     // 두 팀
     this.sides = [this.makeSide(info.a, 'atk', 1, info), this.makeSide(info.b, 'def', -1, info)];
 
-    // VS 와 준비 표시
+    // VS 와 운에 맡기는 안내
     // VS 뒤에서 천천히 도는 햇살
     const rays = this.add.graphics({ x: W / 2, y: this.Y(236) });
     const R = Math.max(W, H);
@@ -427,13 +412,12 @@ export class BattleScene extends Phaser.Scene {
     this.vs = this.label(W / 2, this.Y(236), 'VS', 62, '#ffe14d', '#c2410c').setShadow(0, 4 * u, '#1b2238', 0, true, true);
     this.sub = this.label(W / 2, this.Y(286), info.forced ? '결투장! 피할 수 없다' : '결투!', 17, '#ffffff');
     root.add([this.vs, this.sub]);
-    const dots = this.label(0, 0, '카드·기술 고르는 중…', 13, '#ffffff');
+    const dots = this.label(0, 0, '카드·기술은 운에 맡겨라!', 13, '#ffffff');
     const bg = this.add.graphics();
     bg.fillStyle(NAVY, 0.72).fillRoundedRect(-dots.width / 2 - 12 * u, -14 * u, dots.width + 24 * u, 28 * u, 14 * u);
     this.prep = this.add.container(W / 2, this.Y(322), [bg, dots]);
     root.add(this.prep);
     this.tweens.add({ targets: dots, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
-    info.ready?.forEach((r, i) => { if (r) this.markReady(this.sides[i], true, false); });
 
     // 아래 판(주사위 자리): 전투 때 나온다
     const panel = this.add.graphics();
@@ -557,7 +541,7 @@ export class BattleScene extends Phaser.Scene {
     plate.add([name, hpBar, hpText]);
     root.add(plate);
     const side: Side = {
-      info: f, role, dir, col, group, hero, heroChar, heroLook: dressed(heroChar), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, readyTag: null, dice: [], total: null, calcY: 0,
+      info: f, role, dir, col, group, hero, heroChar, heroLook: dressed(heroChar), heroX, heroScale, mates, plate, hpBar, hpText, hp: f.hp, dice: [], total: null, calcY: 0,
     };
     this.drawHp(side, f.hp);
     return side;
@@ -579,28 +563,6 @@ export class BattleScene extends Phaser.Scene {
     }
     s.hpText.setText(`체력 ${Math.max(0, Math.round(hp))}/${s.info.maxHp}`);
     s.hp = hp;
-  }
-
-  private markReady(s: Side, on: boolean, animate = true): void {
-    if (!on) {
-      s.readyTag?.destroy();
-      s.readyTag = null;
-      return;
-    }
-    if (s.readyTag) return;
-    const { u } = this;
-    const t = this.label(0, 0, '준비 완료!', 12, '#ffffff', '#14532d');
-    const bg = this.add.graphics();
-    bg.fillStyle(0x22a35a, 1).fillRoundedRect(-t.width / 2 - 10 * u, -12 * u, t.width + 20 * u, 24 * u, 12 * u);
-    bg.lineStyle(Math.max(1, 2 * u), WHITE, 0.9).strokeRoundedRect(-t.width / 2 - 10 * u, -12 * u, t.width + 20 * u, 24 * u, 12 * u);
-    const c = this.add.container(s.col, this.Y(92), [bg, t]);
-    this.root!.add(c);
-    s.readyTag = c;
-    if (animate) {
-      c.setScale(0.3);
-      this.tweens.add({ targets: c, scale: 1, duration: 260, ease: 'Back.easeOut' });
-      sfx('click');
-    }
   }
 
   private showPanel(): void {

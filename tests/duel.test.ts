@@ -242,10 +242,7 @@ describe('1:1 duel', () => {
     s.players[1].hp = 1;
     s.players[0].team = team(['lodumani', 'dao', 'dizni'], 10);
     rigMove(s, 3);
-    let ev = ok(act(s, 0, { t: 'roll' }));
-    for (let i = 0; i < 4 && !find(ev, 'end'); i++) {
-      if (s.phase === 'battle') ev = [...ev, ...ok(act(s, s.battle!.ready[0] ? 1 : 0, { t: 'battle', pick: { k: 'none' } }))];
-    }
+    const ev = ok(act(s, 0, { t: 'roll' }));
     const battle = find(ev, 'battle')!;
     expect(battle).toBeTruthy();
     if (battle.winner === 'a') expect(find(ev, 'end')).toMatchObject({ reason: 'ko', winner: 0 });

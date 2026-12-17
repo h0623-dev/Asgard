@@ -162,7 +162,7 @@ async function serve(g: GameServer): Promise<[Server, string]> {
 }
 
 beforeAll(async () => {
-  const opts = { animScale: 0, botThinkMs: 0, turnSeconds: 30, battleSeconds: 30, queueSeconds: 0.2, plazaMs: 50 };
+  const opts = { animScale: 0, botThinkMs: 0, turnSeconds: 30, queueSeconds: 0.2, plazaMs: 50 };
   game = new GameServer({ ...opts, store: new MemoryStore(), play: playVerifier(keys.license) });
   off = new GameServer({ ...opts, store: new MemoryStore() });
   [http, url] = await serve(game);

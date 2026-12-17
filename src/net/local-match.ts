@@ -7,7 +7,7 @@ import { deckOf } from '../shared/deck.ts';
 import { botLook, lookOf, type Look } from '../shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../shared/match.ts';
 import { MODES, boardFor, type ModeId } from '../shared/data.ts';
-import { BATTLE_SECONDS, QUICK_PICK_MS, TURN_SECONDS, animMs, quickBattle, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
 import { act, createGame, eventFor, resultPlace, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
 
@@ -23,7 +23,6 @@ export class LocalMatch {
   private readonly emit: (m: ServerMsg) => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private deadlineAt = 0;
-  private deadlineKey: string | null = null;
   private ended = false;
 
   constructor(profile: Profile, emit: (m: ServerMsg) => void, mode: ModeId = 'solo', board: BoardPick = 'random') {
@@ -79,7 +78,7 @@ export class LocalMatch {
     return this.deadlineAt ? Math.max(0, this.deadlineAt - Date.now()) : 0;
   }
 
-  /** 봇 자리는 잠시 뒤, 내 자리는 제한 시간이 지나면 봇이 둔다. 전투 준비는 두 자리가 함께 기다린다 */
+  /** 봇 자리는 잠시 뒤, 내 자리는 제한 시간이 지나면 봇이 둔다 */
   private schedule(animDelay: number): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -87,16 +86,8 @@ export class LocalMatch {
     const waiting = waitingSeats(this.state);
     const mine = waiting.includes(this.seat);
     const bots = waiting.some((s) => s !== this.seat);
-    const st = this.state;
-    const key = st.phase === 'battle' && st.battle ? `battle:${st.battle.id}` : null;
-    if (!mine) { this.deadlineAt = 0; this.deadlineKey = null; }
-    else if (!key || key !== this.deadlineKey || !this.deadlineAt) {
-      this.deadlineAt = Date.now() + animDelay + (key ? BATTLE_SECONDS : TURN_SECONDS) * 1000;
-      this.deadlineKey = key;
-    }
-    const bot = this.state.players.map((p) => p.bot);
-    const quick = !!st.battle && st.phase === 'battle' && quickBattle(bot, st.battle.a, st.battle.b);
-    const botAt = bots ? Date.now() + animDelay + (quick ? QUICK_PICK_MS : BOT_THINK_MS) : Infinity;
+    this.deadlineAt = mine ? Date.now() + animDelay + TURN_SECONDS * 1000 : 0;
+    const botAt = bots ? Date.now() + animDelay + BOT_THINK_MS : Infinity;
     const at = Math.min(botAt, mine ? this.deadlineAt : Infinity);
     if (at === Infinity) return;
     this.timer = setTimeout(() => this.auto(), Math.max(0, at - Date.now()));

@@ -22,8 +22,8 @@ async function listen(game: GameServer): Promise<[Server, string]> {
 }
 
 beforeAll(async () => {
-  slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 30, battleSeconds: 30, queueSeconds: 30, plazaMs: 50 });
-  fast = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 0.05, battleSeconds: 0.05, queueSeconds: 0.2, plazaMs: 50 });
+  slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 30, queueSeconds: 30, plazaMs: 50 });
+  fast = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 0.05, queueSeconds: 0.2, plazaMs: 50 });
   [slowHttp, slowUrl] = await listen(slow);
   [fastHttp, fastUrl] = await listen(fast);
 });

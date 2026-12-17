@@ -66,14 +66,13 @@ export const TUTORIAL_SCRIPT: ScriptStep[] = [
     k: 'do', target: [{ sel: '.m-prompt .btn.primary' }],
     text: '가는 길에 상대가 있어요! \'덤비기\'를 누르면 싸우고, \'지나가기\'를 누르면 그냥 가요. 덤벼 볼까요?',
     expect: (a) => a.t === 'challenge' && a.fight, play: () => ({ t: 'challenge', fight: true }),
+    // 슈퍼스타가 나와 이기고, 상대는 탈락하지 않고 2칸 넘게 밀려나고, 나는 남은 2칸을 가서 선물 상자에 선다
+    rig: (ev, s) => ev.some((e) => e.e === 'battle' && e.a.pick?.card === 'star' && e.winner === 'a' && e.b.push >= 2)
+      && !s.players[FOE].out && s.players[ME].tile === 7,
   },
   {
-    k: 'do', target: [{ sel: '.m-prompt .btn.prep', text: '슈퍼스타' }],
-    text: '전투 준비! 전투 카드나 기술을 하나 골라요. 이길 확률이 낮아 보여도 \'슈퍼스타\'면 내 주사위 가운데 작은 2개가 6이 돼요!',
-    expect: (a, s) => a.t === 'battle' && a.pick.k === 'card' && s.players[ME].hand[a.pick.slot] === 'star',
-    play: (s) => ({ t: 'battle', pick: { k: 'card', slot: slotOf(s, 'star') } }),
-    // 이기고, 상대는 탈락하지 않고 2칸 넘게 밀려나고, 나는 남은 2칸을 가서 선물 상자에 선다
-    rig: (ev, s) => ev.some((e) => e.e === 'battle' && e.winner === 'a' && e.b.push >= 2) && !s.players[FOE].out && s.players[ME].tile === 7,
+    k: 'say', target: [{ sel: '.m-hand' }],
+    text: '전투 카드와 기술은 고르지 않아요. 싸울 때마다 가진 것 가운데 하나가 무작위로 나와요(안 나올 때도 있어요). 이번엔 \'슈퍼스타\'가 나와서 내 주사위 가운데 작은 2개가 6이 됐어요!',
   },
   { k: 'say', target: [{ sel: '.chip:not(.me)' }], text: '이겼어요! 진 팀은 체력이 깎이고, 주사위 차이만큼 뒤로 밀려나요. 이긴 팀은 남은 칸을 마저 가요.' },
   { k: 'say', target: [{ sel: '.m-skills' }], text: `말이 한 칸 갈 때마다 기술 게이지가 ${GAUGE_PER_STEP}%씩 차요. 게이지가 모이면 캐릭터 기술을 쓸 수 있어요. 배찌의 '날쌘 발'은 ${CHARACTERS.bazzi.skill.cost}%부터예요.` },

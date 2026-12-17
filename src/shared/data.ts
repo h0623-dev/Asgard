@@ -27,11 +27,11 @@ export const POSITIONS = ['공격', '수비', '작전'] as const;
 export interface SkillDef {
   name: string;
   desc: string;
-  /** 작은 칸에 쓰는 짧은 효과(전투 준비 아이콘 줄 등, 6~7글자) */
+  /** 작은 칸에 쓰는 짧은 효과(카드·기술 칸, 전투 무대 등, 6~7글자) */
   short: string;
   /** 쓰는 데 드는 기술 게이지(%) */
   cost: number;
-  /** turn: 내 차례에 굴리기 전 · battle: 전투 준비 때 */
+  /** turn: 내 차례에 굴리기 전 · battle: 전투 때 무작위로 나옴 */
   when: 'turn' | 'battle';
 }
 
@@ -142,9 +142,9 @@ export interface ItemDef {
   id: ItemId;
   name: string;
   desc: string;
-  /** 작은 칸에 쓰는 짧은 효과(전투 준비 아이콘 줄 등, 6~7글자) */
+  /** 작은 칸에 쓰는 짧은 효과(카드·기술 칸, 전투 무대 등, 6~7글자) */
   short: string;
-  /** turn: 내 차례에 굴리기 전 · battle: 전투 준비 때 · auto: 필요할 때 저절로 */
+  /** turn: 내 차례에 굴리기 전 · battle: 전투 때 무작위로 나옴 · auto: 필요할 때 저절로 */
   use: 'turn' | 'battle' | 'auto';
   /** 카드 덱에 넣을 수 있는 장수(강한 카드는 2장) */
   max: number;
@@ -156,10 +156,10 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   banana: { id: 'banana', name: '바나나', desc: '가장 앞선 상대를 3칸 뒤로 미끄러뜨린다', short: '선두 3칸 뒤로', use: 'turn', max: 3 },
   ginseng: { id: 'ginseng', name: '산삼', desc: '팀 체력 10 회복', short: '체력 +10', use: 'turn', max: 3 },
   owl: { id: 'owl', name: '부엉이', desc: '3턴 동안 상대와 전투하지 않는다', short: '3턴 싸움 없음', use: 'turn', max: 2 },
-  potion: { id: 'potion', name: '물줄기', desc: '전투 때 쓴다. 이번 전투 주사위 1개 더', short: '주사위 +1', use: 'battle', max: 3 },
-  shield: { id: 'shield', name: '방패', desc: '전투 때 쓴다. 지더라도 피해를 받지 않는다(밀려나기는 그대로)', short: '져도 피해 0', use: 'battle', max: 3 },
-  devil: { id: 'devil', name: '악마', desc: '전투 때 쓴다. 양쪽 최종 값을 맞바꾼다', short: '값 맞바꾸기', use: 'battle', max: 2 },
-  star: { id: 'star', name: '슈퍼스타', desc: '전투 때 쓴다. 내 주사위 중 낮은 2개를 6으로', short: '낮은 2개 → 6', use: 'battle', max: 2 },
+  potion: { id: 'potion', name: '물줄기', desc: '전투 때 무작위로 나오면 이번 전투 주사위 1개 더', short: '주사위 +1', use: 'battle', max: 3 },
+  shield: { id: 'shield', name: '방패', desc: '전투 때 무작위로 나오면 지더라도 피해를 받지 않는다(밀려나기는 그대로)', short: '져도 피해 0', use: 'battle', max: 3 },
+  devil: { id: 'devil', name: '악마', desc: '전투 때 무작위로 나오면 양쪽 최종 값을 맞바꾼다(이기고 있었다면 오히려 진다)', short: '값 맞바꾸기', use: 'battle', max: 2 },
+  star: { id: 'star', name: '슈퍼스타', desc: '전투 때 무작위로 나오면 내 주사위 중 낮은 2개를 6으로', short: '낮은 2개 → 6', use: 'battle', max: 2 },
   needle: { id: 'needle', name: '바늘', desc: '물풍선 함정·감옥에 갇히면 저절로 터뜨리고 빠져나온다', short: '갇히면 탈출', use: 'auto', max: 3 },
 };
 export const HAND_START = 3;

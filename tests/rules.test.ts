@@ -4,7 +4,7 @@ import {
 } from '../src/shared/data.ts';
 import {
   GAUGE_PER_STEP, HEAD_START, JAIL_TURNS, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS,
-  act, battleBase, createGame, eventFor, itemBlockReason, leaderFoe, pickBlockReason, skillBlockReason, standings,
+  act, battleBase, battleChoices, createGame, eventFor, itemBlockReason, leaderFoe, skillBlockReason, standings,
   teamPower, viewFor, waitingSeats, weatherMod, type GameEvent, type GameState,
 } from '../src/shared/rules.ts';
 import { randomInt } from '../src/shared/rng.ts';
@@ -248,70 +248,110 @@ describe('moving', () => {
 });
 
 describe('battle', () => {
-  /** 두 자리를 같은 칸에서 만나게 하고(0이 와서 멈춤) 전투 준비까지 */
-  function meet(s: GameState) {
+  type Battle = Extract<GameEvent, { e: 'battle' }>;
+  /**
+   * 0이 와서 1이 선 칸에 멈추게 하고, 무작위로 나온 카드·기술이 want 에 맞는 난수를 골라 그 전투를 치른다.
+   * (전투 카드·기술은 사람이 고르지 않고 무작위로 나온다)
+   */
+  function fight(s: GameState, want: (b: Battle) => boolean = () => true): GameEvent[] {
     const t = T(13).id;
     place(s, 0, before(t));
     place(s, 1, t);
-    rigMove(s, 1);
+    rig(s, (r) => {
+      const c = structuredClone(s);
+      c.rng = r.rng;
+      const res = act(c, 0, { t: 'roll' });
+      if (!res.ok || find(res.events, 'roll')!.total !== 1) return false;
+      const b = find(res.events, 'battle');
+      return !!b && want(b);
+    });
     return ok(act(s, 0, { t: 'roll' }));
   }
 
-  it('lets both sides pick, hides picks, and resolves with damage = winner power + half the gap and push = gap', () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const s = two();
-      hand(s, 0, ['potion']);
-      hand(s, 1, ['shield']);
-      const ev = meet(s);
-      expect(find(ev, 'clash')).toBeTruthy();
-      expect(s.phase).toBe('battle');
-      expect(waitingSeats(s).sort()).toEqual([0, 1]);
-      const v = viewFor(s, 0);
-      expect((v.battle as Record<string, unknown>).picks).toBeUndefined();
-      ok(act(s, 1, { t: 'battle', pick: { k: 'none' } }));
-      expect(waitingSeats(s)).toEqual([0]);
-      s.rng = seed * 101;
-      const ev2 = ok(act(s, 0, { t: 'battle', pick: { k: 'card', slot: 0 } }));
-      const b = find(ev2, 'battle')!;
-      const [W, L] = b.winner === 'a' ? [b.a, b.b] : [b.b, b.a];
-      const wp = teamPower(s.players[W.seat]);
-      expect(L.damage).toBe(wp + Math.floor(Math.abs(b.a.total - b.b.total) / 2));
-      if (L.hpAfter > 0) expect(L.push).toBe(Math.min(Math.abs(b.a.total - b.b.total), MAX_PUSH));
-      expect(b.a.dice).toHaveLength(battleBase(s, 0, 'atk').dice + 1);
-      expect(b.b.dice).toHaveLength(battleBase(s, 1, 'def').dice);
-      expect(b.a.total).toBe(b.a.dice.reduce((x, y) => x + y, 0) + b.a.wit + b.a.weather + b.a.bond + b.a.bonus);
-      expect(b.a.bond).toBe(1); // 디지니·다오·배찌: 단짝(전투 +1)
-      expect(s.players[0].hand).toHaveLength(0);
+  it('picks cards and skills at random for both sides, never waits, and only offers what can be used', () => {
+    const s = two();
+    hand(s, 0, ['potion', 'potion', 'ginseng', 'star']);
+    s.players[0].gauge = 100; // 디지니 괴력·다오 물풍선 한가득(전투 기술) — 배찌는 내 차례 기술이라 빠진다
+    expect(battleChoices(s.players[0])).toEqual([
+      { k: 'none' }, { k: 'card', slot: 0 }, { k: 'card', slot: 3 }, { k: 'skill', idx: 0 }, { k: 'skill', idx: 1 },
+    ]);
+    s.players[0].gauge = 0;
+    expect(battleChoices(s.players[0])).toEqual([{ k: 'none' }, { k: 'card', slot: 0 }, { k: 'card', slot: 3 }]);
+    hand(s, 1, []);
+    s.players[1].gauge = 0;
+    expect(battleChoices(s.players[1])).toEqual([{ k: 'none' }]);
+    // 여러 번 싸우면 '안 씀'·물줄기·슈퍼스타가 모두 나온다
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 400 && seen.size < 3; seed++) {
+      const t = two();
+      hand(t, 0, ['potion', 'star']);
+      hand(t, 1, []);
+      t.players[0].gauge = 0;
+      t.players[1].gauge = 0;
+      place(t, 0, before(T(13).id));
+      place(t, 1, T(13).id);
+      t.rng = seed * 7919;
+      const res = act(t, 0, { t: 'roll' });
+      if (!res.ok) continue;
+      const b = find(res.events, 'battle');
+      if (!b) continue;
+      expect(find(res.events, 'clash')).toBeTruthy();
+      expect(b.b.pick).toBeNull();
+      seen.add(b.a.pick?.card ?? 'none');
+      expect(t.phase).not.toBe('battle');
+      expect(t.battle).toBeNull();
     }
+    expect([...seen].sort()).toEqual(['none', 'potion', 'star']);
+  });
+  it('resolves with damage = winner power + half the gap and push = gap', () => {
+    const s = two();
+    hand(s, 0, ['potion']);
+    hand(s, 1, []);
+    s.players[0].gauge = 0;
+    s.players[1].gauge = 0;
+    const ev = fight(s, (b) => b.a.pick?.card === 'potion');
+    const b = find(ev, 'battle')!;
+    const [W, L] = b.winner === 'a' ? [b.a, b.b] : [b.b, b.a];
+    const wp = teamPower(s.players[W.seat]);
+    expect(L.damage).toBe(wp + Math.floor(Math.abs(b.a.total - b.b.total) / 2));
+    if (L.hpAfter > 0) expect(L.push).toBe(Math.min(Math.abs(b.a.total - b.b.total), MAX_PUSH));
+    expect(b.a.dice).toHaveLength(battleBase(s, 0, 'atk').dice + 1);
+    expect(b.b.dice).toHaveLength(battleBase(s, 1, 'def').dice);
+    expect(b.a.total).toBe(b.a.dice.reduce((x, y) => x + y, 0) + b.a.wit + b.a.weather + b.a.bond + b.a.bonus);
+    expect(b.a.bond).toBe(1); // 디지니·다오·배찌: 단짝(전투 +1)
+    expect(s.players[0].hand).toHaveLength(0);
+  });
+  it('keeps the card when "none" comes up', () => {
+    const s = two();
+    hand(s, 0, ['potion']);
+    hand(s, 1, []);
+    s.players[0].gauge = 0;
+    s.players[1].gauge = 0;
+    const b = find(fight(s, (x) => x.a.pick === null), 'battle')!;
+    expect(b.a.dice).toHaveLength(battleBase(s, 0, 'atk').dice);
+    expect(s.players[0].hand).toEqual(['potion']);
   });
   it('shield stops damage, guard (kephi) stops damage and push', () => {
-    let shieldSeen = false;
-    let guardSeen = false;
-    for (let seed = 1; seed <= 60 && !(shieldSeen && guardSeen); seed++) {
+    for (const use of ['shield', 'guard'] as const) {
       const s = two();
       hand(s, 0, []);
       hand(s, 1, ['shield']);
+      s.players[0].gauge = 0;
       s.players[1].gauge = 100;
-      meet(s);
-      const useGuard = seed % 2 === 0;
-      s.rng = seed * 977;
-      const ev = ok(act(s, 1, { t: 'battle', pick: useGuard ? { k: 'skill', idx: 0 } : { k: 'card', slot: 0 } }));
-      const b = find(ev, 'battle')!;
-      if (b.winner !== 'a') continue;
+      const b = find(fight(s, (x) => x.winner === 'a' && (use === 'shield' ? x.b.pick?.card === 'shield' : x.b.pick?.skill === 'kephi')), 'battle')!;
       expect(b.b.damage).toBe(0);
       expect(b.b.hpAfter).toBe(s.players[1].maxHp);
-      if (useGuard) { expect(b.b.blocked).toBe('guard'); expect(b.b.push).toBe(0); guardSeen = true; }
-      else { expect(b.b.blocked).toBe('shield'); shieldSeen = true; }
+      expect(b.b.blocked).toBe(use);
+      if (use === 'guard') expect(b.b.push).toBe(0);
     }
-    expect(shieldSeen && guardSeen).toBe(true);
   });
   it('devil swaps the final totals', () => {
     const s = two();
     hand(s, 0, ['devil']);
     hand(s, 1, []);
-    meet(s);
-    const ev = ok(act(s, 0, { t: 'battle', pick: { k: 'card', slot: 0 } }));
-    const b = find(ev, 'battle')!;
+    s.players[0].gauge = 0;
+    s.players[1].gauge = 0;
+    const b = find(fight(s, (x) => x.a.pick?.card === 'devil'), 'battle')!;
     expect(b.swapped).toBe(true);
     expect(b.a.total).toBe(b.b.before);
     expect(b.b.total).toBe(b.a.before);
@@ -320,33 +360,23 @@ describe('battle', () => {
     const s = two();
     hand(s, 0, ['star']);
     hand(s, 1, []);
-    meet(s);
-    const ev = ok(act(s, 0, { t: 'battle', pick: { k: 'card', slot: 0 } }));
-    const b = find(ev, 'battle')!;
+    s.players[0].gauge = 0;
+    s.players[1].gauge = 0;
+    const b = find(fight(s, (x) => x.a.pick?.card === 'star'), 'battle')!;
     expect(b.a.changed.length).toBeGreaterThan(0);
     for (const i of b.a.changed) expect(b.a.dice[i]).toBe(6);
   });
-  it('a battle skill spends gauge and needs enough gauge', () => {
-    const s = two();
-    hand(s, 0, []);
-    hand(s, 1, ['potion']);
-    s.players[0].gauge = 100; // 디지니(공격 자리) 괴력 50
-    meet(s);
-    expect(pickBlockReason(s, 0, { k: 'skill', idx: 2 })).toBeTruthy(); // 배찌는 내 차례 기술
-    ok(act(s, 1, { t: 'battle', pick: { k: 'none' } }));
-    const ev = ok(act(s, 0, { t: 'battle', pick: { k: 'skill', idx: 0 } }));
-    const b = find(ev, 'battle')!;
-    expect(b.a.bonus).toBe(7);
-    expect(b.a.pick).toMatchObject({ skill: 'dizni', cost: 50 });
-    expect(s.players[0].gauge).toBe(50);
-  });
-  it('skips the prep wait when a side has nothing to use', () => {
+  it('a battle skill spends gauge, and only comes up with enough gauge', () => {
     const s = two();
     hand(s, 0, []);
     hand(s, 1, []);
-    const ev = meet(s);
-    expect(find(ev, 'clash')!.ready).toEqual([true, true]);
-    expect(find(ev, 'battle')).toBeTruthy();
+    s.players[0].gauge = 100; // 디지니(공격 자리) 괴력 50
+    s.players[1].gauge = 0;
+    const b = find(fight(s, (x) => x.a.pick?.skill === 'dizni'), 'battle')!;
+    expect(b.a.bonus).toBe(7);
+    expect(b.a.pick).toMatchObject({ skill: 'dizni', cost: 50 });
+    expect(s.players[0].gauge).toBe(50); // 움직이며 찬 게이지는 100에서 멈춘 뒤 50을 쓴다
+    expect(battleChoices({ ...s.players[0], gauge: 49 })).toEqual([{ k: 'none' }]);
   });
   it('retires a team at 0 hp and two knockouts win the game', () => {
     const s = four();

@@ -7,7 +7,7 @@
  * - 방 만들기: 4글자 코드로 친구 초대, 방장이 판 방식·판을 고르고 시작(빈자리는 봇). 팀전은 각자 편을 고른다
  * - 연습: 봇과 바로 시작(보상 절반)
  * - 판 진행: 모든 주사위·규칙은 서버가 처리, 행동 제한 시간이 지나면 봇이 대신 둔다
- *   (전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 → 차례가 아닌 자리도 행동할 수 있다)
+ *   (전투 카드·기술은 무작위로 나오므로 전투 때 기다리는 일이 없다)
  * - 연결이 끊기면 그동안 봇이 대신 두고, 다시 접속하면 같은 자리로 돌아온다
  * - Google 로그인(google.ts): 손님 계정을 Google 계정에 연결하고, 다른 기기·다시 설치한 앱에서 Google 로 기록을 되찾는다
  * - 채팅: 광장(판 밖의 모두) · 방 · 판(모두 / 우리 편). 글은 src/shared/chat.ts 로 다듬고(욕설·주소 가림) 같은 곳의 사람에게만
@@ -43,13 +43,13 @@ import {
 } from '../src/shared/report.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
-  BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, QUICK_PICK_MS, TURN_SECONDS, animMs, quickBattle,
+  CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
   RANKING_MAX, WATCH_MAX,
   type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, isVersus, resultPlace, viewFor, waitingSeats,
-  type Action, type GameEvent, type GameState, type Pick, type TeamMember,
+  type Action, type GameEvent, type GameState, type TeamMember,
 } from '../src/shared/rules.ts';
 import { gemPack, packGems } from '../src/shared/wallet.ts';
 import type { GoogleVerifier } from './google.ts';
@@ -65,7 +65,6 @@ export { publicId };
 export interface ServerOptions {
   store: ProfileStore;
   turnSeconds?: number;
-  battleSeconds?: number;
   queueSeconds?: number;
   /** 애니메이션 대기 배율(테스트는 0) */
   animScale?: number;
@@ -190,8 +189,6 @@ interface Match {
   watchers: Set<Session>;
   timer: ReturnType<typeof setTimeout> | null;
   deadlineAt: number;
-  /** 같은 전투 준비 동안은 제한 시간을 다시 세지 않는다 */
-  deadlineKey: string | null;
   ended: boolean;
 }
 
@@ -212,15 +209,6 @@ function parseAction(a: unknown): Action | null {
     case 'skill': return int(x.idx) === null ? null : { t: 'skill', idx: x.idx as number };
     case 'branch': return int(x.choice) === null ? null : { t: 'branch', choice: x.choice as number };
     case 'challenge': return typeof x.fight === 'boolean' ? { t: 'challenge', fight: x.fight } : null;
-    case 'battle': {
-      const p = x.pick as Record<string, unknown> | undefined;
-      if (!p || typeof p !== 'object') return null;
-      let pick: Pick | null = null;
-      if (p.k === 'none') pick = { k: 'none' };
-      else if (p.k === 'card' && int(p.slot) !== null) pick = { k: 'card', slot: p.slot as number };
-      else if (p.k === 'skill' && int(p.idx) !== null) pick = { k: 'skill', idx: p.idx as number };
-      return pick ? { t: 'battle', pick } : null;
-    }
     default: return null;
   }
 }
@@ -259,7 +247,6 @@ export class GameServer {
   private readonly plazaMs: number;
   private readonly store: ProfileStore;
   private readonly turnMs: number;
-  private readonly battleMs: number;
   private readonly queueMs: number;
   private readonly animScale: number;
   private readonly botThinkMs: number;
@@ -272,7 +259,6 @@ export class GameServer {
   constructor(opts: ServerOptions) {
     this.store = opts.store;
     this.turnMs = (opts.turnSeconds ?? TURN_SECONDS) * 1000;
-    this.battleMs = (opts.battleSeconds ?? BATTLE_SECONDS) * 1000;
     this.queueMs = (opts.queueSeconds ?? QUEUE_SECONDS) * 1000;
     this.animScale = opts.animScale ?? 1;
     this.botThinkMs = opts.botThinkMs ?? 700;
@@ -888,7 +874,7 @@ export class GameServer {
     const state = createGame(seats.map((r, i) => ({ name: r.name, bot: r.bot, team: r.team, deck: decks[i] })), randomInt(0, 2 ** 31), boardId, mode);
     const m: Match = {
       id: randomBytes(6).toString('base64url'), state, seats, practice, kind, humans: humans.length, watchers: new Set(),
-      timer: null, deadlineAt: 0, deadlineKey: null, ended: false,
+      timer: null, deadlineAt: 0, ended: false,
     };
     this.matches.set(m.id, m);
     seats.forEach((r, seat) => {
@@ -912,7 +898,7 @@ export class GameServer {
   // ── 관전 ──
   /**
    * 다른 사람의 판을 본다(랭크전·친선전만). 관전하는 사람에게는 자리 -1 로 본 화면을 보낸다:
-   * 누구의 카드도, 전투 준비 때 고른 것도 보이지 않는다. 판 채팅은 보내지 않고, 이모트는 보인다
+   * 누구의 카드도 보이지 않는다. 판 채팅은 보내지 않고, 이모트는 보인다
    */
   private watch(s: Session, uid: unknown, id: unknown): void {
     const err = (message: string) => this.send(s, { t: 'error', message });
@@ -1012,7 +998,7 @@ export class GameServer {
 
   /**
    * 다음 행동 예약. 기다리는 자리 중 봇·끊긴 자리는 잠시 뒤 봇이 두고,
-   * 사람은 제한 시간이 지나면 봇이 대신 둔다. 전투 준비는 두 자리가 함께 기다린다.
+   * 사람은 제한 시간이 지나면 봇이 대신 둔다.
    */
   private schedule(m: Match, animDelayMs: number): void {
     if (m.timer) clearTimeout(m.timer);
@@ -1024,17 +1010,8 @@ export class GameServer {
     const auto = (seat: number) => m.seats[seat].bot || !m.seats[seat].connected;
     const humans = waiting.filter((seat) => !auto(seat));
     const bots = waiting.filter(auto);
-    const st = m.state;
-    const key = st.phase === 'battle' && st.battle ? `battle:${st.battle.id}` : null;
-    if (!humans.length) { m.deadlineAt = 0; m.deadlineKey = null; }
-    else if (!key || key !== m.deadlineKey || !m.deadlineAt) {
-      m.deadlineAt = Date.now() + wait + (key ? this.battleMs : this.turnMs);
-      m.deadlineKey = key;
-    }
-    // AI 끼리 싸우는 전투 준비는 생각할 틈 없이 바로 고른다(짧은 전투)
-    const quick = !!st.battle && st.phase === 'battle' && quickBattle(m.seats.map((r) => r.bot), st.battle.a, st.battle.b);
-    const think = quick ? Math.min(QUICK_PICK_MS, this.botThinkMs) : this.botThinkMs;
-    const botAt = bots.length ? Date.now() + (online ? wait + think * this.animScale : 0) : Infinity;
+    m.deadlineAt = humans.length ? Date.now() + wait + this.turnMs : 0;
+    const botAt = bots.length ? Date.now() + (online ? wait + this.botThinkMs * this.animScale : 0) : Infinity;
     const at = Math.min(botAt, humans.length ? m.deadlineAt : Infinity);
     if (at === Infinity) return;
     m.timer = setTimeout(() => this.tick(m), Math.max(0, at - Date.now()));

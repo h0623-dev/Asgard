@@ -8,6 +8,7 @@
  * 한 턴: (카드·기술 1번씩) → 이동 주사위 → 한 칸씩 이동 → 멈춘 발판 효과.
  * 전투: 덤빈 팀(공격 자리 캐릭터의 공격 주사위) 대 막는 팀(수비 자리 캐릭터의 방어 주사위).
  *   주사위 합 + 작전 보너스 + 날씨 + 인연으로 겨뤄 높은 쪽이 이기고, 진 팀은 체력이 깎이고 차이만큼 밀려난다.
+ *   전투 카드·기술은 사람이 고르지 않는다: 두 팀 모두 '안 씀'을 포함해 무작위로 하나가 나온다(battleChoices·startBattle, 2026-12-17 운빨 규칙).
  *   인연(src/shared/bonds.ts): 정해 둔 캐릭터끼리 한 팀이면 판 내내 체력·공격력·전투 값·처음 기술 게이지에 작은 보너스.
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
@@ -109,8 +110,8 @@ export interface BattleState {
   resume: 'land' | 'continue';
   steps: number;
   forced: boolean;
-  ready: [boolean, boolean];
-  picks: [Pick | null, Pick | null];
+  /** 무작위로 나온 카드·기술(덤빈 팀, 막는 팀) */
+  picks: [Pick, Pick];
 }
 
 export interface GameState {
@@ -154,8 +155,7 @@ export type Action =
   | { t: 'item'; slot: number }
   | { t: 'skill'; idx: number }
   | { t: 'branch'; choice: number }
-  | { t: 'challenge'; fight: boolean }
-  | { t: 'battle'; pick: Pick };
+  | { t: 'challenge'; fight: boolean };
 
 export interface BattleSide {
   seat: number;
@@ -205,8 +205,7 @@ export type GameEvent =
   | { e: 'item'; seat: number; item: ItemId; target?: number; heal?: number; tile?: number }
   | { e: 'skill'; seat: number; char: CharId; cost: number; heal?: number }
   | { e: 'trap'; seat: number; tile: number; owner: number; needle: boolean; turns: number }
-  | { e: 'clash'; id: number; a: number; b: number; tile: number; forced: boolean; ready: [boolean, boolean] }
-  | { e: 'ready'; seat: number }
+  | { e: 'clash'; id: number; a: number; b: number; tile: number; forced: boolean }
   | { e: 'battle'; id: number; tile: number; a: BattleSide; b: BattleSide; winner: 'a' | 'b'; rerolls: number; swapped: boolean }
   | { e: 'steal'; from: number; to: number; items: (ItemId | undefined)[] }
   | { e: 'out'; seat: number; by: number }
@@ -314,13 +313,9 @@ export function flagCount(s: AnyState, side: number): number {
   return (s.flags ?? []).filter((f) => f.side === side).length;
 }
 
-/** 지금 행동해야 하는 자리들. 전투 준비 때는 덤빈 팀과 막는 팀이 함께 고른다 */
+/** 지금 행동해야 하는 자리(전투는 기다리지 않으므로 늘 차례인 자리 하나) */
 export function waitingSeats(s: AnyState): number[] {
   if (s.phase === 'ended') return [];
-  if (s.phase === 'battle' && s.battle) {
-    const bt = s.battle;
-    return [bt.a, bt.b].filter((_, i) => !bt.ready[i]);
-  }
   return [s.turn];
 }
 
@@ -353,7 +348,7 @@ export function itemBlockReason(s: AnyState, seat: number, slot: number): string
   if (!item) return '카드가 없습니다';
   const def = ITEMS[item];
   if (def.use === 'auto') return '이 카드는 필요할 때 저절로 쓰입니다';
-  if (def.use === 'battle') return '전투 준비 때 쓰는 카드입니다';
+  if (def.use === 'battle') return '전투 때 무작위로 나오는 카드입니다';
   if (s.phase !== 'act' || s.turn !== seat) return '내 차례에 주사위를 굴리기 전에만 쓸 수 있습니다';
   if (s.usedItem) return '카드는 한 턴에 한 장만 쓸 수 있습니다';
   if (item === 'shoe' && p.jail > 0) return '감옥에서는 쓸 수 없습니다';
@@ -377,7 +372,7 @@ export function skillBlockReason(s: AnyState, seat: number, idx: number): string
   const m = p.team[idx];
   if (!m) return '기술이 없습니다';
   const sk = CHARACTERS[m.id].skill;
-  if (sk.when === 'battle') return '전투 준비 때 쓰는 기술입니다';
+  if (sk.when === 'battle') return '전투 때 무작위로 나오는 기술입니다';
   if (s.phase !== 'act' || s.turn !== seat) return '내 차례에 주사위를 굴리기 전에만 쓸 수 있습니다';
   if (s.usedSkill) return '기술은 한 턴에 한 번만 쓸 수 있습니다';
   if (p.gauge < sk.cost) return `기술 게이지가 모자랍니다 (${p.gauge}/${sk.cost}%)`;
@@ -387,32 +382,23 @@ export function skillBlockReason(s: AnyState, seat: number, idx: number): string
   return null;
 }
 
-/** 전투 준비 때 고를 수 있는지 */
-export function pickBlockReason(s: AnyState, seat: number, pick: Pick): string | null {
-  const bt = s.battle;
-  if (s.phase !== 'battle' || !bt) return '지금은 전투 중이 아닙니다';
-  const side = bt.a === seat ? 0 : bt.b === seat ? 1 : null;
-  if (side === null) return '이 전투에 끼지 않았습니다';
-  if (bt.ready[side]) return '이미 골랐습니다';
-  const p = s.players[seat];
-  if (pick.k === 'card') {
-    const item = p.hand[pick.slot];
-    if (!item) return '카드가 없습니다';
-    if (ITEMS[item].use !== 'battle') return '전투 때 쓰는 카드가 아닙니다';
-  } else if (pick.k === 'skill') {
-    const m = p.team[pick.idx];
-    if (!m) return '기술이 없습니다';
+/**
+ * 전투 때 나올 수 있는 것: '안 씀' + 손에 든 전투 카드(같은 카드는 하나로 친다) + 게이지가 되는 전투 기술.
+ * 사람이 고르지 않고 이 가운데 하나가 같은 확률로 나온다(사용자 2026-12-17: 모든 유저 무조건 무작위, 운빨 게임).
+ */
+export function battleChoices(p: AnyPlayer): Pick[] {
+  const out: Pick[] = [{ k: 'none' }];
+  const seen = new Set<ItemId>();
+  p.hand.forEach((item, slot) => {
+    if (!item || ITEMS[item].use !== 'battle' || seen.has(item)) return;
+    seen.add(item);
+    out.push({ k: 'card', slot });
+  });
+  p.team.forEach((m, idx) => {
     const sk = CHARACTERS[m.id].skill;
-    if (sk.when !== 'battle') return '전투 때 쓰는 기술이 아닙니다';
-    if (p.gauge < sk.cost) return `기술 게이지가 모자랍니다 (${p.gauge}/${sk.cost}%)`;
-  } else if (pick.k !== 'none') return '잘못된 선택입니다';
-  return null;
-}
-
-/** 전투 때 쓸 카드나 기술이 하나라도 있는지(없으면 기다리지 않는다) */
-export function hasBattleOptions(p: AnyPlayer): boolean {
-  if (p.hand.some((i) => i && ITEMS[i].use === 'battle')) return true;
-  return p.team.some((m) => CHARACTERS[m.id].skill.when === 'battle' && p.gauge >= CHARACTERS[m.id].skill.cost);
+    if (sk.when === 'battle' && p.gauge >= sk.cost) out.push({ k: 'skill', idx });
+  });
+  return out;
 }
 
 /** 날씨 보정: 싸우는 캐릭터 속성과 같으면 +2, 약한 속성이면 -2 */
@@ -444,19 +430,6 @@ export function act(s: GameState, seat: number, a: Action): { ok: true; events: 
   if (s.phase === 'ended') return { ok: false, error: '판이 끝났습니다' };
   if (!a || typeof a !== 'object') return { ok: false, error: '잘못된 행동입니다' };
   const ev: GameEvent[] = [];
-
-  if (s.phase === 'battle') {
-    if (a.t !== 'battle') return { ok: false, error: '전투 준비 중입니다' };
-    const why = pickBlockReason(s, seat, a.pick);
-    if (why) return { ok: false, error: why };
-    const bt = s.battle!;
-    const side = bt.a === seat ? 0 : 1;
-    bt.picks[side] = a.pick.k === 'none' ? { k: 'none' } : { ...a.pick };
-    bt.ready[side] = true;
-    ev.push({ e: 'ready', seat });
-    if (bt.ready[0] && bt.ready[1]) resolveBattle(s, ev);
-    return { ok: true, events: ev };
-  }
 
   if (s.turn !== seat) return { ok: false, error: '내 차례가 아닙니다' };
   const p = s.players[seat];
@@ -926,16 +899,22 @@ function useTurnSkill(s: GameState, p: PlayerState, idx: number, ev: GameEvent[]
 }
 
 // ── 전투 ──
+/** 둘 다 기다리지 않는다: 카드·기술을 무작위로 정하고 바로 결과를 낸다 */
 function startBattle(s: GameState, a: PlayerState, b: PlayerState, resume: 'land' | 'continue', forced: boolean, ev: GameEvent[]): void {
-  const ready: [boolean, boolean] = [!hasBattleOptions(a), !hasBattleOptions(b)];
   s.phase = 'battle';
   s.battle = {
     id: ++s.battleSeq, a: a.seat, b: b.seat, tile: a.tile, resume, steps: s.move?.steps ?? 0, forced,
-    ready, picks: [ready[0] ? { k: 'none' } : null, ready[1] ? { k: 'none' } : null],
+    picks: [randomPick(s, a), randomPick(s, b)],
   };
   s.move = null;
-  ev.push({ e: 'clash', id: s.battle.id, a: a.seat, b: b.seat, tile: a.tile, forced, ready: [...ready] });
-  if (ready[0] && ready[1]) resolveBattle(s, ev);
+  ev.push({ e: 'clash', id: s.battle.id, a: a.seat, b: b.seat, tile: a.tile, forced });
+  resolveBattle(s, ev);
+}
+
+/** 나올 수 있는 것 가운데 하나(하나뿐이면 난수를 쓰지 않는다) */
+function randomPick(s: GameState, p: PlayerState): Pick {
+  const all = battleChoices(p);
+  return all.length === 1 ? all[0] : all[randomInt(s, all.length)];
 }
 
 interface Mods { dice: number; flat: number; reroll: boolean; star: boolean; snipe: boolean; devil: boolean; shield: boolean; guard: boolean; loot: boolean }
@@ -1091,7 +1070,7 @@ function retire(s: GameState, p: PlayerState, by: PlayerState, ev: GameEvent[]):
   else if (sides.size <= 1) endGame(s, 'ko', alive(by) ? by.seat : left[0]?.seat ?? by.seat, ev);
 }
 
-/** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만, 전투 준비 때 고른 것은 가린다. seat=-1은 관전 */
+/** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만. seat=-1은 관전 */
 export function viewFor(s: GameState, seat: number): GameView {
   const { rng: _rng, players, battle, ...rest } = s;
   void _rng;

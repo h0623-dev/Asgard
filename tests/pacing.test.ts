@@ -7,7 +7,7 @@ const side = (seat: number): BattleSide => ({
   before: 3, total: 3, pick: null, damage: 0, blocked: null, push: 0, hpAfter: 10,
 });
 const fight: GameEvent[] = [
-  { e: 'clash', id: 1, a: 0, b: 1, tile: 3, forced: false, ready: [false, false] },
+  { e: 'clash', id: 1, a: 0, b: 1, tile: 3, forced: false },
   { e: 'battle', id: 1, tile: 3, a: side(0), b: side(1), winner: 'a', rerolls: 0, swapped: false },
 ];
 

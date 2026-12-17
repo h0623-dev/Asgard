@@ -129,13 +129,7 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'clash':
       v.phase = 'battle';
       v.move = null;
-      v.battle = { id: e.id, a: e.a, b: e.b, tile: e.tile, resume: 'land', steps: 0, forced: e.forced, ready: [...e.ready] };
-      break;
-    case 'ready':
-      if (v.battle) {
-        if (v.battle.a === e.seat) v.battle.ready[0] = true;
-        if (v.battle.b === e.seat) v.battle.ready[1] = true;
-      }
+      v.battle = { id: e.id, a: e.a, b: e.b, tile: e.tile, resume: 'land', steps: 0, forced: e.forced };
       break;
     case 'battle':
       for (const side of [e.a, e.b]) {
