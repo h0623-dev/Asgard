@@ -52,6 +52,7 @@ function battlePick(s: GameState, seat: number): Pick {
   const skills = me.team.map((m, idx) => ({ id: m.id, idx }))
     .filter(({ idx }) => pickBlockReason(s, seat, { k: 'skill', idx }) === null);
   const skill = (id: string) => skills.find((x) => x.id === id);
+  // 피해는 공격력 + 차이의 절반: 보통 차이(4 안팎)의 절반인 2를 더해 본다
   const lethal = me.hp <= teamPower(foe) + 2;
 
   if (odds < 0.3) {

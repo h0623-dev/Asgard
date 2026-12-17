@@ -23,6 +23,7 @@
 ```
 npm test                 # 규칙·서버 테스트
 npm run build            # 타입 검사 + 웹 빌드
+npm run balance          # 봇끼리 수만 판으로 밸런스 재기(docs/02 6장)
 npm run assets           # 붐힐 에셋 받기(+ 앱 아이콘·스플래시)
 npm run release:web      # 업데이트 묶음 만들기(release/app/). -- --cloudflare 로 올림 — docs/04 A-3
 npm run cf:dev           # 게임 서버를 Cloudflare 런타임으로 로컬 실행(cloudflare/)

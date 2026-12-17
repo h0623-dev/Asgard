@@ -7,10 +7,10 @@
  * 행동이나 AI 차례가 끝나면 판 화면이 연출을 마칠 때(idle)까지 기다렸다가 다음 단계로 간다.
  */
 import { lookOf, type Look } from '../shared/deco.ts';
-import type { CharId } from '../shared/data.ts';
+import { CHARACTERS, type CharId } from '../shared/data.ts';
 import type { ClientMsg, SeatInfo, ServerMsg } from '../shared/protocol.ts';
 import type { Profile } from '../shared/progression.ts';
-import { eventFor, viewFor, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
+import { GAUGE_PER_STEP, eventFor, viewFor, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
 import { TUTORIAL_FOE, TUTORIAL_FOE_NAME, TUTORIAL_TEAM, rigAct, tutorialGame, type RigCheck } from '../shared/tutorial.ts';
 
 /** 강조할 곳: 판 화면 안의 CSS 선택자(text 가 있으면 그 글이 들어 있는 것) */
@@ -76,7 +76,7 @@ export const TUTORIAL_SCRIPT: ScriptStep[] = [
     rig: (ev, s) => ev.some((e) => e.e === 'battle' && e.winner === 'a' && e.b.push >= 2) && !s.players[FOE].out && s.players[ME].tile === 7,
   },
   { k: 'say', target: [{ sel: '.chip:not(.me)' }], text: '이겼어요! 진 팀은 체력이 깎이고, 주사위 차이만큼 뒤로 밀려나요. 이긴 팀은 남은 칸을 마저 가요.' },
-  { k: 'say', target: [{ sel: '.m-skills' }], text: '말이 한 칸 갈 때마다 기술 게이지가 4%씩 차요. 게이지가 모이면 캐릭터 기술을 쓸 수 있어요. 배찌의 \'날쌘 발\'은 40%부터예요.' },
+  { k: 'say', target: [{ sel: '.m-skills' }], text: `말이 한 칸 갈 때마다 기술 게이지가 ${GAUGE_PER_STEP}%씩 차요. 게이지가 모이면 캐릭터 기술을 쓸 수 있어요. 배찌의 '날쌘 발'은 ${CHARACTERS.bazzi.skill.cost}%부터예요.` },
   { k: 'bot', play: () => ({ t: 'roll' }), rig: quietTurn },
   { k: 'say', target: [{ sel: '.m-mapbtn' }], text: '\'전체 지도\'로 판 전체를 볼 수 있어요. 칸마다 효과가 다르고, 칸을 누르면 설명이 나와요. 오른쪽 위 정보 버튼의 \'게임 방법\'에도 모두 있어요.' },
   { k: 'end', text: '튜토리얼 끝! 이제 진짜 판에서 실력을 보여 주세요.' },

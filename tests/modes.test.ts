@@ -89,8 +89,8 @@ describe('team modes', () => {
       s.players.forEach((p) => expect(p.side).toBe(sideOf(mode, p.seat)));
     }
     expect(game('trio').players.map((p) => p.side)).toEqual([0, 1, 0, 1, 0, 1]);
-    // 6명: 자리 번호만큼 앞에서 출발
-    expect(game('trio').players.map((p) => p.trail.length - 1)).toEqual([0, 1, 2, 3, 4, 5]);
+    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 1칸 더
+    expect(game('trio').players.map((p) => p.trail.length - 1)).toEqual([0, 2, 2, 4, 4, 6]);
   });
 
   it('never fights an ally: passing or landing on an ally just goes on', () => {

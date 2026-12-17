@@ -259,11 +259,20 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
     players, outs: [], winner: null, ranking: null,
   };
   for (const p of players) {
-    // 늦게 굴리는 자리 보정: 자리 번호만큼 앞에서 출발(둥근 판은 맞은편에서 출발하니 보정하지 않는다)
-    if (!b.ring) for (let i = 0; i < HEAD_START[p.seat]; i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
+    // 늦게 굴리는 자리 보정(headStart)
+    for (let i = 0; i < headStart(s, p.seat); i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
     for (let i = 0; i < HAND_START; i++) p.hand.push(nextCard(s, p));
   }
   return s;
+}
+
+/**
+ * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정): 자리 번호만큼, 팀전은 나중에 굴리는 파랑 편이 1칸 더
+ * (밸런스 측정, 2026-12-17: 파랑 +1칸이면 빨강 편 승률 평균 52.2% → 51.4%, +2칸이면 49%로 넘침). 둥근 판은 맞은편에서 출발하니 0
+ */
+export function headStart(s: { board: string; mode?: ModeId }, seat: number): number {
+  if (BOARDS[s.board].ring) return 0;
+  return HEAD_START[seat] + (isTeamMode(s) && sideOf(s.mode ?? 'solo', seat) === 1 ? 1 : 0);
 }
 
 /** 이 판의 마지막 라운드 */
@@ -924,7 +933,7 @@ function applyPick(p: PlayerState, pick: Pick | null): { mods: Mods; info: Battl
   p.gauge -= cost;
   switch (char) {
     case 'dao': mods.dice += 2; break;
-    case 'dizni': mods.flat += 5; break;
+    case 'dizni': mods.flat += 7; break;
     case 'marid': mods.reroll = true; break;
     case 'kephi': mods.guard = true; break;
     case 'ethi': mods.snipe = true; break;
@@ -992,7 +1001,8 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
   const [W, L, wm, lm] = winner === 'a' ? [A, B, pa.mods, pb.mods] : [B, A, pb.mods, pa.mods];
   const diff = Math.abs(tA - tB);
   const blocked: BattleSide['blocked'] = lm.guard ? 'guard' : lm.shield ? 'shield' : null;
-  const damage = blocked ? 0 : teamPower(W) + (wm.loot ? 4 : 0);
+  // 피해: 이긴 팀 공격력 + 차이의 절반(크게 이길수록 더 아프다, 2026-12-17 밸런스)
+  const damage = blocked ? 0 : teamPower(W) + Math.floor(diff / 2) + (wm.loot ? 4 : 0);
   const push = lm.guard ? 0 : Math.min(diff, MAX_PUSH);
   L.hp = Math.max(0, L.hp - damage);
 

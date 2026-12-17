@@ -61,26 +61,26 @@ export const CHARACTERS: Record<CharId, CharDef> = {
   },
   bazzi: {
     id: 'bazzi', name: '배찌', rarity: 'common', hp: 8, power: 8, atk: 3, def: 1, wit: 2, el: 'wind',
-    skill: { name: '날쌘 발', desc: '이번 이동 주사위 1개 더', cost: 40, when: 'turn' },
+    skill: { name: '날쌘 발', desc: '이번 이동 주사위 1개 더', cost: 50, when: 'turn' },
     bio: '발이 무척 빠르다',
   },
   dizni: {
-    id: 'dizni', name: '디지니', rarity: 'common', hp: 10, power: 11, atk: 3, def: 2, wit: 1, el: 'earth',
-    skill: { name: '괴력', desc: '이번 전투 최종 값 +5', cost: 60, when: 'battle' },
+    id: 'dizni', name: '디지니', rarity: 'common', hp: 11, power: 11, atk: 3, def: 2, wit: 1, el: 'earth',
+    skill: { name: '괴력', desc: '이번 전투 최종 값 +7', cost: 50, when: 'battle' },
     bio: '가끔 엄청난 괴력을 보인다',
   },
   marid: {
-    id: 'marid', name: '마리드', rarity: 'common', hp: 10, power: 6, atk: 1, def: 3, wit: 3, el: 'water',
+    id: 'marid', name: '마리드', rarity: 'common', hp: 10, power: 6, atk: 1, def: 3, wit: 4, el: 'water',
     skill: { name: '응원', desc: '이번 전투 주사위를 두 번 굴려 높은 쪽을 쓴다', cost: 40, when: 'battle' },
     bio: '친구의 힘을 믿고 일을 맡긴다',
   },
   uni: {
-    id: 'uni', name: '우니', rarity: 'rare', hp: 9, power: 7, atk: 2, def: 2, wit: 4, el: 'fire',
+    id: 'uni', name: '우니', rarity: 'rare', hp: 10, power: 7, atk: 2, def: 2, wit: 4, el: 'fire',
     skill: { name: '반짝 회복', desc: '팀 체력 10 회복', cost: 50, when: 'turn' },
     bio: '귀여운 외모로 인기를 독차지한다',
   },
   kephi: {
-    id: 'kephi', name: '케피', rarity: 'rare', hp: 12, power: 6, atk: 1, def: 4, wit: 1, el: 'earth',
+    id: 'kephi', name: '케피', rarity: 'rare', hp: 13, power: 6, atk: 1, def: 3, wit: 1, el: 'earth',
     skill: { name: '철벽', desc: '이번 전투에서 져도 피해와 밀려남이 없다', cost: 50, when: 'battle' },
     bio: '겁이 많지만 우직하다',
   },
@@ -91,12 +91,12 @@ export const CHARACTERS: Record<CharId, CharDef> = {
   },
   mos: {
     id: 'mos', name: '모스', rarity: 'rare', hp: 9, power: 10, atk: 3, def: 2, wit: 2, el: 'wind',
-    skill: { name: '로켓 신발', desc: '이번 이동 +4칸', cost: 60, when: 'turn' },
+    skill: { name: '로켓 신발', desc: '이번 이동 +4칸', cost: 50, when: 'turn' },
     bio: '기발한 생각으로 늘 무언가를 만든다',
   },
   ethi: {
     id: 'ethi', name: '에띠', rarity: 'legend', hp: 10, power: 11, atk: 4, def: 2, wit: 2, el: 'fire',
-    skill: { name: '물줄기 저격', desc: '이번 전투에서 상대 주사위 중 높은 2개를 1로', cost: 70, when: 'battle' },
+    skill: { name: '물줄기 저격', desc: '이번 전투에서 상대 주사위 중 높은 2개를 1로', cost: 60, when: 'battle' },
     bio: '붐힐마을 최고의 물폭탄 기술자',
   },
   lodumani: {
@@ -110,20 +110,26 @@ export const MAX_LEVEL = 10;
 
 export interface CharStats { hp: number; power: number; atk: number; def: number; wit: number }
 
-/** 레벨 반영 능력치: 레벨마다 체력 +1, 4·7·10레벨 공격력 +1, 5·9레벨 작전 +1. 주사위 수는 그대로 */
+/**
+ * 레벨 반영 능력치: 레벨마다 체력 +1, 5·10레벨 공격력 +1, 9레벨 작전 +1. 주사위 수는 그대로.
+ * (2026-12-17 밸런스: 전투 피해가 커진 만큼 높은 레벨이 너무 유리해지지 않게 줄임. Lv.10 팀이 Lv.1 세 팀과 겨루면 1등 약 36%)
+ */
+/** 공격력·작전이 1씩 오르는 레벨 */
+const POWER_LEVELS = [5, 10];
+const WIT_LEVELS = [9];
 export function charStats(id: CharId, level: number): CharStats {
   const d = CHARACTERS[id];
   const lv = Math.max(1, Math.min(MAX_LEVEL, Math.floor(level)));
-  const power = d.power + [4, 7, 10].filter((l) => lv >= l).length;
-  const wit = d.wit + [5, 9].filter((l) => lv >= l).length;
+  const power = d.power + POWER_LEVELS.filter((l) => lv >= l).length;
+  const wit = d.wit + WIT_LEVELS.filter((l) => lv >= l).length;
   return { hp: d.hp + (lv - 1), power, atk: d.atk, def: d.def, wit };
 }
 
 /** 레벨업으로 오르는 것(화면 표시용) */
 export function levelGain(next: number): string {
   const bits = ['체력 +1'];
-  if ([4, 7, 10].includes(next)) bits.push('공격력 +1');
-  if ([5, 9].includes(next)) bits.push('작전 +1');
+  if (POWER_LEVELS.includes(next)) bits.push('공격력 +1');
+  if (WIT_LEVELS.includes(next)) bits.push('작전 +1');
   return bits.join(', ');
 }
 

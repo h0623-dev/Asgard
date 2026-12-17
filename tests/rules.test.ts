@@ -105,9 +105,9 @@ describe('characters', () => {
       expect(c.skill.cost).toBeGreaterThan(0);
       const s1 = charStats(id, 1);
       const s10 = charStats(id, 10);
-      expect(s10.hp).toBe(s1.hp + 9);
-      expect(s10.power).toBe(s1.power + 3);
-      expect(s10.wit).toBe(s1.wit + 2);
+      expect(s10.hp).toBe(s1.hp + 9); // 레벨마다 +1
+      expect(s10.power).toBe(s1.power + 2); // 5·10레벨
+      expect(s10.wit).toBe(s1.wit + 1); // 9레벨
       expect(s10.atk).toBe(s1.atk);
     }
   });
@@ -255,7 +255,7 @@ describe('battle', () => {
     return ok(act(s, 0, { t: 'roll' }));
   }
 
-  it('lets both sides pick, hides picks, and resolves with damage = winner power and push = diff', () => {
+  it('lets both sides pick, hides picks, and resolves with damage = winner power + half the gap and push = gap', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const s = two();
       hand(s, 0, ['potion']);
@@ -273,7 +273,7 @@ describe('battle', () => {
       const b = find(ev2, 'battle')!;
       const [W, L] = b.winner === 'a' ? [b.a, b.b] : [b.b, b.a];
       const wp = teamPower(s.players[W.seat]);
-      expect(L.damage).toBe(wp);
+      expect(L.damage).toBe(wp + Math.floor(Math.abs(b.a.total - b.b.total) / 2));
       if (L.hpAfter > 0) expect(L.push).toBe(Math.min(Math.abs(b.a.total - b.b.total), MAX_PUSH));
       expect(b.a.dice).toHaveLength(battleBase(s, 0, 'atk').dice + 1);
       expect(b.b.dice).toHaveLength(battleBase(s, 1, 'def').dice);
@@ -327,15 +327,15 @@ describe('battle', () => {
     const s = two();
     hand(s, 0, []);
     hand(s, 1, ['potion']);
-    s.players[0].gauge = 100; // 디지니(공격 자리) 괴력 60
+    s.players[0].gauge = 100; // 디지니(공격 자리) 괴력 50
     meet(s);
     expect(pickBlockReason(s, 0, { k: 'skill', idx: 2 })).toBeTruthy(); // 배찌는 내 차례 기술
     ok(act(s, 1, { t: 'battle', pick: { k: 'none' } }));
     const ev = ok(act(s, 0, { t: 'battle', pick: { k: 'skill', idx: 0 } }));
     const b = find(ev, 'battle')!;
-    expect(b.a.bonus).toBe(5);
-    expect(b.a.pick).toMatchObject({ skill: 'dizni', cost: 60 });
-    expect(s.players[0].gauge).toBe(40);
+    expect(b.a.bonus).toBe(7);
+    expect(b.a.pick).toMatchObject({ skill: 'dizni', cost: 50 });
+    expect(s.players[0].gauge).toBe(50);
   });
   it('skips the prep wait when a side has nothing to use', () => {
     const s = two();
@@ -536,7 +536,7 @@ describe('cards and skills', () => {
   it('turn skills need gauge; bazzi adds a move die', () => {
     const s = two();
     expect(skillBlockReason(s, 0, 2)).toBeTruthy(); // 게이지 0
-    s.players[0].gauge = 40;
+    s.players[0].gauge = 50; // 배찌 날쌘 발 50
     place(s, 1, board.start);
     ok(act(s, 0, { t: 'skill', idx: 2 }));
     expect(s.players[0].gauge).toBe(0);

@@ -20,7 +20,7 @@ import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { Coach, type CoachLink } from './coach.ts';
 import {
-  HEAD_START, battleBase, flagCount, isTeamMode, isVersus, itemBlockReason, pickBlockReason, roundsOf, skillBlockReason, startOf, teamPower, waitingSeats,
+  battleBase, flagCount, isTeamMode, isVersus, itemBlockReason, pickBlockReason, roundsOf, skillBlockReason, startOf, teamPower, waitingSeats, headStart,
   type GameEvent, type GameView, type Pick, type PlayerView,
 } from '../shared/rules.ts';
 import { el, setText } from './dom.ts';
@@ -602,7 +602,7 @@ export class MatchView {
     const f = this.final;
     const foe = f.challenge!.foe;
     const fp = f.players[foe];
-    const go = el('button', { type: 'button', class: 'btn primary' }, '덤비기', el('small', {}, `이기면 상대 체력 -${teamPower(f.players[this.seat])}`));
+    const go = el('button', { type: 'button', class: 'btn primary' }, '덤비기', el('small', {}, `이기면 상대 체력 -${teamPower(f.players[this.seat])} 이상`));
     go.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: true } }));
     const pass = el('button', { type: 'button', class: 'btn' }, '지나가기', el('small', {}, `남은 ${f.move?.steps ?? ''}칸 계속`));
     pass.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: false } }));
@@ -1217,9 +1217,9 @@ export class MatchView {
       setTimeout(() => { if (!this.destroyed) this.banner(`관전 · ${BOARDS[f.board].name} · ${MODES[f.mode].name}`, 2000); }, 400);
       return;
     }
-    // 아무도 움직이지 않은 첫 차례에만(골이 있는 판은 자리 번호만큼 앞에서 출발한다)
+    // 아무도 움직이지 않은 첫 차례에만(골이 있는 판은 자리마다 조금 앞에서 출발한다: headStart)
     const ring = !!BOARDS[f.board].ring;
-    if (f.round > 1 || f.turn !== 0 || f.players.some((p) => p.trail.length !== (ring ? 1 : HEAD_START[p.seat] + 1) || (ring && p.tile !== startOf(f, p.seat)))) return;
+    if (f.round > 1 || f.turn !== 0 || f.players.some((p) => p.trail.length !== headStart(f, p.seat) + 1 || (ring && p.tile !== startOf(f, p.seat)))) return;
     const mode = MODES[f.mode];
     const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';
     setTimeout(() => { if (!this.destroyed) this.banner(`${BOARDS[f.board].name} · ${mode.name}${side}`, 2000, 'word_start'); }, 400);
