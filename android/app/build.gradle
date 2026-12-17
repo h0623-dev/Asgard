@@ -15,6 +15,12 @@ def localPropsFile = rootProject.file('local.properties')
 if (localPropsFile.exists()) localPropsFile.withInputStream { localProps.load(it) }
 def googleWebClientId = (System.getenv('GOOGLE_WEB_CLIENT_ID') ?: localProps.getProperty('google.webClientId', '')).trim()
 
+// 스토어 업로드 키(docs/03 '앱 빌드'). android/local.properties(git 제외)의 upload.storeFile·upload.storePassword·
+// upload.keyAlias·upload.keyPassword 나 같은 이름의 환경 변수(UPLOAD_STORE_FILE 등)에서 읽는다. 없으면 release 는 서명 없이 빌드된다.
+// 키 파일과 비밀번호는 저장소에 올리지 않는다. 앱 서명 키는 Google 이 갖고(Play 앱 서명), 이 키는 올릴 때만 쓴다.
+def uploadProp = { String key, String env -> (System.getenv(env) ?: localProps.getProperty(key, '')).trim() }
+def uploadStoreFile = uploadProp('upload.storeFile', 'UPLOAD_STORE_FILE')
+
 android {
     namespace = "com.steey.dice"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -43,8 +49,19 @@ android {
         debug.res.srcDir 'src/art/res'
         release.res.srcDir 'src/art/res'
     }
+    signingConfigs {
+        if (uploadStoreFile) {
+            upload {
+                storeFile file(uploadStoreFile)
+                storePassword uploadProp('upload.storePassword', 'UPLOAD_STORE_PASSWORD')
+                keyAlias uploadProp('upload.keyAlias', 'UPLOAD_KEY_ALIAS')
+                keyPassword uploadProp('upload.keyPassword', 'UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (uploadStoreFile) signingConfig signingConfigs.upload
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
