@@ -23,8 +23,11 @@ import {
 import { randomInt } from './rng.ts';
 
 export const MAX_ROUNDS = 30;
-/** 자리별 출발 칸(늦게 굴리는 자리 보정): 자리 번호만큼 앞에서 출발 */
-export const HEAD_START = [0, 1, 2, 3, 4, 5];
+/**
+ * 개인전 자리별 출발 칸(늦게 굴리는 자리 보정). 봇끼리 재어 고른 값(2026-12-17): 예전 [0,1,2,3] 은 1번 24%·3번 26.4% 로
+ * 쏠렸고, 3번 자리를 한 칸 물린 지금 표는 1~4번 1등 24.5~25.5%(3명 판 33~34%, 2명 판 49~51%). 팀전은 headStart
+ */
+export const HEAD_START = [0, 1, 1, 3];
 /** 이동한 칸마다 차는 기술 게이지(%) */
 export const GAUGE_PER_STEP = 4;
 export const GAUGE_TILE = 25;
@@ -267,12 +270,15 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
 }
 
 /**
- * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정): 자리 번호만큼, 팀전은 나중에 굴리는 파랑 편이 1칸 더
- * (밸런스 측정, 2026-12-17: 파랑 +1칸이면 빨강 편 승률 평균 52.2% → 51.4%, +2칸이면 49%로 넘침). 둥근 판은 맞은편에서 출발하니 0
+ * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정). 개인전은 HEAD_START, 팀전은 자리 번호만큼에 나중에 굴리는
+ * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 봇끼리 재어(2026-12-17) 빨강 편 승률이 모든 판에서
+ * 48.6~51.2% 가 되게 맞췄다(해적선·팩토리·베거이 사막은 +1칸이면 52%대라 +2칸). 둥근 판은 맞은편에서 출발하니 0
  */
 export function headStart(s: { board: string; mode?: ModeId }, seat: number): number {
-  if (BOARDS[s.board].ring) return 0;
-  return HEAD_START[seat] + (isTeamMode(s) && sideOf(s.mode ?? 'solo', seat) === 1 ? 1 : 0);
+  const b = BOARDS[s.board];
+  if (b.ring) return 0;
+  if (!isTeamMode(s)) return HEAD_START[seat];
+  return seat + (sideOf(s.mode ?? 'solo', seat) === 1 ? b.blueHead ?? 1 : 0);
 }
 
 /** 이 판의 마지막 라운드 */

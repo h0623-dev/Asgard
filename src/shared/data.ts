@@ -238,6 +238,8 @@ export interface Board {
   ring?: boolean;
   starts?: number[];
   dirs?: number[];
+  /** 팀전에서 나중에 굴리는 파랑 편이 더 앞에서 출발하는 칸 수(판마다 봇끼리 재어 맞춘 값, 없으면 1). rules.ts headStart */
+  blueHead?: number;
   /** 칸별 출발점에서 그 칸까지의 길(출발점 포함). 순간이동한 뒤 '지나온 길'로 쓴다 */
   route: number[][];
 }
@@ -269,6 +271,8 @@ interface BoardDef {
   /** 본길 번호별 발판(나머지는 평범한 길) */
   special: Record<number, Spec>;
   branches: BranchDef[];
+  /** Board.blueHead */
+  blueHead?: number;
 }
 
 /** 갈림길 고리: 본길은 '앞으로 3칸 → 위로 2칸', 다른 길은 '위로 2칸 → 앞으로 2칸'(길이가 같다) */
@@ -332,7 +336,7 @@ function buildBoard(d: BoardDef): Board {
       if (!route[n].length) { route[n] = [...route[c], n]; q2.push(n); }
     }
   }
-  return { id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start, goal, dist, route };
+  return { id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start, goal, dist, route, ...(d.blueHead ? { blueHead: d.blueHead } : {}) };
 }
 
 /**
@@ -413,6 +417,8 @@ const PIRATE: BoardDef = {
     51: 'lucky', 53: 'item', 54: ['boost', { n: 3 }], 56: 'item', 57: 'unlucky', 59: ['warp', { label: 'B' }], 60: 'item',
     61: 'jail', 63: 'gauge', 64: 'item', 65: 'fate', 66: 'joker', 67: 'arena', 68: 'item',
   },
+  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
+  blueHead: 2,
   branches: [
     // 널다리 지름길: 6칸 빠르지만 심술·감옥·먹구름
     { fork: 30, merge: 40, moves: 'RRR', cells: ['curse', 'jail', 'unlucky'] },
@@ -436,6 +442,8 @@ const FACTORY: BoardDef = {
     50: 'item', 52: ['weather', { el: 'wind' }], 53: ['warp', { label: 'B' }], 55: 'item', 56: 'jail', 58: 'lucky', 59: 'item',
     61: 'fate', 62: 'arena', 63: 'item', 64: 'unlucky', 65: ['warp', { label: 'B' }], 66: 'item',
   },
+  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
+  blueHead: 2,
   branches: [
     { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'item', 'joker'] },
   ],
@@ -457,6 +465,8 @@ const DESERT: BoardDef = {
     47: 'arena', 49: 'joker', 50: 'item', 52: 'lucky', 53: 'bless', 55: 'item', 56: ['warp', { label: 'B' }], 57: 'unlucky',
     58: ['weather', { el: 'wind' }], 59: 'item', 60: 'jail', 62: 'arena',
   },
+  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
+  blueHead: 2,
   branches: [],
 };
 

@@ -89,8 +89,13 @@ describe('team modes', () => {
       s.players.forEach((p) => expect(p.side).toBe(sideOf(mode, p.seat)));
     }
     expect(game('trio').players.map((p) => p.side)).toEqual([0, 1, 0, 1, 0, 1]);
-    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 1칸 더
+    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 판마다 정한 칸만큼 더(붐힐마을 1칸)
     expect(game('trio').players.map((p) => p.trail.length - 1)).toEqual([0, 2, 2, 4, 4, 6]);
+    // 해적선·팩토리·베거이 사막은 빨강 편이 앞서 파랑 편이 2칸 더(Board.blueHead)
+    for (const id of ['pirate', 'factory', 'desert']) {
+      expect(BOARDS[id].blueHead).toBe(2);
+      expect(game('trio', id).players.map((p) => p.trail.length - 1)).toEqual([0, 3, 2, 5, 4, 7]);
+    }
   });
 
   it('never fights an ally: passing or landing on an ally just goes on', () => {

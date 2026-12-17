@@ -121,6 +121,8 @@ describe('game setup', () => {
       expect(p.hp).toBe(p.maxHp);
       expect(p.hand).toHaveLength(HAND_START);
     });
+    // 개인전 표는 봇끼리 재어 고른 값(3번 자리가 2칸이면 앞서서 1칸으로)
+    expect(s.players.map((p) => p.trail.length - 1)).toEqual([0, 1, 1, 3]);
     expect(waitingSeats(s)).toEqual([0]);
   });
   it('is deterministic for the same seed', () => {
