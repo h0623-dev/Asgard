@@ -38,7 +38,7 @@ import {
 } from '../src/shared/report.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
-  BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
+  BATTLE_SECONDS, CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, QUICK_PICK_MS, TURN_SECONDS, animMs, quickBattle,
   RANKING_MAX, WATCH_MAX,
   type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
@@ -397,6 +397,7 @@ export class GameServer {
       case 'tutorialDone': if (!s.profile.tutorial) this.applyProfile(s, completeTutorial(s.profile)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
+      case 'quickNow': if (s.queued) this.flushQueue(s.queued); return;
       case 'practice':
         if (this.busy(s)) return;
         this.startMatch([{ s }], 'practice', modeOf(msg.mode), boardPick(msg.board) ?? 'random');
@@ -989,7 +990,10 @@ export class GameServer {
       m.deadlineAt = Date.now() + wait + (key ? this.battleMs : this.turnMs);
       m.deadlineKey = key;
     }
-    const botAt = bots.length ? Date.now() + (online ? wait + this.botThinkMs * this.animScale : 0) : Infinity;
+    // AI 끼리 싸우는 전투 준비는 생각할 틈 없이 바로 고른다(짧은 전투)
+    const quick = !!st.battle && st.phase === 'battle' && quickBattle(m.seats.map((r) => r.bot), st.battle.a, st.battle.b);
+    const think = quick ? Math.min(QUICK_PICK_MS, this.botThinkMs) : this.botThinkMs;
+    const botAt = bots.length ? Date.now() + (online ? wait + think * this.animScale : 0) : Infinity;
     const at = Math.min(botAt, humans.length ? m.deadlineAt : Infinity);
     if (at === Infinity) return;
     m.timer = setTimeout(() => this.tick(m), Math.max(0, at - Date.now()));
@@ -1031,7 +1035,7 @@ export class GameServer {
       this.sendEvents(m, r.events);
       this.finish(m);
     } else {
-      this.schedule(m, animMs(r.events));
+      this.schedule(m, animMs(r.events, m.seats.map((x) => x.bot)));
       this.sendEvents(m, r.events);
     }
     return null;

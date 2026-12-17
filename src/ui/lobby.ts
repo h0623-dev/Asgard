@@ -428,9 +428,12 @@ export class Lobby {
     if (st.queue) {
       const cancel = el('button', { type: 'button', class: 'btn' }, '취소');
       cancel.addEventListener('click', () => this.host.send({ t: 'cancel' }));
+      // 더 기다리지 않고 빈자리를 AI 로 채워 바로 시작
+      const now = el('button', { type: 'button', class: 'btn primary' }, '바로 시작');
+      now.addEventListener('click', () => { now.disabled = true; this.host.send({ t: 'quickNow' }); });
       dock.append(el('div', { class: 'dock-queue' }, el('div', { class: 'spinner' }),
         el('div', { class: 'grow' }, el('b', { class: 'disp' }, `${MODES[st.queue.mode].name} 상대 찾는 중 ${st.queue.waiting}/${st.queue.need}`),
-          el('small', { class: 'queue-left' }, this.queueText())), cancel));
+          el('small', { class: 'queue-left' }, this.queueText())), now, cancel));
       return dock;
     }
     const quick = el('button', { type: 'button', class: 'btn primary big' }, '랭크전 시작', el('small', {}, `${mode.name} · ${mode.seats}명`));

@@ -74,6 +74,8 @@ export type ClientMsg =
   /** 빠른 대전: 판 방식마다 따로 줄을 선다. 판은 무작위 */
   | { t: 'quick'; mode?: ModeId }
   | { t: 'cancel' }
+  /** 줄 서는 중: 더 기다리지 않고 빈자리를 AI 로 채워 바로 시작(같은 줄의 사람들도 함께 시작) */
+  | { t: 'quickNow' }
   | { t: 'practice'; mode?: ModeId; board?: BoardPick }
   | { t: 'createRoom'; mode?: ModeId }
   | { t: 'joinRoom'; code: string }
@@ -185,14 +187,28 @@ export type ServerMsg =
 export const TURN_SECONDS = 15;
 /** 전투 준비(카드·기술 고르기) 제한 시간(초) */
 export const BATTLE_SECONDS = 8;
-/** 빠른 대전: 사람을 기다리는 최대 시간(초). 지나면 빈자리를 봇으로 채운다 */
-export const QUEUE_SECONDS = 12;
+/** 빠른 대전: 사람을 기다리는 최대 시간(초). 지나면 빈자리를 봇으로 채운다(기다리기 싫으면 '바로 시작') */
+export const QUEUE_SECONDS = 6;
+
+/**
+ * 두 팀이 모두 AI 인 전투: 전투 무대를 열지 않고 판 위에 결과만 짧게 보여 준다(사람이 기다리는 시간을 줄인다).
+ * bots[seat] = 그 자리가 AI 인지(SeatInfo.bot, 판 상태의 players[].bot 과 같다).
+ */
+export function quickBattle(bots: readonly boolean[], a: number, b: number): boolean {
+  return !!bots[a] && !!bots[b];
+}
+/** 짧은 전투를 보여 주는 시간(ms): 맞붙음, 결과 */
+export const QUICK_CLASH_MS = 500;
+export const QUICK_BATTLE_MS = 2000;
+/** 짧은 전투에서 AI 가 카드·기술을 고르는 데 쓰는 시간(ms) */
+export const QUICK_PICK_MS = 150;
 
 /**
  * 이벤트를 화면에 보여 주는 데 걸리는 대략의 시간(ms).
  * 서버는 이만큼 기다린 뒤 봇을 움직이고 제한 시간을 센다 → 사람이 애니메이션을 다 본 뒤에 차례가 온다.
+ * bots: 자리마다 AI 인지. AI 끼리 싸우면 전투 시간을 짧게 잡는다(quickBattle).
  */
-export function animMs(events: GameEvent[]): number {
+export function animMs(events: GameEvent[], bots: readonly boolean[] = []): number {
   let ms = 0;
   for (const e of events) {
     switch (e.e) {
@@ -200,8 +216,8 @@ export function animMs(events: GameEvent[]): number {
       case 'move': ms += 180 * e.path.length; break;
       case 'push': ms += 150 * e.path.length + 300; break;
       case 'jump': ms += 900; break;
-      case 'clash': ms += 1400; break;
-      case 'battle': ms += 6000; break;
+      case 'clash': ms += quickBattle(bots, e.a, e.b) ? QUICK_CLASH_MS : 1400; break;
+      case 'battle': ms += quickBattle(bots, e.a.seat, e.b.seat) ? QUICK_BATTLE_MS : 6000; break;
       case 'out': ms += 1300; break;
       case 'fate': case 'escape': ms += 1300; break;
       case 'jail': case 'trap': case 'item': case 'joker': ms += 700; break;

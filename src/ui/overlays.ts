@@ -206,3 +206,28 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
   await wait(ms * 0.3);
   await fadeOut(box, ms * 0.06);
 }
+
+/**
+ * AI 끼리 싸운 전투(protocol.ts quickBattle): 전투 무대 없이 판 위쪽에 작은 결과 창만 잠깐.
+ * 두 팀 이름과 최종 값, 진 쪽 피해·밀림. ms = QUICK_BATTLE_MS
+ */
+export async function showQuickBattle(host: HTMLElement, e: Extract<GameEvent, { e: 'battle' }>, seats: SeatInfo[], tint: number[], ms: number): Promise<void> {
+  const W = e.winner === 'a' ? e.a : e.b;
+  const L = e.winner === 'a' ? e.b : e.a;
+  const name = (s: BattleSide) => seats[s.seat]?.name ?? '?';
+  const side = (s: BattleSide) => el('div', { class: `qb-side${s === W ? ' win' : ''}`, style: `--c:${SEAT_CSS[tint[s.seat]]}` },
+    portrait(s.char, 30, '', tint[s.seat]),
+    el('div', { class: 'qb-name' }, name(s)),
+    el('b', { class: 'qb-total' }, String(s.total)));
+  const lose = L.blocked === 'guard' ? '철벽! 피해 없음'
+    : L.blocked === 'shield' ? `방패! 피해 없음${L.push ? ` · ${L.push}칸 밀림` : ''}`
+      : `${name(L)} -${L.damage}${L.hpAfter <= 0 ? ' · 탈락!' : L.push ? ` · ${L.push}칸 밀림` : ''}`;
+  const box = el('div', { class: 'dice-pop quick-pop', style: '--c:#ffe14d' },
+    el('div', { class: 'dice-who' }, '결투!'),
+    el('div', { class: 'qb-row' }, side(e.a), el('div', { class: 'qb-vs' }, 'VS'), side(e.b)),
+    el('div', { class: 'qb-res' }, `${name(W)} 승리 · ${lose}`));
+  host.append(box);
+  sfx(L.blocked ? 'clash' : 'hit');
+  await wait(ms * 0.9);
+  await fadeOut(box, ms * 0.1);
+}

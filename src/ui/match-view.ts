@@ -14,7 +14,7 @@ import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
 import { tierOf } from '../shared/ranking.ts';
-import { BATTLE_SECONDS, EMOTES, TURN_SECONDS, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { BATTLE_SECONDS, EMOTES, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import type { FriendRel } from '../shared/friends.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
@@ -28,7 +28,7 @@ import { showModal, toast, type ModalAction } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
-import { showBattle, showClash, showJudge, showMoveDice } from './overlays.ts';
+import { showBattle, showClash, showJudge, showMoveDice, showQuickBattle } from './overlays.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
@@ -109,6 +109,8 @@ export class MatchView {
   private fx!: HTMLElement;
   private logEl!: HTMLElement;
   private bannerEl!: HTMLElement;
+  /** 나에게 일어난 일(갇힘·쉼·밀려남·카드 잃음 등)을 크게 알리는 창 */
+  private alertEl!: HTMLElement;
   private netEl!: HTMLElement;
   private hand!: HTMLElement;
   private skills!: HTMLElement;
@@ -378,6 +380,7 @@ export class MatchView {
     this.fx = el('div', { class: 'm-fx' });
     this.logEl = el('div', { class: 'm-log' });
     this.bannerEl = el('div', { class: 'm-banner' });
+    this.alertEl = el('div', { class: 'm-alert' });
     this.netEl = el('div', { class: 'm-net' }, '연결이 끊겼습니다 · 다시 연결하는 중… (그동안 AI가 대신 둡니다)');
     this.netEl.hidden = true;
     // 전체 지도 보기 ↔ 말 따라가기
@@ -389,7 +392,7 @@ export class MatchView {
       mapBtn.textContent = on ? '가까이 보기' : '전체 지도';
       mapBtn.classList.toggle('on', on);
     });
-    const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, mapBtn, this.netEl);
+    const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, this.alertEl, mapBtn, this.netEl);
     if (chatOn) fieldWrap.append(this.buildChat());
     this.fieldWrap = fieldWrap;
 
@@ -789,6 +792,13 @@ export class MatchView {
 
   private name(seat: number): string { return this.seats[seat]?.name ?? '?'; }
 
+  /** AI 끼리 싸우는 전투: 전투 무대 없이 판 위에 결과만 짧게(서버도 그만큼만 기다린다 — protocol.ts quickBattle) */
+  private quick(a: number, b: number): boolean {
+    const bots: boolean[] = [];
+    for (const s of this.seats) bots[s.seat] = s.bot;
+    return quickBattle(bots, a, b);
+  }
+
   /** 자리 정보 한 줄: 골이 있는 판은 남은 칸, 둥근 판(1:1 대결)은 차지한 깃발 */
   private placeInfo(p: PlayerView, ring: boolean | undefined, v: GameView = this.view): string {
     if (p.finished) return '골인!';
@@ -833,6 +843,19 @@ export class MatchView {
     this.bannerEl.style.animationDuration = `${ms}ms`;
   }
 
+  /**
+   * 나에게 일어난 중요한 일을 판 위쪽에 크게 알린다(위쪽 한 줄 알림은 놓치기 쉽다).
+   * 기다리지 않는다: 다음 연출과 함께 1.8초 동안 보였다 사라진다. 관전 중에는 띄우지 않는다
+   */
+  private alertMe(seat: number, title: string, sub: string, tone: 'good' | 'bad'): void {
+    if (this.watching || seat !== this.seat) return;
+    this.alertEl.className = `m-alert ${tone}`;
+    this.alertEl.replaceChildren(el('b', {}, title), sub ? el('span', {}, sub) : '');
+    void this.alertEl.offsetWidth;
+    this.alertEl.classList.add('show');
+    navigator.vibrate?.(tone === 'bad' ? [40, 60, 40] : 30);
+  }
+
   private async play(e: GameEvent, speed: number): Promise<void> {
     const sc = this.scene!;
     const ms = (n: number) => n / speed;
@@ -842,6 +865,7 @@ export class MatchView {
         if (e.seat === this.seat) { this.banner('내 차례!'); sfx('turn'); navigator.vibrate?.(30); }
         break;
       case 'skip':
+        this.alertMe(e.seat, '이번 턴은 쉽니다', e.left ? `물풍선에 갇혀 있다 · 남은 ${e.left}턴` : '물풍선에 갇혀 있다', 'bad');
         sc.floatSeat(e.seat, '갇혀서 쉰다…', '#cfe6ff');
         this.log(`${this.name(e.seat)}: 물풍선에 갇혀 이번 턴은 쉽니다`);
         await wait(ms(600));
@@ -892,6 +916,8 @@ export class MatchView {
         break;
       }
       case 'jail':
+        if (e.needle) this.alertMe(e.seat, '바늘로 감옥 탈출!', '물풍선 감옥을 바로 빠져나왔다', 'good');
+        else this.alertMe(e.seat, '물풍선 감옥!', `${e.turns}턴 갇힌다 · 같은 수가 나오면 탈출`, 'bad');
         this.log(e.needle ? `${this.name(e.seat)}: 감옥! 바늘로 바로 빠져나왔다` : `${this.name(e.seat)}: 물풍선 감옥에 ${e.turns}턴 갇혔다`);
         await sc.trap(e.seat, e.needle, ms(700), '감옥!');
         break;
@@ -917,12 +943,18 @@ export class MatchView {
         break;
       }
       case 'trap':
+        if (e.needle) this.alertMe(e.seat, '바늘로 탈출!', `${this.name(e.owner)}의 물풍선을 터뜨렸다`, 'good');
+        else this.alertMe(e.seat, '물풍선에 갇혔다!', `${this.name(e.owner)}의 함정 · ${e.turns}턴 쉰다`, 'bad');
         sc.removeTrap(e.tile);
         this.log(e.needle ? `${this.name(e.seat)}: 바늘로 물풍선을 터뜨리고 빠져나왔다` : `${this.name(e.seat)}: ${this.name(e.owner)}의 물풍선에 갇혀 ${e.turns}턴 쉰다`);
         await sc.trap(e.seat, e.needle, ms(700));
         break;
       case 'clash':
         this.log(`${this.name(e.a)} → ${this.name(e.b)} 결투!${e.forced ? ' (결투장)' : ''}`);
+        if (this.quick(e.a, e.b)) {
+          await sc.clash(e.a, e.b, e.tile, ms(QUICK_CLASH_MS - 50));
+          break;
+        }
         {
           const stage = this.stageOf();
           if (stage) {
@@ -934,12 +966,15 @@ export class MatchView {
         }
         break;
       case 'ready':
+        if (this.view.battle && this.quick(this.view.battle.a, this.view.battle.b)) break;
         this.stageOf()?.ready(e.seat);
         if (e.seat !== this.seat) sc.floatSeat(e.seat, '준비 완료', '#cfe6ff');
         break;
       case 'battle': {
         const stage = this.stageOf();
-        if (stage) {
+        if (this.quick(e.a.seat, e.b.seat)) {
+          await showQuickBattle(this.fx, e, this.seats, this.tint, ms(QUICK_BATTLE_MS - 100));
+        } else if (stage) {
           this.setStageOpen(true);
           const arena = BOARDS[this.view.board].tiles[e.tile]?.type === 'arena';
           await stage.fight(e, this.stageInfo(e.a.seat, e.b.seat, arena), ms(5900));
@@ -953,6 +988,7 @@ export class MatchView {
       }
       case 'steal': {
         const what = e.items.every((x) => x) ? e.items.map((x) => ITEMS[x!].name).join(', ') : `${e.items.length}장`;
+        this.alertMe(e.from, '카드를 빼앗겼다!', `${this.name(e.to)} → ${what}`, 'bad');
         sc.floatSeat(e.to, `약탈! (${what})`, '#ffd84a');
         sfx('card');
         this.log(`${this.name(e.to)} → ${this.name(e.from)}의 카드 ${what}을(를) 빼앗았다`);
@@ -1008,11 +1044,11 @@ export class MatchView {
     const who = this.name(e.seat);
     switch (e.kind) {
       case 'item': sc.floatSeat(e.seat, '선물 상자!', '#ffd84a'); break;
-      case 'bless': sfx('good'); sc.floatSeat(e.seat, '요정의 축복!', '#ffb3e6'); this.log(`${who}: 카드를 가득 채웠다`); break;
-      case 'curse': sfx('bad'); sc.floatSeat(e.seat, e.lost ? `카드 ${e.lost}장 잃음!` : '심술 칸(잃을 카드 없음)', '#c9a0ff'); this.log(`${who}: 심술 칸! 카드를 모두 잃었다`); break;
+      case 'bless': this.alertMe(e.seat, '요정의 축복!', '카드를 가득 채웠다', 'good'); sfx('good'); sc.floatSeat(e.seat, '요정의 축복!', '#ffb3e6'); this.log(`${who}: 카드를 가득 채웠다`); break;
+      case 'curse': if (e.lost) this.alertMe(e.seat, '심술 칸!', `카드 ${e.lost}장을 모두 잃었다`, 'bad'); sfx('bad'); sc.floatSeat(e.seat, e.lost ? `카드 ${e.lost}장 잃음!` : '심술 칸(잃을 카드 없음)', '#c9a0ff'); this.log(`${who}: 심술 칸! 카드를 모두 잃었다`); break;
       case 'gauge': sfx('star'); sc.floatSeat(e.seat, `기술 +${e.gauge ?? 0}%`, '#ffe14d'); break;
       case 'lucky': sfx('good'); sc.floatSeat(e.seat, '행운! 다음 주사위 4~6', '#ffe14d'); break;
-      case 'unlucky': sfx('bad'); sc.floatSeat(e.seat, '먹구름… 다음 주사위 1~3', '#c8d0e0'); break;
+      case 'unlucky': this.alertMe(e.seat, '먹구름…', '다음 주사위는 1~3만 나온다', 'bad'); sfx('bad'); sc.floatSeat(e.seat, '먹구름… 다음 주사위 1~3', '#c8d0e0'); break;
       case 'weather':
         if (e.weather) {
           sc.setWeather(e.weather);
@@ -1037,6 +1073,7 @@ export class MatchView {
         sc.floatSeat(e.seat, '신발! 주사위 +1개', '#7ff0ff');
         break;
       case 'turtle':
+        this.alertMe(e.target!, '거북 카드에 걸렸다!', `${who} · 다음 주사위는 1~3만 나온다`, 'bad');
         sc.floatSeat(e.target!, '거북… 다음 주사위 1~3', '#9dffcf');
         this.log(`${who}: 거북 → ${this.name(e.target!)}`);
         break;
@@ -1052,6 +1089,7 @@ export class MatchView {
         this.log(`${who}: 물풍선 함정을 놓았다`);
         break;
       case 'banana':
+        this.alertMe(e.target!, '바나나에 미끄러졌다!', `${who}의 바나나 · 뒤로 밀린다`, 'bad');
         this.log(`${who}: 바나나 → ${this.name(e.target!)}`);
         sc.floatSeat(e.seat, '바나나!', '#ffe14d');
         break;

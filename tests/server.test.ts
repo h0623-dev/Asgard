@@ -120,6 +120,28 @@ describe('game server', () => {
     a.close();
   }, 25000);
 
+  it('starts a rank match at once when the player stops waiting (quickNow)', async () => {
+    const slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 5, queueSeconds: 30 });
+    const h = createServer();
+    slow.attach(new WebSocketServer({ server: h, path: '/ws' }));
+    await new Promise<void>((r) => h.listen(0, r));
+    const prev = url;
+    url = `ws://127.0.0.1:${(h.address() as AddressInfo).port}/ws`;
+    const a = new Client();
+    await a.hello();
+    url = prev;
+    a.send({ t: 'quickNow' }); // 줄에 없으면 아무 일도 없다
+    a.send({ t: 'quick' });
+    const q = await a.wait('queue');
+    expect(q.seconds).toBeGreaterThan(20);
+    a.send({ t: 'quickNow' });
+    const start = await a.wait('start', () => true, 2000);
+    expect(start.seats.filter((x) => x.bot)).toHaveLength(3);
+    a.close();
+    slow.close();
+    h.close();
+  });
+
   it('lets a human roll on their own turn', async () => {
     const slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 5, queueSeconds: 1 });
     const h = createServer();

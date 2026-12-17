@@ -12,7 +12,7 @@
  * - 연출 Promise 는 시간이 지나면 반드시 끝난다(트윈이 끊기거나 장면이 닫혀도).
  */
 import Phaser from 'phaser';
-import { CHARACTERS, ITEMS, type CharId } from '../shared/data.ts';
+import { CHARACTERS, ITEMS, POSITIONS, type CharId } from '../shared/data.ts';
 import type { BattleSide, GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { FONT_STACK } from '../ui/font.ts';
@@ -29,11 +29,17 @@ const NAVY = 0x1b2238;
 const WHITE = 0xffffff;
 const roll6 = () => 1 + Math.floor(Math.random() * 6);
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-/** 설계 단위(400×600)의 주요 높이 */
-const FEET = 338;
-const PANEL = 376;
+/**
+ * 설계 단위(400×600)의 주요 높이.
+ * 주사위판(PANEL~592)은 주사위·합계·계산 줄·밀려남이 딱 들어갈 만큼만 잡고, 남는 높이는 무대(하늘·마을·캐릭터)에 준다.
+ */
+const HORIZON = 290;
+const FEET = 378;
+const PANEL = 424;
 const HERO = 1.75;
-const MATE = 1.12;
+/** 뒤에 선 두 팀원(싸우지 않는 공격·수비·작전 담당): 무대 뒤 바깥쪽에 작게 */
+const MATE = 0.8;
+const MATE_FEET = HORIZON + 24;
 
 type BattleEvent = Extract<GameEvent, { e: 'battle' }>;
 type DieStyle = 'plain' | 'star' | 'snipe';
@@ -224,7 +230,7 @@ export class BattleScene extends Phaser.Scene {
     if (this.prep) this.tweens.add({ targets: this.prep, alpha: 0, duration: 150 });
     if (this.sub) this.tweens.add({ targets: this.sub, alpha: 0, duration: 150 });
     for (const s of this.sides) this.markReady(s, false);
-    if (this.vs) this.tweens.add({ targets: this.vs, scale: 0.7, y: this.Y(218), duration: 250 });
+    if (this.vs) this.tweens.add({ targets: this.vs, scale: 0.7, y: this.Y(258), duration: 250 });
 
     // 1) 고른 카드·기술 공개
     this.reveal(A, e.a);
@@ -355,7 +361,7 @@ export class BattleScene extends Phaser.Scene {
     this.blocker = this.add.zone(0, 0, W, H).setOrigin(0).setInteractive();
     const root = this.add.container(0, 0);
     this.root = root;
-    const horizon = this.Y(250);
+    const horizon = this.Y(HORIZON);
     // 화면이 흔들릴 때 뒤의 판이 비치지 않게 가장자리를 넉넉히 칠한다
     const bleed = Math.ceil(0.03 * Math.max(W, H));
 
@@ -405,7 +411,7 @@ export class BattleScene extends Phaser.Scene {
 
     // VS 와 준비 표시
     // VS 뒤에서 천천히 도는 햇살
-    const rays = this.add.graphics({ x: W / 2, y: this.Y(196) });
+    const rays = this.add.graphics({ x: W / 2, y: this.Y(236) });
     const R = Math.max(W, H);
     for (let i = 0; i < 16; i++) {
       const a0 = (i / 16) * Math.PI * 2;
@@ -414,13 +420,13 @@ export class BattleScene extends Phaser.Scene {
     }
     root.addAt(rays, 1);
     this.tweens.add({ targets: rays, angle: 360, duration: 24000, repeat: -1 });
-    this.vs = this.label(W / 2, this.Y(196), 'VS', 62, '#ffe14d', '#c2410c').setShadow(0, 4 * u, '#1b2238', 0, true, true);
-    this.sub = this.label(W / 2, this.Y(246), info.forced ? '결투장! 피할 수 없다' : '결투!', 17, '#ffffff');
+    this.vs = this.label(W / 2, this.Y(236), 'VS', 62, '#ffe14d', '#c2410c').setShadow(0, 4 * u, '#1b2238', 0, true, true);
+    this.sub = this.label(W / 2, this.Y(286), info.forced ? '결투장! 피할 수 없다' : '결투!', 17, '#ffffff');
     root.add([this.vs, this.sub]);
     const dots = this.label(0, 0, '카드·기술 고르는 중…', 13, '#ffffff');
     const bg = this.add.graphics();
     bg.fillStyle(NAVY, 0.72).fillRoundedRect(-dots.width / 2 - 12 * u, -14 * u, dots.width + 24 * u, 28 * u, 14 * u);
-    this.prep = this.add.container(W / 2, this.Y(282), [bg, dots]);
+    this.prep = this.add.container(W / 2, this.Y(322), [bg, dots]);
     root.add(this.prep);
     this.tweens.add({ targets: dots, alpha: 0.45, duration: 600, yoyo: true, repeat: -1 });
     info.ready?.forEach((r, i) => { if (r) this.markReady(this.sides[i], true, false); });
@@ -495,14 +501,15 @@ export class BattleScene extends Phaser.Scene {
       s.play(`${look}:idle_${face}`);
       return s;
     };
-    // 뒤에 선 두 팀원
+    // 싸우지 않는 두 팀원: 무대 뒤(마을 앞 잔디) 바깥쪽에 작게 세워 누가 한 팀인지 보이게 한다. 발밑에 맡은 자리(공격·수비·작전)
     const mates = mateChars.map((char, i) => {
-      const x = col - dir * (60 - i * 28) * u;
-      const y = this.Y(FEET - 46 + i * 16);
+      const x = col - dir * (78 - i * 36) * u;
+      const y = this.Y(MATE_FEET);
       // 발밑 그림자(원본 그림은 발바닥이 칸 바닥보다 조금 위라 그만큼 올린다)
-      group.add(this.add.ellipse(x, y - soleLift(this.kit!.characters[char]) * MATE * u + u, 34 * u, 9 * u, 0x14280f, 0.3));
+      group.add(this.add.ellipse(x, y - soleLift(this.kit!.characters[char]) * MATE * u + u, 28 * u, 7 * u, 0x14280f, 0.35));
       const s = sprite(char, x, y, MATE * u);
-      s.setTint(0xe8e8f0);
+      const pos = POSITIONS[f.team.indexOf(char)] ?? '';
+      if (pos) group.add(this.label(x, y + 7 * u, pos, 9, '#ffffff'));
       return { sprite: s, char };
     });
     for (const m of mates) group.add(m.sprite);
@@ -603,7 +610,7 @@ export class BattleScene extends Phaser.Scene {
     const t = this.label(0, 0, text, 15, color);
     const bg = this.add.graphics();
     bg.fillStyle(NAVY, 0.85).fillRoundedRect(-t.width / 2 - 12 * u, -16 * u, t.width + 24 * u, 32 * u, 16 * u);
-    this.note = this.add.container(this.W / 2, this.Y(286), [bg, t]);
+    this.note = this.add.container(this.W / 2, this.Y(326), [bg, t]);
     this.root!.add(this.note);
     this.note.setScale(0.6);
     this.tweens.add({ targets: this.note, scale: 1, duration: 220, ease: 'Back.easeOut' });
@@ -719,9 +726,9 @@ export class BattleScene extends Phaser.Scene {
     const rows = n > 4 ? 2 : 1;
     const per = Math.ceil(n / rows);
     const avail = this.colOff * 2 - 18 * u;
-    const size = Math.min((rows === 1 ? 46 : 42) * u, avail / per - 12 * u);
-    const gap = size + 10 * u;
-    const ys = rows === 1 ? [this.Y(PANEL + 42)] : [this.Y(PANEL + 28), this.Y(PANEL + 28) + gap];
+    const size = Math.min((rows === 1 ? 50 : 34) * u, avail / per - 12 * u);
+    const gap = size + 8 * u;
+    const ys = rows === 1 ? [this.Y(PANEL + 44)] : [this.Y(PANEL + 24), this.Y(PANEL + 24) + gap];
     s.dice = values.map((v, i) => {
       const r = rows === 1 ? 0 : Math.floor(i / per);
       const inRow = rows === 1 ? n : r === 0 ? per : n - per;
@@ -769,8 +776,8 @@ export class BattleScene extends Phaser.Scene {
 
   private showTotal(s: Side, bs: BattleSide, ms: number): void {
     const { u } = this;
-    const lastY = s.dice.length ? Math.max(...s.dice.map((d) => d.c.y)) + (s.dice[0]?.size ?? 40 * u) / 2 : this.Y(430);
-    const y = lastY + 30 * u;
+    const lastY = s.dice.length ? Math.max(...s.dice.map((d) => d.c.y)) + (s.dice[0]?.size ?? 40 * u) / 2 : this.Y(PANEL + 60);
+    const y = lastY + 28 * u;
     const t = this.label(s.col, y, '0', 44, '#ffffff', '#1b2238');
     this.root!.add(t);
     s.total = t;
@@ -785,12 +792,23 @@ export class BattleScene extends Phaser.Scene {
     if (bs.wit) bits.push(`작전 +${bs.wit}`);
     if (bs.weather) bits.push(`날씨 ${bs.weather > 0 ? '+' : ''}${bs.weather}`);
     if (bs.bonus) bits.push(`기술 +${bs.bonus}`);
-    s.calcY = y + 28 * u;
+    s.calcY = y + 27 * u;
     const calc = this.label(s.col, s.calcY, bits.join(' · '), 11, '#cfe0ff');
     calc.setWordWrapWidth(this.colOff * 2 - 16 * u).setAlign('center');
     this.root!.add(calc);
     calc.setAlpha(0);
     this.tweens.add({ targets: calc, alpha: 1, duration: 250, delay: ms * 0.5 });
+    // 작전 값은 뒤에 선 작전 담당이 보탠다: 그 캐릭터가 폴짝 뛰며 +N
+    const helper = s.mates.find((m) => m.char === s.info.team[2]);
+    if (bs.wit && helper) {
+      const sp = helper.sprite;
+      const top = sp.y - sp.displayHeight * 0.7;
+      this.time.delayedCall(ms * 0.5, () => {
+        if (!sp.active) return;
+        this.tweens.add({ targets: sp, y: sp.y - 12 * u, duration: 150, yoyo: true, ease: 'Quad.easeOut' });
+        this.floatText(Math.min(this.W - 44 * u, Math.max(44 * u, sp.x + s.group.x)), top, `작전 +${bs.wit}`, '#cfe0ff');
+      });
+    }
   }
 
   /** 이긴 쪽이 달려가 물풍선을 던진다 → 물보라·물줄기, 피해 */
@@ -858,13 +876,13 @@ export class BattleScene extends Phaser.Scene {
       } else {
         this.burst('starburst', tx, feet - 56 * u, 1.4);
       }
-      this.floatText(L.col, this.Y(176), blocked === 'guard' ? '철벽! 막았다' : '방패! 피해 없음', '#bfe6ff');
+      this.floatText(L.col, this.Y(216), blocked === 'guard' ? '철벽! 막았다' : '방패! 피해 없음', '#bfe6ff');
     } else {
       // 뒤로 밀리고 빨갛게
       L.hero.setTint(0xff8080);
       this.time.delayedCall(320, () => { if (L.hero.active) L.hero.clearTint(); });
       this.tweens.add({ targets: L.hero, x: L.hero.x + W.dir * 26 * u, duration: 110, yoyo: true, ease: 'Quad.easeOut' });
-      this.damage(L.col, this.Y(176), lose.damage);
+      this.damage(L.col, this.Y(216), lose.damage);
       const o = { hp: L.hp };
       const after = Math.max(0, lose.hpAfter);
       this.tweens.add({ targets: o, hp: after, duration: ms * 0.35, ease: 'Cubic.easeOut', onUpdate: () => this.drawHp(L, o.hp), onComplete: () => this.drawHp(L, after) });
@@ -967,15 +985,15 @@ export class BattleScene extends Phaser.Scene {
     if (W.info.seat === my) sfx('win');
     else if (L.info.seat === my) sfx('lose');
     else sfx('star');
-    this.letters('win', W.col, this.Y(132), 150);
-    this.letters('lose', L.col, this.Y(132), 140);
+    this.letters('win', W.col, this.Y(172), 150);
+    this.letters('lose', L.col, this.Y(172), 140);
     this.tweens.killTweensOf(W.hero);
     W.hero.y = this.Y(FEET);
     W.hero.play(`${W.heroLook}:hurrah`);
     for (const m of W.mates) this.tweens.add({ targets: m.sprite, y: m.sprite.y - 16 * u, duration: 160, yoyo: true, repeat: 2, ease: 'Quad.easeOut' });
     this.burst('confetti', W.heroX, this.Y(FEET - 100), 2.3);
     this.time.delayedCall(260, () => this.burst('confetti', W.heroX - W.dir * 50 * u, this.Y(FEET - 130), 1.8));
-    this.burst('sparkle', W.col, this.Y(132), 1.2);
+    this.burst('sparkle', W.col, this.Y(172), 1.2);
     if (!ko) {
       this.tweens.killTweensOf(L.hero);
       L.hero.y = this.Y(FEET);
@@ -991,7 +1009,14 @@ export class BattleScene extends Phaser.Scene {
       this.tweens.add({ targets: t, scale: 1, duration: 240, delay: 200, ease: 'Back.easeOut' });
     }
     const wName = W.info.name;
-    const verdict = this.label(this.W / 2, this.Y(586), W.role === 'atk' ? `${wName} 승리! 덤빈 팀이 이겼다` : `${wName} 승리! 막아 냈다`, 20, '#ffe14d');
+    // 결과 문장: 주사위판 위쪽 테두리에 띠로 건다(판 아래에 따로 자리를 비워 두지 않는다)
+    const vt = this.label(0, 0, W.role === 'atk' ? `${wName} 승리! 덤빈 팀이 이겼다` : `${wName} 승리! 막아 냈다`, 18, '#ffe14d');
+    vt.setScale(Math.min(1, (this.W - 48 * u) / Math.max(1, vt.width)));
+    const vw = vt.displayWidth + 32 * u;
+    const vbg = this.add.graphics();
+    vbg.fillStyle(NAVY, 0.96).fillRoundedRect(-vw / 2, -17 * u, vw, 34 * u, 17 * u);
+    vbg.lineStyle(Math.max(2, 2.5 * u), 0xffe14d, 1).strokeRoundedRect(-vw / 2, -17 * u, vw, 34 * u, 17 * u);
+    const verdict = this.add.container(this.W / 2, this.Y(PANEL), [vbg, vt]);
     this.root!.add(verdict);
     verdict.setScale(0.5);
     this.tweens.add({ targets: verdict, scale: 1, duration: 260, ease: 'Back.easeOut' });

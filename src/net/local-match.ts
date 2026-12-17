@@ -7,7 +7,7 @@ import { deckOf } from '../shared/deck.ts';
 import { botLook, lookOf, type Look } from '../shared/deco.ts';
 import { averageLevel, botDeck, botName, botTeam, shuffle } from '../shared/match.ts';
 import { MODES, boardFor, type ModeId } from '../shared/data.ts';
-import { BATTLE_SECONDS, TURN_SECONDS, animMs, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { BATTLE_SECONDS, QUICK_PICK_MS, TURN_SECONDS, animMs, quickBattle, type BoardPick, type ClientMsg, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import { teamOf, type Profile } from '../shared/progression.ts';
 import { act, createGame, eventFor, resultPlace, viewFor, waitingSeats, type Action, type GameEvent, type GameState } from '../shared/rules.ts';
 
@@ -94,7 +94,9 @@ export class LocalMatch {
       this.deadlineAt = Date.now() + animDelay + (key ? BATTLE_SECONDS : TURN_SECONDS) * 1000;
       this.deadlineKey = key;
     }
-    const botAt = bots ? Date.now() + animDelay + BOT_THINK_MS : Infinity;
+    const bot = this.state.players.map((p) => p.bot);
+    const quick = !!st.battle && st.phase === 'battle' && quickBattle(bot, st.battle.a, st.battle.b);
+    const botAt = bots ? Date.now() + animDelay + (quick ? QUICK_PICK_MS : BOT_THINK_MS) : Infinity;
     const at = Math.min(botAt, mine ? this.deadlineAt : Infinity);
     if (at === Infinity) return;
     this.timer = setTimeout(() => this.auto(), Math.max(0, at - Date.now()));
@@ -123,7 +125,7 @@ export class LocalMatch {
       const ranking = this.state.ranking!;
       this.emit({ t: 'result', ranking, coins: 0, place: resultPlace(this.state, this.seat), profile: this.profile });
     } else {
-      this.schedule(animMs(r.events));
+      this.schedule(animMs(r.events, this.state.players.map((p) => p.bot)));
       this.emit({ t: 'events', events: this.mine(r.events), state: viewFor(this.state, this.seat), timeLeft: this.timeLeft() });
     }
     return null;

@@ -53,7 +53,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 input { font: inherit; user-select: text; }
 [hidden] { display: none !important; }
 /* 배찌체(제목·버튼·큰 숫자): 굵기가 하나뿐이라 굵게 하지 않고 글자 테두리로 또렷하게 */
-.disp, .btn, .l-tab, h3, .modal-title, .l-title, .room-code, .seat-ai, .m-banner, .m-round, .l-coins b, .season-points, .rk-pts, .reward-coins, .side-btn span, .tab-badge {
+.disp, .btn, .l-tab, h3, .modal-title, .l-title, .room-code, .seat-ai, .m-banner, .m-round, .l-coins b, .season-points, .rk-pts, .reward-coins, .side-btn span, .tab-badge, .qb-total, .qb-vs {
   font-family: var(--disp); font-weight: 400; letter-spacing: 0;
 }
 h3 { margin: 0 0 8px; font-size: 20px; line-height: 1.2; color: #fff; text-shadow: var(--outline); }
@@ -989,3 +989,24 @@ a.btn { color: #fff; }
 .btn.prep.none b { white-space: normal; font-size: 14px; line-height: 1.15; }
 .prep-tip { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 14px; background: #fdf6e3; color: #1b2238; box-shadow: 0 6px 18px rgba(0,0,0,.4); font-size: 13px; }
 .prep-tip b { font-family: var(--disp); font-weight: 400; font-size: 15px; }
+
+/* AI 끼리 싸운 전투: 판 위쪽 작은 결과 창(전투 무대 대신) */
+.dice-pop.quick-pop { align-self: start; margin-top: 40px; padding: 8px 14px; gap: 4px; max-width: calc(100% - 24px); }
+.qb-row { display: flex; align-items: center; gap: 10px; }
+.qb-side { display: flex; flex-direction: column; align-items: center; min-width: 92px; opacity: .72; }
+.qb-side.win { opacity: 1; }
+.qb-name { font-size: 12px; font-weight: 800; color: var(--c); max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qb-total { font-size: 26px; font-weight: 900; color: #c8d0e0; line-height: 1.1; }
+.qb-side.win .qb-total { color: #ffe14d; }
+.qb-vs { font-size: 16px; font-weight: 900; color: #ffe14d; text-shadow: 0 2px 0 #c2410c; }
+.qb-res { font-size: 13px; font-weight: 800; color: #fff; text-align: center; }
+
+/* 나에게 일어난 일: 판 위쪽 큰 알림(캐릭터는 가운데라 가리지 않게 위에) */
+.m-alert { position: absolute; left: 50%; top: 13%; transform: translateX(-50%); min-width: 220px; max-width: calc(100% - 32px); padding: 10px 18px 11px; border-radius: 18px; border: 3px solid #ff8a7a; background: rgba(58,18,24,.94); color: #fff; text-align: center; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 6px 18px rgba(0,0,0,.45); opacity: 0; pointer-events: none; z-index: 3; }
+.m-alert.good { border-color: #7dff9a; background: rgba(14,52,32,.94); }
+.m-alert b { font-family: var(--disp); font-weight: 400; font-size: 24px; line-height: 1.15; color: #ffd0c8; text-shadow: 0 2px 0 #1b2238; }
+.m-alert.good b { color: #c8ffd6; }
+.m-alert span { font-size: 13px; font-weight: 700; color: #f2f4fa; }
+.m-alert.show { animation: alertpop 1.9s ease forwards; }
+@keyframes alertpop { 0% { opacity: 0; transform: translateX(-50%) scale(.6); } 12% { opacity: 1; transform: translateX(-50%) scale(1.06); } 22%, 82% { opacity: 1; transform: translateX(-50%) scale(1); } 100% { opacity: 0; transform: translateX(-50%) scale(.96); } }
+.m-field-wrap.battling .m-alert { display: none; }
