@@ -20,7 +20,8 @@
     "dev:all": "node server/main.ts & vite",
     "cf:dev": "wrangler dev -c cloudflare/wrangler.jsonc",
     "cf:deploy": "wrangler deploy -c cloudflare/wrangler.jsonc",
-    "balance": "node scripts/balance.ts"
+    "balance": "node scripts/balance.ts",
+    "play:upload": "node scripts/play-upload.ts"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",

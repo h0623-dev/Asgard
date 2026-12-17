@@ -29,4 +29,5 @@ npm run release:web      # 업데이트 묶음 만들기(release/app/). -- --clo
 npm run cf:dev           # 게임 서버를 Cloudflare 런타임으로 로컬 실행(cloudflare/)
 npm run cf:deploy        # 게임 서버를 Cloudflare 에 올리기(진행 중인 판이 끝남) — docs/04 A
 npm run android:sync     # 웹 빌드를 android/ 로 복사(Capacitor CLI 는 Node 24 이상)
+npm run play:upload      # AAB 를 Play Console 내부 테스트에 올리기(서비스 계정 키 필요) — docs/03 '명령으로 올리기'
 ```
