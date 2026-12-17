@@ -555,6 +555,7 @@ export class MatchView {
   }
 
   private showPrompt(...children: (HTMLElement | string)[]): void {
+    this.prompt.className = 'm-prompt';
     this.prompt.replaceChildren(...children);
     this.prompt.hidden = false;
   }
@@ -614,37 +615,64 @@ export class MatchView {
     this.scene?.highlight([f.challenge!.tile]);
   }
 
-  /** 전투 준비: 카드나 기술 1개 */
+  /**
+   * 전투 준비: 카드나 기술 1개(사용자 2026-12-17 시안 '아이콘 한 줄'). 작은 칸을 가로로 놓고 칸마다 그림·이름·짧은 효과,
+   * 오른쪽 끝이 '그냥 싸우기'. 누르면 바로 고르고, 길게 누르면 자세한 설명. 쓸 수 없는 칸(게이지 모자람)은 흐리고 누르면 이유.
+   * 위쪽 줄을 누르면 주사위 수(공격 주사위 3개 +2 VS 방어 주사위 2개 +4)
+   */
   private renderPrep(): void {
     const f = this.final;
     const bt = f.battle!;
     const me = f.players[this.seat];
     const atk = bt.a === this.seat;
     const foe = atk ? bt.b : bt.a;
+    const odds = battleOdds(f, bt.a, bt.b);
+    const my = atk ? odds : 1 - odds;
     const pick = (p: Pick) => this.sendAct({ t: 'act', a: { t: 'battle', pick: p } });
-    const opts: HTMLElement[] = [];
+    // 자세한 설명 말풍선(줄 위에 뜬다)
+    const tip = el('div', { class: 'prep-tip' });
+    tip.hidden = true;
+    const say = (title: string, text: string) => { tip.replaceChildren(el('b', {}, title), el('span', {}, text)); tip.hidden = false; };
+    let held = false;
+    let timer = 0;
+    const tile = (pic: HTMLElement, name: string, short: string, desc: string, p: Pick, cost?: number) => {
+      const why = pickBlockReason(f, this.seat, p);
+      const b = el('button', { type: 'button', class: `btn prep${why ? ' dim' : ''}`, 'aria-label': `${name}: ${desc}` },
+        pic, el('b', {}, name), el('small', {}, short));
+      if (cost !== undefined) b.append(el('span', { class: 'prep-cost' }, `${cost}%`));
+      const stop = () => clearTimeout(timer);
+      b.addEventListener('pointerdown', () => { held = false; stop(); timer = window.setTimeout(() => { held = true; say(name, desc); }, 450); });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel'] as const) b.addEventListener(ev, stop);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      b.addEventListener('click', () => {
+        if (held) { held = false; return; }
+        if (why) say(name, why);
+        else pick(p);
+      });
+      return b;
+    };
+    const tiles: HTMLElement[] = [];
     me.hand.forEach((item, slot) => {
       if (!item || ITEMS[item].use !== 'battle') return;
-      const b = el('button', { type: 'button', class: 'btn prep' }, cardIcon(item, 26), el('div', {}, el('b', {}, ITEMS[item].name), el('small', {}, ITEMS[item].desc.replace('전투 때 쓴다. ', ''))));
-      b.addEventListener('click', () => pick({ k: 'card', slot }));
-      opts.push(b);
+      const def = ITEMS[item];
+      tiles.push(tile(cardIcon(item, 32), def.name, def.short, def.desc.replace('전투 때 쓴다. ', ''), { k: 'card', slot }));
     });
     me.team.forEach((m, idx) => {
       const sk = CHARACTERS[m.id].skill;
       if (sk.when !== 'battle') return;
-      const why = pickBlockReason(f, this.seat, { k: 'skill', idx });
-      const b = el('button', { type: 'button', class: `btn prep skill${why ? ' dim' : ''}` }, portrait(m.id, 26, '', this.seat), el('div', {}, el('b', {}, `${sk.name} (${sk.cost}%)`), el('small', {}, sk.desc)));
-      if (why) b.disabled = true;
-      b.addEventListener('click', () => pick({ k: 'skill', idx }));
-      opts.push(b);
+      tiles.push(tile(portrait(m.id, 32, '', this.seat), sk.name, sk.short, `${CHARACTERS[m.id].name} 기술 · ${sk.desc}`, { k: 'skill', idx }, sk.cost));
     });
-    const none = el('button', { type: 'button', class: 'btn prep none' }, el('b', {}, '그냥 싸우기'));
+    const none = el('button', { type: 'button', class: 'btn prep none', 'aria-label': '그냥 싸우기' }, el('b', {}, '그냥', el('br'), '싸우기'));
     none.addEventListener('click', () => pick({ k: 'none' }));
+    const A = battleBase(f, bt.a, 'atk');
+    const B = battleBase(f, bt.b, 'def');
+    const head = el('div', { class: 'prep-head' },
+      el('b', {}, `${atk ? '덤빈 팀' : '막는 팀'} · VS ${this.name(foe)}`),
+      el('em', { class: my >= 0.5 ? 'good' : 'bad' }, `이길 확률 ${Math.round(my * 100)}%`));
+    head.addEventListener('click', () => say('주사위', `공격 주사위 ${A.dice}개 ${A.add >= 0 ? '+' : ''}${A.add} VS 방어 주사위 ${B.dice}개 ${B.add >= 0 ? '+' : ''}${B.add}`));
     this.action.append(el('div', { class: 'wait-text' }, '전투 준비!'));
-    this.showPrompt(
-      el('b', { class: 'prompt-q' }, `${atk ? '덤빈 팀' : '막는 팀'} · ${this.name(foe)}와 전투! 카드나 기술을 1개 고르세요`),
-      atk ? this.oddsLine(this.seat, foe, 'atk') : this.oddsLine(foe, this.seat, 'def'),
-      el('div', { class: 'prep-list' }, ...opts, none));
+    this.showPrompt(tip, head, el('div', { class: 'prep-list' }, ...tiles, none));
+    this.prompt.classList.add('prep-row');
   }
 
   private updateTimer(): void {

@@ -969,12 +969,23 @@ a.btn { color: #fff; }
 .prompt-q { font-family: var(--disp); font-size: 18px; color: #fff; text-shadow: var(--outline); }
 .m-prompt .muted { font-size: 13px; }
 .m-mapbtn { font-size: 13px; min-height: 36px; border: 2px solid var(--edge); background: var(--panel); border-radius: 12px; box-shadow: 0 3px 0 var(--edge); font-family: var(--disp); font-weight: 400; text-shadow: var(--outline); }
-/* 전투 준비 고르기: 왼쪽 그림, 큰 이름, 아래 설명 */
-.prep-list { gap: 8px; }
-.btn.prep { flex-direction: row; justify-content: flex-start; align-items: center; gap: 10px; min-height: 56px; padding: 6px 12px; text-align: left; border-radius: 16px; text-shadow: none; }
-.btn.prep .pic { --s: 36px; flex: none; }
-.btn.prep > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.btn.prep b { font-family: var(--disp); font-weight: 400; font-size: 18px; color: #fff; --o: var(--e); text-shadow: var(--outline); }
-.btn.prep small { font-size: 13px; line-height: 1.35; font-weight: 400; opacity: 1; color: #fff; }
-.btn.prep.none { justify-content: center; min-height: 48px; }
-.btn.prep.dim { opacity: .55; }
+/* 전투 준비 고르기: 아이콘 한 줄(사용자 2026-12-17 시안 2번). 칸마다 그림·이름·짧은 효과, 오른쪽 끝 '그냥 싸우기'.
+   길게 누르면 위에 설명 말풍선(.prep-tip), 게이지가 모자란 기술은 흐리고 필요한 게이지를 노란 딱지로 */
+.m-prompt.prep-row { padding: 8px; gap: 7px; border-radius: 18px; overflow: visible; max-height: none; }
+.prep-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 4px; cursor: pointer; }
+.prep-head b { min-width: 0; font-family: var(--disp); font-weight: 400; font-size: 15px; color: #fff; --o: var(--edge); text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prep-head em { flex: none; font-style: normal; font-weight: 800; font-size: 13px; }
+.prep-head em.good { color: #7dff9a; } .prep-head em.bad { color: #ff9a8a; }
+.prep-list { flex-direction: row; gap: 6px; overflow-x: auto; padding-top: 7px; margin-top: -7px; scrollbar-width: none; }
+.prep-list::-webkit-scrollbar { display: none; }
+.btn.prep { position: relative; flex: 1 1 0; min-width: 62px; height: 84px; min-height: 0; margin: 0; flex-direction: column; justify-content: center; align-items: center; gap: 2px; padding: 4px 2px; border-radius: 14px; text-align: center; text-shadow: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.btn.prep .pic { --s: 32px; flex: none; }
+.btn.prep b { display: block; max-width: 100%; font-family: var(--disp); font-weight: 400; font-size: 13px; color: #fff; --o: var(--edge); text-shadow: var(--outline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn.prep small { display: block; max-width: 100%; font-size: 11px; font-weight: 800; color: #ffe14d; opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn.prep.dim { opacity: 1; background: #3b5a8c; }
+.btn.prep.dim > :not(.prep-cost) { opacity: .55; }
+.prep-cost { position: absolute; top: -7px; right: -5px; font-size: 11px; font-weight: 800; line-height: 16px; padding: 0 5px; color: #3a2a00; background: var(--gold); border: 2px solid var(--edge); border-radius: 999px; }
+.btn.prep.none { flex: 0 0 64px; min-width: 64px; background: var(--card2); }
+.btn.prep.none b { white-space: normal; font-size: 14px; line-height: 1.15; }
+.prep-tip { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 6px); display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 14px; background: #fdf6e3; color: #1b2238; box-shadow: 0 6px 18px rgba(0,0,0,.4); font-size: 13px; }
+.prep-tip b { font-family: var(--disp); font-weight: 400; font-size: 15px; }
