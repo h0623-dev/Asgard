@@ -281,8 +281,8 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
 
 /**
  * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정). 개인전은 HEAD_START, 팀전은 자리 번호만큼에 나중에 굴리는
- * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 봇끼리 재어(2026-12-17) 빨강 편 승률이 모든 판에서
- * 48.6~51.2% 가 되게 맞췄다(해적선·팩토리·베거이 사막은 +1칸이면 52%대라 +2칸). 둥근 판은 맞은편에서 출발하니 0
+ * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 봇끼리 재어(2026-12-17 운빨 전투 뒤, 판마다 2만 판) 모든 판
+ * +1칸에서 빨강 편 승률 48.5~51.2%(운빨 전투 전에는 해적선·팩토리·베거이 사막만 +2칸이었음). 둥근 판은 맞은편에서 출발하니 0
  */
 export function headStart(s: { board: string; mode?: ModeId }, seat: number): number {
   const b = BOARDS[s.board];

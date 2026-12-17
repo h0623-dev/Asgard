@@ -67,7 +67,7 @@ export const CHARACTERS: Record<CharId, CharDef> = {
     bio: '발이 무척 빠르다',
   },
   dizni: {
-    id: 'dizni', name: '디지니', rarity: 'common', hp: 11, power: 11, atk: 3, def: 2, wit: 1, el: 'earth',
+    id: 'dizni', name: '디지니', rarity: 'common', hp: 11, power: 11, atk: 3, def: 3, wit: 1, el: 'earth',
     skill: { name: '괴력', desc: '이번 전투 최종 값 +7', short: '최종 값 +7', cost: 50, when: 'battle' },
     bio: '가끔 엄청난 괴력을 보인다',
   },
@@ -421,8 +421,6 @@ const PIRATE: BoardDef = {
     51: 'lucky', 53: 'item', 54: ['boost', { n: 3 }], 56: 'item', 57: 'unlucky', 59: ['warp', { label: 'B' }], 60: 'item',
     61: 'jail', 63: 'gauge', 64: 'item', 65: 'fate', 66: 'joker', 67: 'arena', 68: 'item',
   },
-  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
-  blueHead: 2,
   branches: [
     // 널다리 지름길: 6칸 빠르지만 심술·감옥·먹구름
     { fork: 30, merge: 40, moves: 'RRR', cells: ['curse', 'jail', 'unlucky'] },
@@ -446,8 +444,6 @@ const FACTORY: BoardDef = {
     50: 'item', 52: ['weather', { el: 'wind' }], 53: ['warp', { label: 'B' }], 55: 'item', 56: 'jail', 58: 'lucky', 59: 'item',
     61: 'fate', 62: 'arena', 63: 'item', 64: 'unlucky', 65: ['warp', { label: 'B' }], 66: 'item',
   },
-  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
-  blueHead: 2,
   branches: [
     { fork: 44, merge: 49, moves: 'UURR', cells: ['bless', 'fate', 'item', 'joker'] },
   ],
@@ -469,8 +465,6 @@ const DESERT: BoardDef = {
     47: 'arena', 49: 'joker', 50: 'item', 52: 'lucky', 53: 'bless', 55: 'item', 56: ['warp', { label: 'B' }], 57: 'unlucky',
     58: ['weather', { el: 'wind' }], 59: 'item', 60: 'jail', 62: 'arena',
   },
-  // 팀전: 빨강 편이 +1칸이면 52%대라 파랑 편을 2칸 더 앞에 둔다(봇끼리 2만 판, 2026-12-17)
-  blueHead: 2,
   branches: [],
 };
 
