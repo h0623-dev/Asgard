@@ -1,6 +1,6 @@
 /**
  * 선물 코드(원작의 시리얼 카드). 운영자가 서버에서 코드를 만들고(/admin/gifts, server/admin.ts),
- * 이용자가 앱에 코드를 넣으면 보상(코인·캐릭터·꾸미기)을 바로 받는다.
+ * 이용자가 앱에 코드를 넣으면 보상(코인·다이아·캐릭터·꾸미기)을 바로 받는다. 코드로 준 다이아는 무료 다이아다(청약철회 대상 아님).
  * 코드는 저장소(공개)에 적지 않고 서버 DB 에만 둔다.
  *
  * - 묶음(grp): 한 계정은 한 묶음에서 하나만 받는다.
@@ -21,6 +21,7 @@ export const GIFT_CODE_MIN = 4;
 export const GIFT_CODE_MAX = 20;
 /** 보상 한도(운영자 실수 막기) */
 export const GIFT_COINS_MAX = 100_000;
+export const GIFT_GEMS_MAX = 10_000;
 export const GIFT_DECOS_MAX = 20;
 /** 틀린 코드를 이만큼 넣으면 잠시 막는다(코드 맞혀 보기 막기) */
 export const GIFT_TRY_MAX = 5;
@@ -28,7 +29,8 @@ export const GIFT_TRY_MS = 10 * 60_000;
 /** 한 번에 만드는 한 번만 쓰는 코드 수 한도 */
 export const GIFT_BATCH_MAX = 5000;
 
-export interface GiftReward { coins: number; chars: CharId[]; decos: DecoId[] }
+/** gems 는 다이아(없으면 0, 다이아를 넣기 전에 만든 코드에는 없다) */
+export interface GiftReward { coins: number; gems?: number; chars: CharId[]; decos: DecoId[] }
 
 /** 넣은 코드 → 비교하는 모양(대문자, 띄어쓰기·'-' 뺌). 맞지 않으면 null */
 export function normalizeGiftCode(raw: unknown): string | null {
@@ -48,15 +50,17 @@ export function cleanGiftReward(x: unknown): GiftReward | null {
   const r = x as Partial<Record<keyof GiftReward, unknown>>;
   const coins = typeof r.coins === 'number' && Number.isFinite(r.coins) ? Math.floor(r.coins) : 0;
   if (coins < 0 || coins > GIFT_COINS_MAX) return null;
+  const gems = typeof r.gems === 'number' && Number.isFinite(r.gems) ? Math.floor(r.gems) : 0;
+  if (gems < 0 || gems > GIFT_GEMS_MAX) return null;
   const list = (v: unknown) => (Array.isArray(v) ? v : v === undefined ? [] : null);
   const chars = list(r.chars);
   const decos = list(r.decos);
   if (!chars || !decos) return null;
   if (!chars.every((c) => (CHAR_IDS as readonly unknown[]).includes(c))) return null;
   if (!decos.every((d) => typeof d === 'string' && Object.hasOwn(DECOS, d))) return null;
-  const out: GiftReward = { coins, chars: [...new Set(chars as CharId[])], decos: [...new Set(decos as DecoId[])] };
+  const out: GiftReward = { coins, ...(gems ? { gems } : {}), chars: [...new Set(chars as CharId[])], decos: [...new Set(decos as DecoId[])] };
   if (out.decos.length > GIFT_DECOS_MAX) return null;
-  if (!out.coins && !out.chars.length && !out.decos.length) return null;
+  if (!out.coins && !gems && !out.chars.length && !out.decos.length) return null;
   return out;
 }
 
@@ -64,6 +68,7 @@ export function cleanGiftReward(x: unknown): GiftReward | null {
 export function giftText(r: GiftReward): string {
   const bits: string[] = [];
   if (r.coins) bits.push(`${r.coins}코인`);
+  if (r.gems) bits.push(`다이아 ${r.gems}개`);
   for (const c of r.chars) bits.push(CHARACTERS[c].name);
   for (const d of r.decos) bits.push(DECOS[d].name);
   return bits.join(', ');
@@ -74,6 +79,7 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
   let coins = r.coins;
   const got: string[] = [];
   if (r.coins) got.push(`${r.coins}코인`);
+  if (r.gems) got.push(`다이아 ${r.gems}개`);
   const chars = { ...p.chars };
   for (const c of r.chars) {
     if (chars[c]) { coins += DUPLICATE_REFUND; got.push(`${CHARACTERS[c].name}(이미 있어서 ${DUPLICATE_REFUND}코인)`); }
@@ -84,5 +90,5 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
     if (decos.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${DECOS[d].name}(이미 있어서 ${DUPLICATE_REFUND}코인)`); }
     else { decos.push(d); got.push(DECOS[d].name); }
   }
-  return { profile: { ...p, coins: p.coins + coins, chars, decos }, got };
+  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, decos }, got };
 }

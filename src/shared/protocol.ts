@@ -7,6 +7,7 @@ import type { CharWear, DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
 import type { ReportReason } from './report.ts';
+import type { PayWith } from './wallet.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
 
@@ -17,7 +18,8 @@ export type { Profile };
  *    친구 friendAdd·friendAccept·friendRemove·friends·friendNote, 랭킹 ranking·시즌 보상 season, result 의 kind·delta,
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
- *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim 을 더했다.
+ *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim,
+ *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -129,8 +131,15 @@ export type ClientMsg =
   | { t: 'setDeck'; slot: number; cards: DeckCards; name?: string }
   /** 판에 가져갈 덱 고르기 */
   | { t: 'useDeck'; slot: number }
-  /** 꾸미기 사기(코인). 장식이면 char 에게 바로 입힌다 */
-  | { t: 'buyDeco'; id: DecoId; char?: CharId }
+  /** 꾸미기 사기(pay: 코인·다이아, 없으면 코인). 장식이면 char 에게 바로 입힌다 */
+  | { t: 'buyDeco'; id: DecoId; char?: CharId; pay?: PayWith }
+  /**
+   * 다이아 충전: Google Play 결제를 마친 구매 정보(data, Google Play 의 JSON 글 그대로)와 서명. 서버가 확인하고 purchase 로 답한다.
+   * 앱은 답이 granted·done 일 때만 Google Play 에 '다 썼다'(consume)를 알린다. 끝나지 않은 결제는 접속할 때마다 다시 보낸다
+   */
+  | { t: 'purchase'; data: string; signature: string }
+  /** 내 충전 기록 보기 */
+  | { t: 'purchases' }
   /** 꾸미기 입히기·떼기(id null). 장식(머리·등·손)은 char 가 있어야 한다 */
   | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId }
   /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */
@@ -138,12 +147,21 @@ export type ClientMsg =
   /** 다른 이용자 신고(uid: 공개 번호, text: 적은 글 100자까지). 서버가 notice 로 받았다고 알린다 */
   | { t: 'report'; uid: string; reason: ReportReason; text?: string };
 
+/**
+ * 충전 확인 결과. granted: 지금 다이아를 넣었다 / done: 전에 이 계정에 넣었다(둘 다 앱이 consume) /
+ * pending: 아직 결제 중(끝나면 다시 보낸다) / later: 지금은 확인할 수 없다(나중에 다시) / rejected: 받을 수 없는 결제(서명이 틀림·다른 계정 등)
+ */
+export type PurchaseState = 'granted' | 'done' | 'pending' | 'later' | 'rejected';
+/** 충전 기록 한 줄(order: Google 주문 번호, 영수증·환불 문의에 쓴다) */
+export interface PurchaseLog { at: number; product: string; gems: number; order: string }
+
 /** Google 계정에 연결된 다른 기록(바꿀지 묻을 때 보여 준다) */
 export interface RecordSummary { name: string; coins: number; chars: number; games: number; firsts: number }
 
 export type ServerMsg =
   /** google: 이 계정이 Google 계정에 연결되어 있다 */
-  | { t: 'welcome'; token: string; profile: Profile; google?: boolean; uid?: string }
+  /** pay: 서버가 다이아 충전을 받는다(Google Play 공개 키가 있다) */
+  | { t: 'welcome'; token: string; profile: Profile; google?: boolean; uid?: string; pay?: boolean }
   /**
    * Google 로그인 결과. linked: 이 계정이 연결됨 / other: 그 Google 계정은 다른 기록에 연결되어 있음(googleSwitch 로 바꿀 수 있다)
    * failed: 확인하지 못함(auto 로그인이면 앱은 조용히 넘긴다)
@@ -183,6 +201,10 @@ export type ServerMsg =
   | { t: 'attend'; count: number; coins: number; total: number }
   /** 선물 코드로 받은 것(title: 선물 이름, got: 받은 것 한 줄씩. 바뀐 프로필은 profile 로 먼저 온다) */
   | { t: 'gift'; title: string; got: string[] }
+  /** 충전 확인 결과(token: 구매 토큰, PurchaseState). 다이아를 넣었으면 바뀐 profile 이 먼저 온다 */
+  | { t: 'purchase'; token: string; state: PurchaseState; message?: string }
+  /** 내 충전 기록(새것부터) */
+  | { t: 'purchases'; list: PurchaseLog[] }
   /** 관전하던 판이 끝났다(ranking: 순위 자리 번호) */
   | { t: 'watchEnd'; ranking: number[] }
   /** 판을 관전하는 사람 수가 바뀌었다(판 사람과 관전하는 사람 모두에게) */

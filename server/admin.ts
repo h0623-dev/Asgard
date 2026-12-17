@@ -16,7 +16,7 @@
  */
 import { CHARACTERS, CHAR_IDS } from '../src/shared/data.ts';
 import { DECOS, DECO_IDS, KIND_NAMES } from '../src/shared/deco.ts';
-import { GIFT_BATCH_MAX, GIFT_COINS_MAX, GIFT_DECOS_MAX } from '../src/shared/gift.ts';
+import { GIFT_BATCH_MAX, GIFT_COINS_MAX, GIFT_DECOS_MAX, GIFT_GEMS_MAX } from '../src/shared/gift.ts';
 
 export type AdminAct = 'mute' | 'rename' | 'unmute' | 'done';
 const ACTS: readonly AdminAct[] = ['mute', 'rename', 'unmute', 'done'];
@@ -118,7 +118,7 @@ export async function adminFetch(req: Request, game: AdminGame, token: string | 
       groups: game.giftList(300),
       chars: CHAR_IDS.map((id) => ({ id, name: CHARACTERS[id].name })),
       decos: DECO_IDS.map((id) => ({ id, name: DECOS[id].name, kind: KIND_NAMES[DECOS[id].kind] })),
-      limits: { coins: GIFT_COINS_MAX, decos: GIFT_DECOS_MAX, batch: GIFT_BATCH_MAX },
+      limits: { coins: GIFT_COINS_MAX, gems: GIFT_GEMS_MAX, decos: GIFT_DECOS_MAX, batch: GIFT_BATCH_MAX },
     });
   }
   if (path === '/admin/gifts/codes.json') {
@@ -208,6 +208,7 @@ textarea{width:100%;min-height:120px;font:13px ui-monospace,monospace}
 <div class="box">
  <label>선물 이름(받는 사람에게 보여요, 30글자까지) <input type="text" id="title" maxlength="30" placeholder="예) 출시 기념 선물" size="30"></label>
  <label>코인 <input type="number" id="coins" min="0" value="0"> <span class="muted" id="coinMax"></span></label>
+ <label>다이아 <input type="number" id="gems" min="0" value="0"> <span class="muted" id="gemMax"></span> <span class="muted">(무료로 주는 다이아예요)</span></label>
  <div>캐릭터 <span class="muted">(이미 가진 사람은 코인으로 받아요)</span><div class="pick" id="chars"></div></div>
  <details><summary>꾸미기 고르기 <span class="muted" id="decoN"></span></summary><div id="decos"></div></details>
  <label>쓸 수 있는 때(대한민국 시간, 비우면 지금부터) <input type="datetime-local" id="starts"> ~ <input type="datetime-local" id="ends"> <span class="muted">끝을 비우면 끝 없음</span></label>
@@ -241,7 +242,7 @@ async function call(path,init){const r=await fetch(path,{...init,headers:{...(in
 const post=(path,body)=>call(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 let picked=false;
 function pickers(chars,decos,limits){if(picked)return;picked=true;
- el('coinMax').textContent='0~'+limits.coins;el('batchMax').textContent='1~'+limits.batch+'개';
+ el('coinMax').textContent='0~'+limits.coins;el('gemMax').textContent='0~'+limits.gems;el('batchMax').textContent='1~'+limits.batch+'개';
  for(const c of chars){const l=$('label');const i=$('input');i.type='checkbox';i.value=c.id;i.className='ch';l.append(i,' '+c.name);el('chars').append(l)}
  const kinds={};for(const d of decos)(kinds[d.kind]=kinds[d.kind]||[]).push(d);
  for(const k in kinds){const w=$('div');w.append($('div','muted',k));const p=$('div','pick');for(const d of kinds[k]){const l=$('label');const i=$('input');i.type='checkbox';i.value=d.id;i.className='dc';i.onchange=countDecos;l.append(i,' '+d.name);p.append(l)}w.append(p);el('decos').append(w)}
@@ -265,7 +266,7 @@ async function load(){if(!key){msg('비밀 값을 넣어 주세요');return}
    b.append(left,a);list.append(b)}
  }catch(e){msg(e.message)}}
 el('make').onclick=async()=>{const kind=document.querySelector('input[name=kind]:checked').value;
- const reward={coins:Math.floor(+el('coins').value||0),chars:[...document.querySelectorAll('.ch:checked')].map((i)=>i.value),decos:[...document.querySelectorAll('.dc:checked')].map((i)=>i.value)};
+ const reward={coins:Math.floor(+el('coins').value||0),gems:Math.floor(+el('gems').value||0),chars:[...document.querySelectorAll('.ch:checked')].map((i)=>i.value),decos:[...document.querySelectorAll('.dc:checked')].map((i)=>i.value)};
  const body={kind,title:el('title').value,reward,starts:fromKst(el('starts').value),ends:fromKst(el('ends').value)};
  if(kind==='shared'){body.code=el('code').value;body.maxUses=Math.floor(+el('maxUses').value||0)}else{body.count=Math.floor(+el('count').value||0);body.name=el('name').value}
  try{const r=await post('/admin/gifts/create',body);msg(r.message);el('made').hidden=false;el('madeCodes').value=r.codes.map(fmt).join('\\n');load()}catch(e){msg(e.message)}};

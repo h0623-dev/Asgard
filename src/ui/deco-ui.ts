@@ -5,7 +5,7 @@
  */
 import { sfx } from '../audio/sound.ts';
 import { CHARACTERS, CHAR_IDS, type CharId } from '../shared/data.ts';
-import { DECOS, DECO_IDS, DECO_KINDS, KIND_NAMES, isPart, type CharWear, type DecoId, type DecoKind } from '../shared/deco.ts';
+import { DECOS, DECO_IDS, DECO_KINDS, KIND_NAMES, decoGems, isPart, type CharWear, type DecoId, type DecoKind } from '../shared/deco.ts';
 import type { Profile } from '../shared/progression.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { CELL, dressedChar, effectSheet, frameAt, loadKit, type Anim, type Sheet, type SpriteMeta } from './canvas-art.ts';
@@ -14,6 +14,7 @@ import { decoImage, loadDecoJson, type BombInfo } from './dress.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { decoIcon, hasArt, icon, plateName, portrait } from './pics.ts';
+import { gemIcon, priceTag } from './wallet-ui.ts';
 
 export interface DecoHost {
   readonly profile: Profile | null;
@@ -21,6 +22,8 @@ export interface DecoHost {
   send(msg: ClientMsg): boolean;
   /** 로비를 다시 그린다 */
   render(): void;
+  /** 다이아 충전 창 */
+  topUp(): void;
 }
 
 type Dir = 'down' | 'left' | 'up' | 'right';
@@ -117,13 +120,13 @@ export class DecoEditor {
     if (this.trying) {
       const t = this.trying;
       const def = DECOS[t];
-      const buy = el('button', { type: 'button', class: 'btn primary' }, '사기', el('small', {}, `${def.price} 코인`)) as HTMLButtonElement;
+      const buy = el('button', { type: 'button', class: 'btn primary' }, '사기', priceTag(def.price, decoGems(t), 12)) as HTMLButtonElement;
       buy.disabled = !online;
       buy.addEventListener('click', () => this.buy(p, t, char));
       const stop = el('button', { type: 'button', class: 'btn' }, '그만 보기');
       stop.addEventListener('click', () => { this.trying = null; this.host.render(); });
       trybar = el('div', { class: 'deco-try' }, el('div', { class: 'grow' }, el('b', {}, `'${def.name}' 입어 보는 중`),
-        el('small', {}, p.coins >= def.price ? `사면 ${isPart(def.kind) ? `${CHARACTERS[char].name}에게 바로 입혀요` : '바로 써요'}` : `코인이 ${def.price - p.coins} 모자라요`)), stop, buy);
+        el('small', {}, p.coins >= def.price || p.gems >= decoGems(t) ? `사면 ${isPart(def.kind) ? `${CHARACTERS[char].name}에게 바로 입혀요` : '바로 써요'}` : `코인이 ${def.price - p.coins} 모자라요`)), stop, buy);
     }
 
     // 고르기
@@ -150,9 +153,10 @@ export class DecoEditor {
       const own = p.decos.includes(id);
       const on = cur === id;
       const trying = this.trying === id;
-      const state = on ? '쓰는 중' : own ? '가짐' : `${def.price} 코인`;
-      const b = el('button', { type: 'button', class: `deco-item k-${kind}${on ? ' on' : ''}${own ? ' own' : ' shop'}${trying ? ' trying' : ''}${!own && p.coins < def.price ? ' poor' : ''}` },
-        decoIcon(id, 44), el('b', {}, def.name), el('small', {}, state));
+      const state = on ? el('small', {}, '쓰는 중') : own ? el('small', {}, '가짐') : priceTag(def.price, decoGems(id), 12);
+      const poor = !own && p.coins < def.price && p.gems < decoGems(id);
+      const b = el('button', { type: 'button', class: `deco-item k-${kind}${on ? ' on' : ''}${own ? ' own' : ' shop'}${trying ? ' trying' : ''}${poor ? ' poor' : ''}` },
+        decoIcon(id, 44), el('b', {}, def.name), state);
       b.addEventListener('click', () => {
         if (own) {
           this.trying = null;
@@ -166,7 +170,7 @@ export class DecoEditor {
     }
     // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기
     const card = el('section', { class: 'card deco-top' },
-      el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins)))),
+      el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins))), this.gemPill(p.gems)),
       el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선·주사위·이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
       chars,
       el('div', { class: 'deco-pin' }, stage, trybar),
@@ -188,19 +192,32 @@ export class DecoEditor {
     this.host.send(isPart(kind) ? { t: 'wearDeco', kind, id, char } : { t: 'wearDeco', kind, id });
   }
 
+  private gemPill(gems: number): HTMLElement {
+    const b = el('button', { type: 'button', class: 'l-coins l-gems', 'aria-label': '다이아 충전' }, gemIcon(16), el('b', {}, String(gems)), el('span', { class: 'gem-plus' }, '+'));
+    b.addEventListener('click', () => { sfx('click'); this.host.topUp(); });
+    return b;
+  }
+
+  /** 사기: 코인이나 다이아로(가진 것으로 살 수 있는 쪽만 버튼). 둘 다 모자라면 다이아 충전으로 */
   private buy(p: Profile, id: DecoId, char: CharId): void {
     const def = DECOS[id];
-    if (p.coins < def.price) { toast(`코인이 ${def.price - p.coins} 모자라요. 코인은 판을 마치면 얻습니다`); return; }
+    const gems = decoGems(id);
     const after = isPart(def.kind) ? `사면 ${CHARACTERS[char].name}에게 바로 입혀요.` : '사면 바로 써요.';
-    showModal(`'${def.name}' 사기`, `${def.price} 코인을 써서 '${def.name}'을(를) 살까요? ${after} (지금 ${p.coins} 코인)`, [
-      { label: '그만두기', back: true },
-      {
-        label: `${def.price} 코인으로 사기`, primary: true, onClick: () => {
-          sfx('star');
-          this.host.send(isPart(def.kind) ? { t: 'buyDeco', id, char } : { t: 'buyDeco', id });
-        },
-      },
-    ]);
+    const send = (pay: 'coins' | 'gems') => {
+      sfx('star');
+      this.host.send(isPart(def.kind) ? { t: 'buyDeco', id, char, pay } : { t: 'buyDeco', id, pay });
+    };
+    const canCoins = p.coins >= def.price;
+    const canGems = p.gems >= gems;
+    const body = el('div', { class: 'buy-body' },
+      el('div', { class: 'buy-item' }, decoIcon(id, 48), el('div', {}, el('b', {}, def.name), el('small', { class: 'muted' }, KIND_NAMES[def.kind]))),
+      el('p', {}, canCoins || canGems ? `무엇으로 살까요? ${after}` : '코인과 다이아가 모자라요. 코인은 판을 마치면 얻고, 다이아는 충전할 수 있어요.'),
+      el('div', { class: 'buy-have' }, '가진 것', el('span', {}, icon('coin', '₩', 16), String(p.coins)), el('span', {}, gemIcon(16), String(p.gems))));
+    const actions: Parameters<typeof showModal>[2] = [{ label: '그만두기', back: true }];
+    if (canCoins) actions.push({ label: `${def.price} 코인`, primary: true, onClick: () => send('coins') });
+    if (canGems) actions.push({ label: `다이아 ${gems}`, primary: !canCoins, onClick: () => send('gems') });
+    if (!canGems) actions.push({ label: '다이아 충전', onClick: () => this.host.topUp() });
+    showModal(`'${def.name}' 사기`, body, actions);
   }
 
   /**

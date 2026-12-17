@@ -75,6 +75,9 @@ ICONS = {
     'card_star': '050_item/Item__SuperStar',
     'card_needle': '050_item/Item__ItemNeedleL',
     'coin': '050_item/Item__CoinGold',
+    # 다이아(현금으로 충전하는 재화, src/shared/wallet.ts): 보석 상자·보석 더미. 아이콘 'gem' 은 보석 상자의 파란 보석만 골라 만든다(GEM_FROM)
+    'gem_box': '040_tile/Tile08__BoxJewel00',
+    'gem_pile': '040_tile/Tile08__Jewel00',
     # 보드 칸 표시 (src/game/BoardScene.ts)
     'tile_item': '050_item/Item__Present',
     'tile_curse': '050_item/Item__BlackDevil',
@@ -88,6 +91,34 @@ ICONS = {
     'emote_wow': '010_ui/Emoticon__ShoutSticker_Uni01',
     'emote_sorry': '010_ui/Emoticon__ShoutSticker_Soo01',
 }
+
+# 다이아 아이콘: gem_box 그림에서 이 칸 안의 파란 보석 색만 남기고 어두운 테두리를 두른다
+GEM_FROM = (14, 0, 42, 27)
+GEM_EDGE = (16, 58, 110, 255)
+
+
+def cut_gem(img, Image):
+    """보석 상자 그림에서 파란 보석만(파랑이 빨강보다 30 넘게 밝은 칸) 남기고 1칸 테두리를 두른다"""
+    part = img.crop(GEM_FROM)
+    px = part.load()
+    out = part.copy()
+    po = out.load()
+    for y in range(part.height):
+        for x in range(part.width):
+            r, g, b, a = px[x, y]
+            po[x, y] = (r, g, b, a) if a and b > 120 and b > r + 30 and b >= g - 10 else (0, 0, 0, 0)
+    out = out.crop(out.getbbox())
+    w, h = out.width + 2, out.height + 2
+    gem = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    gem.paste(out, (1, 1))
+    gp = gem.load()
+    solid = {(x, y) for y in range(h) for x in range(w) if gp[x, y][3]}
+    for y in range(h):
+        for x in range(w):
+            if (x, y) not in solid and any((x + dx, y + dy) in solid for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                gp[x, y] = GEM_EDGE
+    return gem
+
 
 # 속성 깃발 색 바꾸기: 원본 깃발(tile_flag, 빨강)의 빨간 천만 이 색으로(금색 장식·흰 무늬·검은 테두리는 그대로)
 FLAG_TINTS = {'tile_flag_1': (40, 110, 255), 'tile_flag_n': (150, 156, 170)}
@@ -1107,6 +1138,8 @@ def build(hub_dir, bnb_dir, out_dir):
         if name == 'tile_flag':
             for other, tint in FLAG_TINTS.items():
                 recolor_red(img, tint).save(os.path.join(out_dir, 'kit', 'icons', f'{other}.png'), optimize=True)
+        if name == 'gem_box':
+            cut_gem(img, Image).save(os.path.join(out_dir, 'kit', 'icons', 'gem.png'), optimize=True)
     # 1-4) 주사위(아이콘과 같은 폴더)
     for name, img in cut_dice(bnb_dir, Image).items():
         img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
@@ -1125,7 +1158,7 @@ def build(hub_dir, bnb_dir, out_dir):
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *FLAG_TINTS, *DICE],
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *FLAG_TINTS, 'gem', *DICE],
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},

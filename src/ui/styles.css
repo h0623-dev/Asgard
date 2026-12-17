@@ -121,7 +121,7 @@ a.btn { color: #fff; }
 .l-me .pic { --s: 40px; border-radius: 12px; border: 2px solid var(--edge); box-shadow: inset 0 0 0 2px var(--hl); background: var(--card2); }
 .l-me-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .l-name { font-family: var(--disp); font-size: 16px; color: #fff; text-shadow: var(--outline); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.l-me-sub { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.l-me-sub { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
 .l-coins { display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 3px; border-radius: 999px; background: var(--bg); border: 2px solid var(--edge); box-shadow: inset 0 2px 0 rgba(0,0,0,.25); }
 .l-coins b { font-size: 16px; color: #fff; text-shadow: var(--outline); }
 .icon-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 14px; border: 2px solid var(--btn-edge); background: linear-gradient(rgba(255,255,255,.28), rgba(255,255,255,0) 50%), linear-gradient(var(--btn-a), var(--btn-b)); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.3), 0 3px 0 var(--btn-edge); position: relative; }
@@ -1069,3 +1069,47 @@ a.btn { color: #fff; }
 .bond-fx b { color: var(--gold); }
 .team-info .bond-list { margin: 2px 0 0; }
 .dex-el { font-weight: 900; text-shadow: 0 1px 0 #fff3, 0 0 3px #0008; }
+
+/* ═══ 재화: 머리줄 코인·다이아, 두 가지 값, 다이아 충전 창(src/ui/wallet-ui.ts) ═══ */
+.l-wallet { display: flex; align-items: center; gap: 4px; }
+.l-wallet .l-coins { padding-right: 8px; }
+.l-gems { cursor: pointer; font: inherit; color: inherit; padding-right: 3px; }
+.l-gems .gem-plus { display: grid; place-items: center; width: 22px; height: 22px; margin-left: 2px; border-radius: 50%; background: linear-gradient(var(--cta-a), var(--cta-b)); border: 2px solid var(--cta-edge); color: var(--cta-ink); font: 900 16px/1 var(--disp); }
+.deco-top .l-gems .gem-plus { width: 18px; height: 18px; font-size: 14px; }
+.price2 { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.price2 > span { display: inline-flex; align-items: center; gap: 1px; }
+.btn .price2 { color: inherit; }
+.deco-item .price2 { gap: 4px; }
+.topup { display: flex; flex-direction: column; gap: 8px; }
+.topup-have { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 16px; }
+.topup-have b { font: 28px var(--disp); color: #fff; text-shadow: var(--outline); }
+.gem-packs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.gem-pack { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px 6px; border: 2px solid var(--edge); border-radius: 14px; background: var(--card2); box-shadow: inset 0 2px 0 var(--hl); color: inherit; font: inherit; }
+.gem-pack:disabled { opacity: .6; }
+.gem-pic { height: 56px; display: grid; place-items: center; }
+.gem-pic .pic img { width: var(--s); height: var(--s); object-fit: contain; image-rendering: pixelated; }
+.gem-n { font: 20px var(--disp); color: #fff; text-shadow: var(--outline); }
+.gem-bonus { font-size: 12px; color: var(--gold); min-height: 16px; }
+.gem-price { pointer-events: none; margin-top: 2px; }
+.notice.warn { color: #ffd2a6; font-size: 12px; }
+.pay-details summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+.pay-notice { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.pay-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pay-rows li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 10px; background: var(--card2); }
+.pay-rows li .grow { display: flex; flex-direction: column; }
+.pay-rows small { font-size: 12px; color: var(--muted); }
+.pay-order { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.buy-body { display: flex; flex-direction: column; gap: 8px; }
+.buy-item { display: flex; align-items: center; gap: 10px; }
+.buy-item > div { display: flex; flex-direction: column; }
+.buy-have { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+.buy-have span { display: inline-flex; align-items: center; gap: 2px; color: #fff; font-weight: 700; }
+/* 머리줄이 좁을 때(코인·다이아 두 칸): 칸을 줄인다 */
+.l-head .l-wallet .l-coins { height: 30px; gap: 3px; }
+.l-head .l-wallet .l-coins b { font-size: 14px; }
+@media (max-width: 380px) {
+  .l-head { gap: 6px; padding: 6px 8px; }
+  .l-head .l-wallet { gap: 3px; }
+  .l-head .l-wallet .l-coins .pic { --s: 18px; }
+  .l-head .l-gems .gem-plus { width: 18px; height: 18px; font-size: 14px; }
+}

@@ -22,7 +22,7 @@ import { TUTORIAL_COINS } from '../shared/tutorial.ts';
 import { hasBadWord } from '../shared/chat.ts';
 import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
-  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type LiveMatch, type OnlineUser, type RankRow, type RoomMember, type ServerMsg, type UserState,
+  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type LiveMatch, type OnlineUser, type PurchaseLog, type RankRow, type RoomMember, type ServerMsg, type UserState,
 } from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
@@ -33,6 +33,7 @@ import { DailyUi, sideButton } from './daily-ui.ts';
 import { DeckEditor, deckMix } from './deck-ui.ts';
 import { DecoEditor } from './deco-ui.ts';
 import { DexBook, charBondList, teamBonds } from './dex-ui.ts';
+import { TopUp, walletHead } from './wallet-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { giftCodeForm } from './gift-ui.ts';
@@ -57,6 +58,11 @@ export interface LobbyState {
   /** 친구 목록과 내 친구 코드(서버 friends) */
   friends: Friend[];
   friendCode: string;
+  /**
+   * 다이아 충전. server: 서버가 충전을 받는다(welcome.pay) / support: 이 앱에서 쓸 수 있나(ok, web 브라우저, old 플러그인이 없는 옛 앱) /
+   * prices: Google Play 가 알려 준 상품 가격 / history: 충전 기록(창을 열 때 받는다) / busy: 결제 창이 열려 있다
+   */
+  pay: { server: boolean; support: 'ok' | 'web' | 'old'; prices: Record<string, string>; history: PurchaseLog[] | null; busy: boolean };
 }
 
 export interface LobbyHost {
@@ -67,6 +73,8 @@ export interface LobbyHost {
   tutorial(): void;
   reconnect(): void;
   googleSignIn(): void;
+  /** 다이아 충전(상품 id) */
+  buyGems(id: string): void;
 }
 
 /** 마지막으로 고른 판 방식·판(기기에만 저장) */
@@ -172,6 +180,8 @@ export class Lobby {
   private readonly decks: DeckEditor;
   private readonly decos: DecoEditor;
   private readonly dex: DexBook;
+  /** 다이아 충전 창 */
+  private readonly topUp: TopUp;
 
   constructor(root: HTMLElement, host: LobbyHost) {
     this.root = root;
@@ -187,11 +197,13 @@ export class Lobby {
       send: (msg) => host.send(msg),
       render: () => this.render(),
     });
+    this.topUp = new TopUp(host);
     this.decos = new DecoEditor({
       get profile() { return host.state.profile; },
       get online() { return host.state.net === 'online'; },
       send: (msg) => host.send(msg),
       render: () => this.render(),
+      topUp: () => this.topUp.open(),
     });
     this.dex = new DexBook({
       get profile() { return host.state.profile; },
@@ -246,6 +258,7 @@ export class Lobby {
 
   render(): void {
     this.syncPlaza();
+    this.topUp.refresh();
     for (const box of [this.plazaBox, this.roomBox]) box.syncMute(); // 채팅 막힘(신고 누적)이 바뀌었을 수 있다
     if (this.root.hidden) return;
     const scroll = this.body.scrollTop;
@@ -364,6 +377,12 @@ export class Lobby {
     this.daily.showAttend(m);
   }
 
+  /** 충전 기록을 받았다(서버 purchases) */
+  onPurchases(): void { this.topUp.onHistory(); }
+
+  /** 다이아 충전 창 */
+  openTopUp(): void { this.topUp.open(); }
+
   /** 이번 시즌 랭킹을 받았다(서버 ranking) */
   onRanking(m: Extract<ServerMsg, { t: 'ranking' }>): void {
     this.ranking = m;
@@ -391,7 +410,7 @@ export class Lobby {
     const info = el('button', { type: 'button', class: 'icon-btn', 'aria-label': '정보·설정' }, uiIcon('person', '정보'));
     info.addEventListener('click', () => { sfx('click'); this.go('info'); });
     info.classList.toggle('on', this.tab === 'info');
-    this.head.replaceChildren(me, el('div', { class: 'l-coins' }, icon('coin', '₩', 24), el('b', {}, String(p?.coins ?? 0))), info);
+    this.head.replaceChildren(me, walletHead(this.host, () => this.topUp.open()), info);
   }
 
   // ── 홈: 한 화면(마당 + 아래 시작 버튼들) ─────────────
@@ -1269,7 +1288,7 @@ export class Lobby {
   private deleteAccount(): void {
     if (!this.online || !this.p) { toast('서버에 연결된 뒤에 지울 수 있습니다'); return; }
     showModal('계정을 지울까요?',
-      `'${this.p.name}' 계정의 닉네임, 캐릭터, 코인, 전적이 서버에서 바로 지워지고 되돌릴 수 없습니다.${this.host.state.google.linked ? ' Google 계정 연결도 함께 지워집니다.' : ''}`, [
+      `'${this.p.name}' 계정의 닉네임, 캐릭터, 코인, 전적이 서버에서 바로 지워지고 되돌릴 수 없습니다.${this.p.gems ? ` 남은 다이아 ${this.p.gems}개도 함께 사라지고 돌려받을 수 없습니다.` : ''}${this.host.state.google.linked ? ' Google 계정 연결도 함께 지워집니다.' : ''}`, [
         { label: '취소', primary: true, back: true },
         { label: '지우기', danger: true, onClick: () => { this.host.send({ t: 'deleteAccount' }); } },
       ]);

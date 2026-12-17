@@ -26,8 +26,9 @@ android {
         // 안드로이드 코드·플러그인을 바꾸면 올리고, 업데이트 묶음에 --min-native 로 알린다(docs/04 8-2).
         // 2: 자동 업데이트 플러그인(@capgo/capacitor-updater) 추가
         // 3: Google 로그인(앱 안의 GoogleSignIn 플러그인, androidx.credentials Credential Manager)
-        versionCode 3
-        versionName "0.3.0"
+        // 4: 다이아 충전(앱 안의 PlayBilling 플러그인, Google Play 결제 라이브러리)
+        versionCode 4
+        versionName "0.4.0"
         resValue "string", "google_web_client_id", googleWebClientId
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -58,6 +59,8 @@ dependencies {
     implementation "androidx.credentials:credentials:1.6.0"
     implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
     implementation "com.google.android.libraries.identity.googleid:googleid:1.2.1"
+    // 다이아 충전(PlayBillingPlugin). 랩 트랙: 결제는 Google Play 결제만(docs/01)
+    implementation "com.android.billingclient:billing:9.2.1"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

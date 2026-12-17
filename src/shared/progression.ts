@@ -25,6 +25,8 @@ export interface Profile extends DecoState {
   id: string;
   name: string;
   coins: number;
+  /** 다이아(현금으로 충전하거나 선물로 받는 재화, src/shared/wallet.ts) */
+  gems: number;
   /** 가진 캐릭터와 레벨 */
   chars: Partial<Record<CharId, number>>;
   /** 출전 팀 3명: [공격, 수비, 작전] 자리 */
@@ -77,7 +79,7 @@ export const KO_COINS = 10;
 
 export function newProfile(id: string, name: string, now: number): Profile {
   return {
-    id, name, coins: STARTING_COINS,
+    id, name, coins: STARTING_COINS, gems: 0,
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
@@ -118,7 +120,7 @@ export function repairProfile(p: Profile): Profile {
   const seasons = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && typeof x.season === 'string').slice(0, SEASONS_MAX)
     .map((x): SeasonRecord => ({ season: x.season, points: num(x.points), tier: tierOf(num(x.points)).id, games: num(x.games), wins: num(x.wins), reward: num(x.reward) }));
   return {
-    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), chars, team,
+    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
     rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, mutedUntil: Math.max(0, num(p.mutedUntil)), dex: repairDex(p.dex), ...repairDecoState({ ...p, chars }),
   };

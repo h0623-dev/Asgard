@@ -19,6 +19,8 @@
  *   저절로 제재한다(채팅 막기·손님 이름으로 바꾸기). 운영자는 reportList(/admin/reports)로 본다
  * - 선물 코드(src/shared/gift.ts): 운영자가 /admin/gifts 에서 만든 코드를 넣으면 보상을 바로 준다. 한 계정은 한 묶음에서 하나만,
  *   틀린 코드는 계정마다 GIFT_TRY_MS 동안 GIFT_TRY_MAX 번까지
+ * - 다이아 충전(src/shared/wallet.ts, play-billing.ts): 앱이 보낸 Google Play 구매 정보의 서명을 확인하고, 결제를 한 이 계정(공개 번호)인지 본 뒤
+ *   다이아를 넣는다. 한 구매 토큰은 한 번만(저장소 purchases). 앱은 답을 받은 뒤에만 Google Play 에 결제를 끝냈다(consume)고 알린다
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import type { WebSocketServer } from 'ws';
@@ -49,9 +51,11 @@ import {
   act, createGame, eventFor, isTeamMode, isVersus, resultPlace, viewFor, waitingSeats,
   type Action, type GameEvent, type GameState, type Pick, type TeamMember,
 } from '../src/shared/rules.ts';
+import { gemPack, packGems } from '../src/shared/wallet.ts';
 import type { GoogleVerifier } from './google.ts';
+import { PLAY_PACKAGE, parsePurchase, type PlayVerifier } from './play-billing.ts';
 import type { AdminAct, AdminGift, AdminGiftCreate, AdminReport } from './admin.ts';
-import { googleKey, guestName, publicId, type ProfileStore, type ReportRow } from './store.ts';
+import { googleKey, guestName, hashToken, publicId, type ProfileStore, type ReportRow } from './store.ts';
 import {
   GIFT_BATCH_MAX, GIFT_CODE_CHARS, GIFT_CODE_LEN, GIFT_TRY_MAX, GIFT_TRY_MS, cleanGiftReward, giftText, giveGift, normalizeGiftCode, type GiftReward,
 } from '../src/shared/gift.ts';
@@ -72,6 +76,8 @@ export interface ServerOptions {
   google?: GoogleVerifier | null;
   /** 광장을 연 사람에게 접속자 목록을 다시 보내는 간격(ms, 바뀌었을 때만) */
   plazaMs?: number;
+  /** Google Play 결제 확인(play-billing.ts). 없으면 다이아 충전을 받지 않는다 */
+  play?: PlayVerifier | null;
 }
 
 /** 채팅 사이 최소 간격(ms) */
@@ -90,6 +96,10 @@ const ONLINE_NOTE_MS = 2 * 60_000;
 const LIVE_MATCH_MAX = 20;
 /** 랭킹 목록을 다시 읽는 간격(ms, 그동안은 읽어 둔 것을 보낸다) */
 const RANKING_CACHE_MS = 10_000;
+/** 충전 기록을 몇 줄까지 보여 주나 */
+const PURCHASE_LIST_MAX = 50;
+/** 한 연결이 동시에 확인하는 결제 수 */
+const PURCHASE_BUSY_MAX = 4;
 /** 이번 시즌 랭크 점수(랭크전을 했을 때만) */
 const pointsOf = (p: Profile, season: string): number | undefined => (p.rank.season === season && p.rank.games > 0 ? p.rank.points : undefined);
 
@@ -158,6 +168,8 @@ class Session {
   requested = new Map<string, number>();
   /** 관전하는 판 */
   watching: Match | null = null;
+  /** 확인 중인 결제 수 */
+  buying = 0;
   readonly conn: Conn;
   constructor(conn: Conn) { this.conn = conn; }
 }
@@ -253,6 +265,7 @@ export class GameServer {
   private readonly botThinkMs: number;
   private readonly log: (msg: string) => void;
   private readonly verifyGoogle: GoogleVerifier | null;
+  private readonly verifyPlay: PlayVerifier | null;
   /** 지금 내보낸 업데이트 묶음의 빌드 번호(latest.json). 이것과 다른 앱은 업데이트를 요구한다. null 이면 확인 안 함 */
   private release: string | null = null;
 
@@ -265,6 +278,7 @@ export class GameServer {
     this.botThinkMs = opts.botThinkMs ?? 700;
     this.log = opts.log ?? (() => {});
     this.verifyGoogle = opts.google ?? null;
+    this.verifyPlay = opts.play ?? null;
     this.plazaMs = opts.plazaMs ?? 2000;
   }
 
@@ -400,7 +414,7 @@ export class GameServer {
         return;
       case 'setDeck': this.applyProfile(s, setDeck(s.profile, msg.slot, msg.cards, msg.name)); return;
       case 'useDeck': this.applyProfile(s, useDeck(s.profile, msg.slot)); return;
-      case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char)); return;
+      case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char, msg.pay ?? 'coins')); return;
       case 'wearDeco': this.applyProfile(s, wearDeco(s.profile, msg.kind, msg.id, msg.char)); return;
       case 'tutorialDone': if (!s.profile.tutorial) this.applyProfile(s, completeTutorial(s.profile)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
@@ -452,6 +466,12 @@ export class GameServer {
         if (typeof msg.key !== 'string' || msg.key.length > 24) return;
         this.applyProfile(s, claimDex(s.profile, msg.key));
         return;
+      case 'purchase':
+        this.purchase(s, msg.data, msg.signature).catch((err) => {
+          this.log(`purchase error: ${(err as Error).message ?? err}`);
+        });
+        return;
+      case 'purchases': this.sendPurchases(s); return;
       default: return;
     }
   }
@@ -494,7 +514,7 @@ export class GameServer {
     s.friendCode = this.store.friendCode(profile.id);
     s.requested.clear();
     this.loadFriends(s);
-    this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid });
+    this.send(s, { t: 'welcome', token, profile, google: this.store.googleLinked(profile.id), uid: s.uid, pay: !!this.verifyPlay });
     if (rolled.ended) this.send(s, { t: 'season', ended: rolled.ended });
     if (day.attended) this.send(s, { t: 'attend', ...day.attended });
     this.pushFriends(s, true);
@@ -534,7 +554,7 @@ export class GameServer {
       return;
     }
     s.pendingGoogle = key;
-    if (s.fresh && me.stats.games === 0 && !this.inPlay(s)) { this.googleSwitch(s); return; }
+    if (s.fresh && me.stats.games === 0 && me.gems === 0 && !this.inPlay(s)) { this.googleSwitch(s); return; } // 다이아가 있으면 버려도 되는 빈 계정이 아니다
     this.send(s, { t: 'google', state: 'other', other: summary(owner) });
   }
 
@@ -1302,6 +1322,46 @@ export class GameServer {
     this.log('gift redeemed');
   }
 
+  // ── 다이아 충전 ──
+  /**
+   * 앱이 보낸 Google Play 구매 하나를 확인한다. 서명이 맞고, 우리 앱·아는 상품·결제가 끝났고, 결제할 때 넣은 공개 번호가 이 계정이면
+   * 다이아를 넣는다. 이미 넣은 구매 토큰이면 넣지 않고 done(앱이 consume 해 Google Play 쪽을 마무리한다).
+   * 확인(await)이 끝난 뒤의 찾기·넣기·저장은 한 번에(그 사이에 다른 메시지가 끼지 않는다) → 같은 결제를 두 번 넣지 않는다
+   */
+  private async purchase(s: Session, data: unknown, signature: unknown): Promise<void> {
+    if (typeof data !== 'string' || typeof signature !== 'string' || !data || data.length > 4000 || signature.length > 1024) return;
+    const token = parsePurchase(data)?.purchaseToken ?? '';
+    const reply = (state: 'granted' | 'done' | 'pending' | 'later' | 'rejected', message?: string) =>
+      this.send(s, { t: 'purchase', token, state, ...(message ? { message } : {}) });
+    if (!this.verifyPlay) { reply('later', '지금은 충전을 확인할 수 없어요. 결제는 남아 있으니 나중에 다시 들어오면 받아요'); return; }
+    if (s.buying >= PURCHASE_BUSY_MAX) { reply('later'); return; }
+    s.buying++;
+    let buy;
+    try { buy = await this.verifyPlay(data, signature); } finally { s.buying--; }
+    if (!this.sessions.has(s) || !s.profile) return; // 확인하는 동안 연결이 끊겼다(앱이 다음 접속 때 다시 보낸다)
+    const me = s.profile;
+    if (!buy) { this.log('purchase: bad signature'); reply('rejected', '결제를 확인하지 못했어요'); return; }
+    const pack = gemPack(buy.productId);
+    if (buy.packageName !== PLAY_PACKAGE || !pack) { this.log(`purchase: unknown product ${buy.packageName}/${buy.productId}`); reply('rejected', '모르는 상품이에요'); return; }
+    if (buy.purchaseState !== 0) { reply('pending', '결제가 끝나면 다이아를 넣어 드려요'); return; }
+    if (buy.obfuscatedAccountId !== s.uid) { reply('rejected', '다른 계정에서 결제한 다이아예요. 결제한 계정으로 들어가면 받아요'); return; }
+    const key = hashToken(`play:${buy.purchaseToken}`);
+    const had = this.store.purchase(key);
+    if (had) { reply(had.profile === me.id ? 'done' : 'rejected', had.profile === me.id ? undefined : '이미 다른 계정에 넣은 결제예요'); return; }
+    const gems = packGems(pack) * buy.quantity;
+    const now = Date.now();
+    if (!this.store.addPurchase({ token: key, profile: me.id, product: pack.id, gems, order: buy.orderId.slice(0, 64), at: now })) { reply('done'); return; }
+    s.fresh = false; // 충전한 계정은 버려도 되는 빈 손님 계정이 아니다(Google 로그인으로 저절로 바꾸지 않는다)
+    this.applyProfile(s, { ok: true, profile: { ...me, gems: me.gems + gems }, note: `다이아 ${gems}개를 충전했어요` });
+    reply('granted');
+    this.log(`purchase: ${pack.id} x${buy.quantity}`);
+  }
+
+  private sendPurchases(s: Session): void {
+    const list = this.store.purchasesOf(s.profile!.id, PURCHASE_LIST_MAX).map((r) => ({ at: r.at, product: r.product, gems: r.gems, order: r.order }));
+    this.send(s, { t: 'purchases', list });
+  }
+
   /** 운영자 화면(/admin/gifts): 묶음 목록 */
   giftList(limit = 200): AdminGift[] {
     return this.store.giftGroups(limit).map((g) => {
@@ -1335,7 +1395,7 @@ export class GameServer {
     const title = typeof req.title === 'string' ? req.title.trim().replace(/\s+/g, ' ') : '';
     if (!title || title.length > 30) return { ok: false, error: '선물 이름을 1~30글자로 적어 주세요' };
     const reward = cleanGiftReward(req.reward);
-    if (!reward) return { ok: false, error: '보상(코인 0~100000, 캐릭터, 꾸미기 20개까지)을 하나 이상 골라 주세요' };
+    if (!reward) return { ok: false, error: '보상(코인 0~100000, 다이아 0~10000, 캐릭터, 꾸미기 20개까지)을 하나 이상 골라 주세요' };
     const starts = Number.isFinite(req.starts) && (req.starts as number) > 0 ? Math.floor(req.starts as number) : now;
     const ends = Number.isFinite(req.ends) && (req.ends as number) > 0 ? Math.floor(req.ends as number) : 0;
     if (ends && ends <= Math.max(starts, now)) return { ok: false, error: '끝나는 때는 시작보다, 그리고 지금보다 뒤여야 해요' };

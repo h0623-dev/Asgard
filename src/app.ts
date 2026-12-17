@@ -8,10 +8,12 @@ import { LocalMatch } from './net/local-match.ts';
 import { TutorialMatch } from './net/tutorial-match.ts';
 import { exitApp } from './platform/native.ts';
 import { googleAvailable, googleSignIn as signInWithGoogle, googleSignOut } from './platform/google-sign-in.ts';
+import { billingSupport, onPlayPurchase, playBuy, playConsume, playPending, playProducts, type PlayPurchaseInfo } from './platform/billing.ts';
 import { localSaveStorage as storage } from './platform/storage.ts';
 import { newProfile, repairProfile, type Profile, type SeasonRecord } from './shared/progression.ts';
 import { seasonName, tierOf } from './shared/ranking.ts';
 import { TUTORIAL_COINS } from './shared/tutorial.ts';
+import { GEM_PACKS } from './shared/wallet.ts';
 import type { ModeId } from './shared/data.ts';
 import type { FriendRel } from './shared/friends.ts';
 import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/protocol.ts';
@@ -53,10 +55,15 @@ export class App implements LobbyHost, MatchHost {
   private googleAsk: 'auto' | 'manual' | null = null;
   /** 켤 때 저절로 하는 Google 로그인은 한 번만 */
   private googleAutoTried = false;
+  /** 이 앱에서 방금 결제 창으로 산 결제(구매 토큰). 서버의 답을 알린다(다시 보내는 예전 결제는 조용히) */
+  private freshBuys = new Set<string>();
 
   constructor(lobbyRoot: HTMLElement, matchRoot: HTMLElement) {
     this.matchRoot = matchRoot;
-    this.state = { profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '', friends: [], friendCode: '' };
+    this.state = {
+      profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '', friends: [], friendCode: '',
+      pay: { server: false, support: 'web', prices: {}, history: null, busy: false },
+    };
     this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
     this.conn.onMessage = (m) => this.onServer(m, false);
     this.conn.onStatus = (s) => {
@@ -74,6 +81,7 @@ export class App implements LobbyHost, MatchHost {
     this.lobby.render();
     if (!new URLSearchParams(location.search).has('offline')) this.conn.start();
     void googleAvailable().then((ok) => { this.state.google.available = ok; this.lobby.render(); });
+    void this.loadBilling();
     // 앱이 다시 앞으로 오면 바로 다시 연결
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && !this.kicked && this.state.net === 'offline') this.conn.reconnectNow();
@@ -163,6 +171,60 @@ export class App implements LobbyHost, MatchHost {
     ]);
   }
 
+  // ── 다이아 충전(src/platform/billing.ts) ──
+  /** 켤 때: 충전을 쓸 수 있는 앱인지, 상품 가격(Google Play 가 정한 이 기기의 통화·형식), 결제 창 밖에서 끝난 결제 받기 */
+  private async loadBilling(): Promise<void> {
+    const pay = this.state.pay;
+    pay.support = await billingSupport();
+    if (pay.support !== 'ok') { this.lobby.render(); return; }
+    await onPlayPurchase((list) => this.sendPurchases(list));
+    for (const p of await playProducts(GEM_PACKS.map((x) => x.id))) pay.prices[p.id] = p.price;
+    this.lobby.render();
+    if (this.state.net === 'online' && pay.server) await this.resendPurchases();
+  }
+
+  /** 끝내지 않은 결제를 서버로 다시 보낸다(결제한 뒤 서버의 답을 받기 전에 앱이 꺼졌거나 끊겼을 때) */
+  private async resendPurchases(): Promise<void> {
+    if (this.state.pay.support !== 'ok') return;
+    this.sendPurchases(await playPending());
+  }
+
+  private sendPurchases(list: PlayPurchaseInfo[]): void {
+    for (const p of list) if (!p.pending) this.conn.send({ t: 'purchase', data: p.data, signature: p.signature });
+  }
+
+  /** 충전 창의 상품 버튼: Google Play 결제 창 → 서버 확인 */
+  async buyGems(id: string): Promise<void> {
+    const pay = this.state.pay;
+    if (pay.busy) return;
+    if (pay.support === 'old') { toast('다이아 충전은 새 앱에서 할 수 있어요. Google Play 에서 앱을 업데이트해 주세요'); return; }
+    if (pay.support !== 'ok') { toast('다이아 충전은 안드로이드 앱에서 할 수 있어요'); return; }
+    if (this.state.net !== 'online' || !this.state.uid) { toast('서버에 연결된 뒤에 충전할 수 있어요'); return; }
+    if (!pay.server) { toast('지금은 충전을 준비하고 있어요. 조금 뒤에 다시 해 주세요'); return; }
+    pay.busy = true;
+    this.lobby.render();
+    const r = await playBuy(id, this.state.uid);
+    pay.busy = false;
+    this.lobby.render();
+    if (r.ok) {
+      for (const p of r.purchases) {
+        if (p.pending) { toast('결제가 끝나면 다이아를 넣어 드려요'); continue; }
+        this.freshBuys.add(p.token);
+      }
+      this.sendPurchases(r.purchases);
+    } else if (r.reason === 'owned') {
+      toast('전에 산 다이아를 먼저 받을게요');
+      await this.resendPurchases();
+    } else if (r.reason === 'error') toast('결제를 하지 못했어요. 잠시 뒤에 다시 해 주세요');
+  }
+
+  /** 서버의 충전 확인: 넣었으면(granted·done) Google Play 쪽 결제를 끝낸다 */
+  private onPurchase(m: Extract<ServerMsg, { t: 'purchase' }>): void {
+    const fresh = this.freshBuys.delete(m.token);
+    if (m.state === 'granted' || m.state === 'done') { void playConsume(m.token); return; }
+    if (fresh && m.message) toast(m.message);
+  }
+
   /** 정보 화면의 'Google 계정으로 로그인' */
   async googleSignIn(): Promise<void> {
     const g = this.state.google;
@@ -213,7 +275,7 @@ export class App implements LobbyHost, MatchHost {
     const me = this.state.profile;
     const lose = this.state.google.linked
       ? '지금 기록은 원래 연결된 Google 계정에 그대로 남습니다.'
-      : `바꾸면 지금 이 기기의 손님 기록${me ? `('${me.name}')` : ''}은 지워지고 되돌릴 수 없습니다.`;
+      : `바꾸면 지금 이 기기의 손님 기록${me ? `('${me.name}')` : ''}은 지워지고 되돌릴 수 없습니다.${me?.gems ? ` 이 기록의 다이아 ${me.gems}개도 함께 사라집니다.` : ''}`;
     const body = el('div', {},
       el('p', { class: 'record-card' }, el('b', {}, other.name), ` · 코인 ${other.coins} · 캐릭터 ${other.chars}명 · ${other.games}판 · 1등 ${other.firsts}번`),
       el('p', {}, `이 기록으로 바꿀까요? ${lose}`));
@@ -284,6 +346,8 @@ export class App implements LobbyHost, MatchHost {
         this.setProfile(m.profile);
         this.state.google.linked = m.google === true;
         this.state.uid = m.uid ?? '';
+        this.state.pay.server = m.pay === true;
+        if (this.state.pay.server) void this.resendPurchases();
         if (this.googleAsk) { this.googleAsk = null; this.state.google.busy = false; }
         if (switched) toast(`Google 계정의 기록('${m.profile.name}')을 불러왔습니다`);
         else void this.googleAuto();
@@ -327,6 +391,13 @@ export class App implements LobbyHost, MatchHost {
         break;
       case 'gift':
         showGift(m.title, m.got);
+        break;
+      case 'purchase':
+        this.onPurchase(m);
+        break;
+      case 'purchases':
+        this.state.pay.history = m.list;
+        this.lobby.onPurchases();
         break;
       case 'queue':
         this.state.queue = { mode: m.mode, waiting: m.waiting, need: m.need, seconds: m.seconds, at: Date.now() };

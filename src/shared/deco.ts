@@ -2,11 +2,12 @@
  * 꾸미기: 캐릭터 장식(머리·등·손), 물풍선 장식, 주사위, 이름표. 그림은 모두 붐힐마을 에셋(CharDeco·BombDeco·IDDeco)이고
  * id 와 원본 그림은 에셋 파이프라인(scripts/boomhill/build_assets.py DECO_WEAR·DECO_BOMB·DECO_DICE·DECO_PLATE)에 같은 이름으로 있다.
  * 주사위는 붐힐 주사위에 같은 이름의 물풍선 무늬를 입힌 것(dice_수박 ↔ bomb_수박).
- * 판 게임 코인으로 사고(결제 아님), 한 번 사면 가진 캐릭터 누구에게나 입힐 수 있다.
+ * 코인(판에서 버는 돈)이나 다이아(충전 재화, 값은 코인 값의 1/10, src/shared/wallet.ts)로 사고, 한 번 사면 가진 캐릭터 누구에게나 입힐 수 있다.
  * 장식은 캐릭터마다 부위별로 하나씩, 물풍선·주사위·이름표는 계정에 하나씩. 남에게는 판(자리 정보)·광장·방에서 보인다.
  */
 import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
 import type { Profile, ProfileResult } from './progression.ts';
+import { gemPriceOf, pay, type PayWith } from './wallet.ts';
 
 /** 캐릭터 장식 부위 */
 export type DecoPart = 'head' | 'back' | 'hand';
@@ -167,13 +168,18 @@ export function wearDeco(p: Profile, kind: unknown, id: unknown, char?: unknown)
   return { ok: true, profile: { ...p, [kind]: id }, note };
 }
 
-/** 코인으로 사기. 사면 바로 입힌다(장식은 char 에게, 물풍선·주사위·이름표는 계정에) */
-export function buyDeco(p: Profile, id: unknown, char?: unknown): ProfileResult {
+/** 다이아 값(코인 값의 1/10, 올림) */
+export const decoGems = (id: DecoId) => gemPriceOf(DECOS[id].price);
+
+/** 코인이나 다이아로 사기(how 를 안 주면 코인). 사면 바로 입힌다(장식은 char 에게, 물풍선·주사위·이름표는 계정에) */
+export function buyDeco(p: Profile, id: unknown, char?: unknown, how: unknown = 'coins'): ProfileResult {
   if (!isDeco(id)) return { ok: false, error: '없는 꾸미기입니다' };
+  if (how !== 'coins' && how !== 'gems') return { ok: false, error: '값을 치를 방법을 골라 주세요' };
   if (p.decos.includes(id)) return { ok: false, error: '이미 가진 꾸미기입니다' };
   const def = DECOS[id];
-  if (p.coins < def.price) return { ok: false, error: '코인이 부족합니다' };
-  const bought: Profile = { ...p, coins: p.coins - def.price, decos: [...p.decos, id] };
+  const paid = pay(p, def.price, how as PayWith);
+  if (!paid) return { ok: false, error: how === 'gems' ? '다이아가 부족합니다' : '코인이 부족합니다' };
+  const bought: Profile = { ...paid, decos: [...p.decos, id] };
   const worn = isPart(def.kind) && !(isChar(char) && p.chars[char]) ? null : wearDeco(bought, def.kind, id, char);
   const profile = worn?.ok ? worn.profile : bought;
   const note = worn?.ok && isPart(def.kind) ? `'${def.name}'을(를) 사서 ${charName(char as CharId)}에게 입혔어요` : `'${def.name}'을(를) 샀어요`;

@@ -26,6 +26,15 @@ export interface GiftCodeRow { code: string; grp: string; title: string; reward:
 /** 운영자 보기: 묶음 하나(codes: 코드 수, uses: 받은 사람 수, sample: 첫 코드) */
 export interface GiftGroup { grp: string; title: string; reward: string; maxUses: number; codes: number; uses: number; starts: number; ends: number; active: boolean; createdAt: number; sample: string }
 
+/**
+ * 다이아 결제 한 줄(server/play-billing.ts). token: Google Play 구매 토큰의 해시(원래 값은 저장하지 않는다), profile: 계정 번호,
+ * product: 상품 id, gems: 넣은 다이아, order: Google 주문 번호, at: 넣은 시각.
+ * 전자상거래법(대금 결제·재화 공급 기록 5년)에 따라 계정을 지워도 PURCHASE_KEEP_DAYS 동안 남긴다(개인정보처리방침)
+ */
+export interface PurchaseRow { token: string; profile: string; product: string; gems: number; order: string; at: number }
+/** 결제 기록 보관 기간(일) */
+export const PURCHASE_KEEP_DAYS = 5 * 365 + 2;
+
 export interface ProfileStore {
   byToken(token: string): Profile | null;
   byId(id: string): Profile | null;
@@ -92,6 +101,14 @@ export interface ProfileStore {
   giftCodesOf(grp: string): { code: string; uses: number; maxUses: number }[];
   /** 묶음을 쓸 수 있게·없게. 바꾼 코드 수 */
   setGiftActive(grp: string, active: boolean): number;
+  /** 결제 기록 찾기(구매 토큰의 해시) */
+  purchase(token: string): PurchaseRow | null;
+  /** 결제 기록 넣기. 이미 있는 구매 토큰이면 넣지 않고 false */
+  addPurchase(r: PurchaseRow): boolean;
+  /** 이 계정의 결제 기록(새것부터) */
+  purchasesOf(profile: string, limit: number): PurchaseRow[];
+  /** before 이전 결제 기록을 지우고 지운 수를 돌려준다(보관 기간) */
+  purgePurchases(before: number): number;
   close(): void;
 }
 
@@ -124,6 +141,7 @@ export class MemoryStore implements ProfileStore {
   private gifts = new Map<string, GiftCodeRow>();
   /** `${grp}\n${profileId}` → 받은 코드 */
   private giftUses = new Map<string, { code: string; at: number }>();
+  private buys = new Map<string, PurchaseRow>();
   byToken(token: string): Profile | null {
     const id = this.byHash.get(hashToken(token));
     const p = id ? this.profiles.get(id) : undefined;
@@ -265,6 +283,23 @@ export class MemoryStore implements ProfileStore {
     for (const g of this.gifts.values()) if (g.grp === grp) { g.active = active; n++; }
     return n;
   }
+  purchase(token: string): PurchaseRow | null {
+    const r = this.buys.get(token);
+    return r ? { ...r } : null;
+  }
+  addPurchase(r: PurchaseRow): boolean {
+    if (this.buys.has(r.token)) return false;
+    this.buys.set(r.token, { ...r });
+    return true;
+  }
+  purchasesOf(profile: string, limit: number): PurchaseRow[] {
+    return [...this.buys.values()].filter((r) => r.profile === profile).sort((a, b) => b.at - a.at).slice(0, limit).map((r) => ({ ...r }));
+  }
+  purgePurchases(before: number): number {
+    const old = [...this.buys.values()].filter((r) => r.at < before);
+    for (const r of old) this.buys.delete(r.token);
+    return old.length;
+  }
   close(): void {}
 }
 
@@ -365,6 +400,16 @@ export class SqlStore implements ProfileStore {
       PRIMARY KEY (grp, profile_id)
     )`);
     db.run('CREATE INDEX IF NOT EXISTS gift_uses_profile ON gift_uses(profile_id)');
+    // 다이아 결제 기록(한 구매 토큰은 한 번만). 계정을 지워도 보관 기간 동안 남긴다
+    db.run(`CREATE TABLE IF NOT EXISTS purchases (
+      token TEXT PRIMARY KEY,
+      profile TEXT NOT NULL,
+      product TEXT NOT NULL,
+      gems INTEGER NOT NULL,
+      order_id TEXT NOT NULL,
+      at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS purchases_profile ON purchases(profile, at)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -512,6 +557,21 @@ export class SqlStore implements ProfileStore {
   }
   setGiftActive(grp: string, active: boolean): number {
     return this.db.all('UPDATE gift_codes SET active = ? WHERE grp = ? RETURNING code', active ? 1 : 0, grp).length;
+  }
+  purchase(token: string): PurchaseRow | null {
+    const r = this.db.get<Omit<PurchaseRow, 'order'> & { order_id: string }>('SELECT * FROM purchases WHERE token = ?', token);
+    return r ? { token: r.token, profile: r.profile, product: r.product, gems: r.gems, order: r.order_id, at: r.at } : null;
+  }
+  addPurchase(r: PurchaseRow): boolean {
+    return this.db.all('INSERT INTO purchases (token, profile, product, gems, order_id, at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(token) DO NOTHING RETURNING token',
+      r.token, r.profile, r.product, r.gems, r.order, r.at).length > 0;
+  }
+  purchasesOf(profile: string, limit: number): PurchaseRow[] {
+    return this.db.all<Omit<PurchaseRow, 'order'> & { order_id: string }>('SELECT * FROM purchases WHERE profile = ? ORDER BY at DESC LIMIT ?', profile, limit)
+      .map((r) => ({ token: r.token, profile: r.profile, product: r.product, gems: r.gems, order: r.order_id, at: r.at }));
+  }
+  purgePurchases(before: number): number {
+    return this.db.all('DELETE FROM purchases WHERE at < ? RETURNING token', before).length;
   }
   close(): void { this.db.close(); }
 }

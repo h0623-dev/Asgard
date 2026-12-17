@@ -17,8 +17,9 @@ import { REPORT_KEEP_DAYS } from '../src/shared/report.ts';
 import { AdminGuard, adminFetch } from '../server/admin.ts';
 import { GameServer } from '../server/game-server.ts';
 import { googleClientId, googleVerifier } from '../server/google.ts';
+import { playLicenseKey, playVerifier } from '../server/play-billing.ts';
 import { releaseVersion } from '../server/manifest.ts';
-import { SqlStore, type SqlDb, type SqlValue } from '../server/store.ts';
+import { PURCHASE_KEEP_DAYS, SqlStore, type SqlDb, type SqlValue } from '../server/store.ts';
 import type { Env } from './env.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -49,13 +50,16 @@ export class GameHub extends DurableObject<Env> {
     super(ctx, env);
     this.store = new SqlStore(doSql(ctx.storage.sql));
     const clientId = googleClientId(env as unknown as Record<string, unknown>);
+    const playKey = playLicenseKey(env as unknown as Record<string, unknown>);
     this.game = new GameServer({
       store: this.store,
       google: clientId ? googleVerifier(clientId) : null,
+      play: playKey ? playVerifier(playKey) : null,
       log: (m) => console.log(m),
     });
     this.game.start();
     console.log(`Google 로그인: ${clientId ? '켜짐' : '꺼짐(GOOGLE_WEB_CLIENT_ID 없음)'}`);
+    console.log(`다이아 충전: ${playKey ? '켜짐' : '꺼짐(PLAY_LICENSE_KEY 없음)'}`);
     // 첫 접속을 받기 전에 지금 내보낸 빌드 번호를 안다(예전 앱이 그 사이에 들어오지 않게)
     void ctx.blockConcurrencyWhile(async () => {
       await this.checkRelease();
@@ -93,7 +97,7 @@ export class GameHub extends DurableObject<Env> {
     }
   }
 
-  /** 하루에 한 번: 오래 쓰지 않은 계정, 보관 기간이 지난 신고 기록 정리(개인정보처리방침) */
+  /** 하루에 한 번: 오래 쓰지 않은 계정, 보관 기간이 지난 신고 기록·결제 기록 정리(개인정보처리방침) */
   async alarm(): Promise<void> {
     const days = Number(this.env.INACTIVE_DAYS ?? 365);
     if (days > 0) {
@@ -102,6 +106,8 @@ export class GameHub extends DurableObject<Env> {
     }
     const r = this.store.purgeReports(Date.now() - REPORT_KEEP_DAYS * DAY);
     if (r) console.log(`purged ${r} reports older than ${REPORT_KEEP_DAYS} days`);
+    const b = this.store.purgePurchases(Date.now() - PURCHASE_KEEP_DAYS * DAY);
+    if (b) console.log(`purged ${b} purchase records older than ${PURCHASE_KEEP_DAYS} days`);
     await this.ctx.storage.setAlarm(Date.now() + DAY);
   }
 
