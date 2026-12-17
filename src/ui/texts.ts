@@ -1,5 +1,5 @@
 /** 화면 문구(게임 방법, 칸 설명, 이모트)와 칸 모양 */
-import { BANANA_STEPS, DUEL_ROUNDS, HELP_STEPS, FLAG_HEAL, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
+import { BANANA_STEPS, DUEL_ROUNDS, FLAG_HEAL, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
 import { ELEMENT_NAMES, ELEMENT_RIVAL, HAND_MAX, HAND_START, POSITIONS, WEATHER_NAMES, type Element, type TileType } from '../shared/data.ts';
 import type { EmoteId } from '../shared/protocol.ts';
 
@@ -26,7 +26,7 @@ export const TILE_HELP: Record<TileType, string> = {
 export const HOW_TO_PLAY: string[] = [
   '2~4팀이 차례로 주사위를 굴려 길을 따라가고, 골에 가장 먼저 닿으면 승리합니다. 판은 붐힐마을·포레스트·해적선·팩토리·베거이 사막·아이스리온 랜드 여섯 곳입니다.',
   '팀전(2:2, 3:3)은 빨강 편과 파랑 편이 번갈아 굴립니다. 우리 편 하나라도 골에 닿으면 우리 편 승리이고, 우리 편끼리는 싸우지 않으며 우리 편 물풍선 함정에도 걸리지 않습니다.',
-  `밀어주기(팀전): 움직이다 우리 편이 선 칸을 지나치면 그 편이 최대 ${HELP_STEPS}칸 앞으로 갑니다. 갈림길·골·상대 물풍선 함정 앞에서는 멈추고, 갇혀 있는 우리 편은 밀 수 없습니다.`,
+  '밀어주기(팀전): 움직이다 우리 편이 선 칸을 지나치면 남은 칸을 반으로 나눠(내림) 우리 편이 먼저 가고, 나는 나머지 반만 갑니다. 남은 4칸이면 2칸씩, 3칸이면 1칸씩(1칸은 없어짐), 1칸이면 밀지 않습니다. 밀린 우리 편은 갈림길에서 길을 무작위로 고르고, 물풍선 함정은 밟고 지나갑니다. 함정 칸에 멈추면 함정에 걸리고, 골에 닿으면 골인! 갇혀 있는 우리 편은 밀 수 없습니다.',
   `1:1 대결은 골 없는 둥근 경기장(버블돔 스타디움)에서 둘이 맞은편부터 돕니다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고 4개를 모두 차지하거나 상대를 탈락시키면 승리, ${DUEL_ROUNDS}라운드가 지나면 깃발이 많은 쪽이 이깁니다.`,
   `팀은 3명입니다. ${POSITIONS[0]} 자리는 덤빌 때 굴리는 공격 주사위 수와 공격력, ${POSITIONS[1]} 자리는 막을 때 굴리는 방어 주사위 수, ${POSITIONS[2]} 자리는 전투 합계에 더하는 작전 보너스를 맡습니다.`,
   '인연이 있는 캐릭터끼리 한 팀이면 판 내내 체력·공격력·전투 값 같은 작은 보너스가 붙습니다(캐릭터 탭 → 도감 → 인연).',

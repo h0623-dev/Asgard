@@ -851,12 +851,16 @@ export class MatchView {
         break;
       case 'help': {
         const n = e.path.length;
+        const lost = e.left % 2 ? ' (홀수라 1칸 줄어듦)' : '';
+        // 민 말과 밀린 말이 같은 칸이라 글이 겹치지 않게, 밀린 말은 잠깐 뒤에 걸어가고 '+N칸'은 다 걸어간 뒤에 띄운다(animMs 'help' 안)
         sc.floatSeat(e.seat, '밀어주기!', '#9dffcf');
-        sc.floatSeat(e.ally, `우리 편 덕분에 +${n}칸`, '#9dffcf');
         sfx('good');
-        this.log(`${this.name(e.seat)}: 우리 편 ${this.name(e.ally)}에게 밀어주기! ${n}칸 앞으로`);
+        this.log(`${this.name(e.seat)}: 우리 편 ${this.name(e.ally)}에게 밀어주기! 남은 ${e.left}칸을 ${e.steps}칸씩 나눠 간다${lost}`);
+        this.alertMe(e.seat, '밀어주기!', `남은 ${e.left}칸을 우리 편과 ${e.steps}칸씩 나눠 가요${lost}`, 'good');
         this.alertMe(e.ally, '우리 편이 밀어 줬다!', `${this.name(e.seat)} 덕분에 ${n}칸 앞으로`, 'good');
+        await wait(ms(450));
         await sc.move(e.ally, e.path, ms(170));
+        sc.floatSeat(e.ally, `우리 편 덕분에 +${n}칸`, '#9dffcf');
         await wait(ms(400));
         break;
       }

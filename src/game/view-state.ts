@@ -74,9 +74,12 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'push':
       v.players[e.seat].tile = e.path[e.path.length - 1];
       break;
-    case 'help':
-      v.players[e.ally].tile = e.path[e.path.length - 1];
+    case 'help': {
+      const a = v.players[e.ally];
+      a.tile = e.path[e.path.length - 1];
+      a.gauge = Math.min(GAUGE_MAX, a.gauge + GAUGE_PER_STEP * e.path.length);
       break;
+    }
     case 'jump':
       v.players[e.seat].tile = e.to;
       break;
