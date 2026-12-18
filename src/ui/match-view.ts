@@ -518,6 +518,7 @@ export class MatchView {
     this.prompt.hidden = true;
     this.prompt.replaceChildren();
     this.scene?.highlight(null);
+    this.scene?.danger(null);
     if (this.ended || f.phase === 'ended') {
       this.action.append(el('div', { class: 'wait-text' }, '경기 끝'));
     } else if (mine && f.phase === 'branch' && f.pending) {
@@ -611,33 +612,38 @@ export class MatchView {
     this.scene?.highlight(pend.options);
   }
 
-  private oddsLine(a: number, b: number, mine: 'atk' | 'def'): HTMLElement {
-    const f = this.final;
-    const A = battleBase(f, a, 'atk');
-    const B = battleBase(f, b, 'def');
-    const odds = battleOdds(f, a, b);
-    const my = mine === 'atk' ? odds : 1 - odds;
-    const fmt = (n: number) => (n >= 0 ? `+${n}` : String(n));
-    return el('div', { class: 'odds' },
-      el('span', {}, `공격 주사위 ${A.dice}개 ${fmt(A.add)}`), el('b', {}, 'VS'), el('span', {}, `방어 주사위 ${B.dice}개 ${fmt(B.add)}`),
-      el('em', { class: my >= 0.5 ? 'good' : 'bad' }, `이길 확률 약 ${Math.round(my * 100)}%`));
-  }
-
-  /** 지나가는 길의 상대: 덤빌까? */
+  /**
+   * 지나가는 길의 상대: 덤빌까? 창을 띄우지 않는다. 판 위 상대 머리에 붐힐 '위험!' 글자와 빨간 화살표(BoardScene.danger),
+   * 아래 조작칸은 통째로 한 줄 정보(상대 얼굴·이름·체력·이길 확률)와 붐힐 큰 버튼 두 개(덤비기!·지나가기)로 바뀐다.
+   * UI 키트가 없는 예전 에셋이면 같은 배치에 보통 버튼으로
+   */
   private renderChallenge(): void {
     const f = this.final;
-    const foe = f.challenge!.foe;
+    const { foe, tile } = f.challenge!;
     const fp = f.players[foe];
-    const go = el('button', { type: 'button', class: 'btn primary' }, '덤비기', el('small', {}, `이기면 상대 체력 -${teamPower(f.players[this.seat])} 이상`));
-    go.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: true } }));
-    const pass = el('button', { type: 'button', class: 'btn' }, '지나가기', el('small', {}, `남은 ${f.move?.steps ?? ''}칸 계속`));
-    pass.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight: false } }));
+    const odds = Math.round(battleOdds(f, this.seat, foe) * 100);
+    const big = (cls: string, card: ItemId, label: string, sub: string, kit: string, fight: boolean) => {
+      const up = uiPic(kit);
+      const b = el('button', {
+        type: 'button', class: `btn chal-btn ${cls}${up ? ' kit' : ''}`,
+        style: up ? `--up:url("${up}");--dn:url("${uiPic(`${kit}_down`)}")` : '',
+      }, cardIcon(card, 30), el('span', {}, el('b', {}, label), el('small', {}, sub)));
+      b.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight } }));
+      return b;
+    };
     this.action.append(el('div', { class: 'wait-text' }, '덤빌까?'));
-    this.showPrompt(el('b', { class: 'prompt-q' }, `${this.name(foe)}이(가) 길에 있다! (체력 ${fp.hp}/${fp.maxHp})`),
-      this.oddsLine(this.seat, foe, 'atk'),
-      el('small', { class: 'muted' }, '지면 체력이 깎이고 뒤로 밀려납니다.'),
-      el('div', { class: 'prompt-row' }, go, pass));
-    this.scene?.highlight([f.challenge!.tile]);
+    this.showPrompt(
+      el('div', { class: 'chal-rib' },
+        portrait(battleBase(f, foe, 'def').char, 28, '', this.tint[foe]),
+        el('b', {}, this.name(foe)),
+        el('span', {}, `체력 ${fp.hp}/${fp.maxHp}`),
+        el('em', { class: odds >= 50 ? 'good' : 'bad' }, `이길 확률 ${odds}%`)),
+      el('div', { class: 'chal-row' },
+        big('primary go', 'balloon', '덤비기!', `이기면 체력 -${teamPower(f.players[this.seat])}↑`, 'btn_start', true),
+        big('pass', 'shoe', '지나가기', `남은 ${f.move?.steps ?? ''}칸 계속`, 'btn_sky', false)));
+    this.prompt.classList.add('chal');
+    this.scene?.highlight([tile]);
+    this.scene?.danger({ tile, seat: foe });
   }
 
   private updateTimer(): void {

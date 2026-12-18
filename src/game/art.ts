@@ -75,8 +75,11 @@ export const decoKey = (id: DecoId) => `deco-${id}`;
 export const diceKey = (id: DecoId, frame: string) => `deco-${id}-${frame}`;
 /** 물풍선 장식: 그림 키 kitKey(bombName(id)), 애니메이션 `${bombName(id)}:idle` */
 export const bombName = (id: DecoId) => `bomb~${id}`;
+/** 판 위에 쓰는 UI 키트 그림(덤비기 때 상대 머리 위 '위험!'·화살표). 예전 에셋에는 없다(없으면 글자·도형으로) */
+export const BOARD_UI = ['danger', 'arrow_down'] as const;
+export const uiKey = (name: (typeof BOARD_UI)[number]) => `ui-${name}`;
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey), ...BOARD_UI.map(uiKey)]);
 export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
 
 /**
@@ -174,6 +177,7 @@ export function queueArt(scene: Phaser.Scene): void {
   load.setPath(ART_BASE);
   for (const name of [...BOARD_ICONS, ...DIE_ICONS, ...FLAG_ICONS]) load.image(iconKey(name), `kit/icons/${name}.png`);
   for (const id of ITEM_IDS) load.image(cardKey(id), `kit/icons/card_${id}.png`);
+  for (const name of BOARD_UI) load.image(uiKey(name), `ui/${name}.png`);
   load.atlas(FX_KEY, 'fx.png', 'fx.json');
   load.json(FX_INFO_KEY, 'fx.json');
   // 지형: 아틀라스(그림)와 같은 JSON 의 pieces(조각 크기·애니메이션)

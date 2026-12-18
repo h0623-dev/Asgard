@@ -321,10 +321,6 @@ a.btn { color: #fff; }
 .prompt-row .btn { flex: 1; display: flex; flex-direction: column; align-items: center; }
 .prompt-row .btn small, .roll small { font-size: 12px; font-weight: 700; opacity: .85; }
 .roll { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.odds { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 8px; font-size: 12px; font-weight: 800; }
-.odds b { color: #ffd84a; }
-.odds em { font-style: normal; width: 100%; text-align: center; }
-.odds em.good { color: #7dff9a; } .odds em.bad { color: #ff9a8a; }
 .branch { padding: 8px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; }
 .branch b { font-size: 14px; }
 .branch small { font-size: 12px; line-height: 1.3; }
@@ -982,6 +978,27 @@ a.btn { color: #fff; }
 .m-prompt { background: linear-gradient(var(--hl), rgba(255,255,255,0) 40px), var(--panel); border: 3px solid var(--edge); border-radius: 20px; padding: 12px; box-shadow: inset 0 0 0 2px var(--hl), 0 5px 0 var(--edge), 0 12px 28px rgba(0,0,0,.4); }
 .prompt-q { font-family: var(--disp); font-size: 18px; color: #fff; text-shadow: var(--outline); }
 .m-prompt .muted { font-size: 13px; }
+/* 덤비기: 창 대신 조작칸 전체를 덮는 한 줄 정보 + 붐힐 큰 버튼 두 개(판 위 상대 머리에는 '위험!'·화살표). 시간 막대는 위에 보인다 */
+.m-prompt.chal { inset: 0; border-radius: 0; border-width: 3px 0 0; padding: 8px; gap: 6px; justify-content: center; overflow: visible; max-height: none; box-shadow: 0 -6px 18px rgba(0,0,0,.35); }
+.m-controls:has(.m-prompt.chal:not([hidden])) .m-timer { z-index: 16; }
+.chal-rib { display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-width: 0; }
+.chal-rib .pic { flex: none; }
+.chal-rib b { font-family: var(--disp); font-weight: 400; font-size: 16px; color: #fff; text-shadow: var(--outline); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chal-rib span { flex: none; font-size: 12px; font-weight: 800; color: #ff9a8a; }
+.chal-rib em { flex: none; font-style: normal; font-size: 12px; font-weight: 800; }
+.chal-rib em.good { color: #7dff9a; } .chal-rib em.bad { color: #ffd84a; }
+.chal-row { display: flex; gap: 8px; }
+.btn.chal-btn { flex: 1; min-width: 0; min-height: 58px; margin: 0; padding: 0 4px; flex-direction: row; gap: 6px; }
+.btn.chal-btn.go { --o: #8a3300; }
+.btn.chal-btn.pass { --o: #0b4f9a; }
+.chal-btn .pic { flex: none; filter: drop-shadow(0 2px 0 rgba(0,0,0,.35)); }
+.chal-btn span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; min-width: 0; }
+.chal-btn b { font-family: var(--disp); font-weight: 400; font-size: 22px; white-space: nowrap; }
+.btn.chal-btn small { font-size: 11px; white-space: nowrap; color: #fff; opacity: 1; text-shadow: 0 1px 0 rgba(0,0,0,.35); }
+/* 붐힐 시작 버튼(주황)·하늘색 버튼 그림: 양 끝은 그대로, 가운데만 늘인다. 누르면 눌린 그림으로 */
+.btn.chal-btn.kit { background: none; border-radius: 0; box-shadow: none; border-style: solid; border-color: transparent; border-width: 0 11px; border-image: var(--up) 0 11 fill stretch; }
+.btn.chal-btn.kit.pass { border-width: 0 7px; border-image: var(--up) 0 7 fill stretch; }
+.btn.chal-btn.kit:not(:disabled):active { box-shadow: none; transform: translateY(2px); border-image-source: var(--dn); }
 .m-mapbtn { font-size: 13px; min-height: 36px; border: 2px solid var(--edge); background: var(--panel); border-radius: 12px; box-shadow: 0 3px 0 var(--edge); font-family: var(--disp); font-weight: 400; text-shadow: var(--outline); }
 /* AI 끼리 싸운 전투: 판 위쪽 작은 결과 창(전투 무대 대신) */
 .dice-pop.quick-pop { align-self: start; margin-top: 40px; padding: 8px 14px; gap: 4px; max-width: calc(100% - 24px); }

@@ -16,7 +16,7 @@ import type { FlagState, GameView, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
-import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, type Kit } from './art.ts';
+import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, uiKey, type Kit } from './art.ts';
 import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
@@ -105,6 +105,9 @@ export class BoardScene extends Phaser.Scene {
   private flagMarks = new Map<number, Phaser.GameObjects.Container>();
   private hl: Phaser.GameObjects.Graphics | null = null;
   private hlTiles: number[] = [];
+  /** 덤비기 때 상대 칸 위 '위험!'·화살표 */
+  private warn: Phaser.GameObjects.Container | null = null;
+  private warnAt: { tile: number; seat: number } | null = null;
   private marker!: Phaser.GameObjects.Graphics;
   private sky: Phaser.GameObjects.Rectangle | null = null;
   private turnSeat = -1;
@@ -301,6 +304,7 @@ export class BoardScene extends Phaser.Scene {
     this.drawMarker();
     this.setWeather(this.view.weather);
     if (this.hlTiles.length) this.highlight(this.hlTiles);
+    if (this.warnAt) this.danger(this.warnAt);
     if (!this.camReady) {
       // 처음에는 판 전체를 보여 주고, 차례인 말 쪽으로 다가간다
       this.camReady = true;
@@ -916,6 +920,52 @@ export class BoardScene extends Phaser.Scene {
     }
     this.tweens.add({ targets: g, alpha: 0.35, duration: 450, yoyo: true, repeat: -1 });
     this.hl = g;
+  }
+
+  /**
+   * 덤비기를 고를 때 길을 막은 상대(seat, 그 말이 선 칸 tile) 머리 위에 붐힐 UI 의 '위험!' 글자와 빨간 아래 화살표를 띄운다(null 이면 지운다).
+   * 화살표 끝은 상대 머리(말 이름표 높이), 가로는 그 상대 말(한 칸에 여럿이면 옆으로 비켜 선 자리). 그림이 없는 예전 에셋이면 빨간 글자와 삼각형으로
+   */
+  danger(at: { tile: number; seat: number } | null): void {
+    if (this.warn) {
+      this.tweens.killTweensOf([this.warn, ...this.warn.list]);
+      this.warn.destroy();
+    }
+    this.warn = null;
+    this.warnAt = at;
+    if (!at) return;
+    const { cell } = this;
+    const t = this.tile(at.tile);
+    const tk = this.tokens[at.seat];
+    const x = tk && !tk.moving && tk.tile === at.tile ? tk.root.x : this.cx(t);
+    // 말 이름표 높이(그림 말이면 칸 윗변 0.75칸 위, 동그라미 말이면 바로 위)
+    const c = this.add.container(x, this.fy(t) - cell * (this.art ? 1.45 : 0.75)).setDepth(D.hl + 1);
+    const art = this.art && this.textures.exists(uiKey('danger')) && this.textures.exists(uiKey('arrow_down'));
+    let arrow: Phaser.GameObjects.Image | Phaser.GameObjects.Graphics;
+    let word: Phaser.GameObjects.Image | Phaser.GameObjects.Text;
+    const aw = cell * 0.7;
+    if (art) {
+      arrow = this.add.image(0, 0, uiKey('arrow_down')).setOrigin(0.5, 1).setDisplaySize(aw, aw);
+      const src = this.textures.get(uiKey('danger')).getSourceImage();
+      const ww = cell * 1.8;
+      word = this.add.image(0, -aw + cell * 0.04, uiKey('danger')).setOrigin(0.5, 0.85).setDisplaySize(ww, (ww * src.height) / src.width);
+    } else {
+      const g = this.add.graphics();
+      g.fillStyle(0xe8342a, 1).lineStyle(Math.max(2, cell * 0.06), 0xffffff, 1);
+      g.fillTriangle(-aw * 0.4, -aw, aw * 0.4, -aw, 0, 0).strokeTriangle(-aw * 0.4, -aw, aw * 0.4, -aw, 0, 0);
+      arrow = g;
+      word = this.text(0, -aw - cell * 0.3, '위험!', 0.5, '#ff4a3a', '#ffffff');
+    }
+    // 글자는 톡 튀어나와 살짝 숨쉬고, 화살표는 위아래로 까딱인다
+    const ws = word.scaleX;
+    word.setAngle(-6).setScale(0);
+    c.add([arrow, word]);
+    this.tweens.add({
+      targets: word, scale: ws, duration: 260, ease: 'Back.easeOut',
+      onComplete: () => { if (word.active) this.tweens.add({ targets: word, scale: ws * 1.06, duration: 520, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' }); },
+    });
+    this.tweens.add({ targets: arrow, y: -cell * 0.14, duration: 380, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.warn = c;
   }
 
   // ── 애니메이션 ───────────────────────────────────────

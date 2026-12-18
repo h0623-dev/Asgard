@@ -408,6 +408,8 @@ UI_ICONS = {
     'slot': ('Prepare__PRE_Bt_Slot-Close', 0), 'slot_x': ('Prepare__PRE_Bt_Slot-Open', 0),
     'team_red': ('Prepare__PRE_SelTeam-Basic00', 0), 'team_blue': ('Prepare__PRE_SelTeam-Basic05', 0),
     'levelup': ('UXMatching__LevelUp', 0),
+    # 덤비기 순간 판 위 상대 머리에: '위험!' 글자, 빨간 아래 화살표
+    'danger': ('Game__NoticeDangerTile', 0), 'arrow_down': ('Game__StartIndicator', 0),
 }
 # 큰 그림(배경·띠 그림): 이름 -> (원본, 자를 곳 또는 None). 반투명 그림자(테두리 밖)는 지운다.
 # 게임 이름 글자가 든 Matching_Back06·07 은 쓰지 않는다
