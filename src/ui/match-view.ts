@@ -32,6 +32,7 @@ import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
 import { showBattle, showClash, showFirstDie, showJudge, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
+import { DIE_REST, dieSrc, preloadDice } from './dice.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 import { SEAT_CSS, wait } from './theme.ts';
@@ -527,8 +528,11 @@ export class MatchView {
       this.renderChallenge();
     } else if (mine) {
       const jailed = f.players[this.seat].jail > 0;
-      const roll = el('button', { type: 'button', class: 'btn primary roll' }, jailed ? '탈출 주사위' : '주사위 굴리기',
-        jailed ? el('small', {}, '2개가 같은 수면 탈출') : '');
+      const die = this.rollDie();
+      const roll = el('button', { type: 'button', class: `btn primary roll${die ? ' has-die' : ''}` }, ...(die ? [die] : []),
+        el('span', { class: 'roll-t' }, el('b', {}, jailed ? '탈출 주사위' : '주사위 굴리기'), jailed ? el('small', {}, '2개가 같은 수면 탈출') : ''));
+      // 그림을 받지 못하면 주사위 없이 글자만
+      die?.addEventListener('error', () => { die.remove(); roll.classList.remove('has-die'); });
       roll.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'roll' } }));
       this.action.append(roll);
     } else {
@@ -548,12 +552,23 @@ export class MatchView {
     this.updateTimer();
   }
 
-  /** 판 위 주사위 창을 이 자리 말과 겹치지 않는 쪽에(말이 화면 아래쪽이면 위, 위쪽이면 아래) */
   /** 그 자리의 꾸미기 주사위(없으면 기본) */
   private diceOf(seat: number): DecoId | null {
     return this.seats[seat]?.look?.dice ?? null;
   }
 
+  /** 굴리기 버튼의 주사위 그림: 내가 낀 꾸미기 주사위(판에서 굴릴 때 나오는 것과 같은 것, 없으면 기본 붐힐 주사위) */
+  private rollDie(): HTMLImageElement | null {
+    if (!hasArt()) return null;
+    const skin = this.diceOf(this.seat);
+    preloadDice(skin);
+    const img = el('img', { class: 'roll-die', src: dieSrc(DIE_REST, skin), alt: '', draggable: 'false' });
+    // 꾸미기 주사위 그림이 없으면 기본 주사위로 한 번 바꾼다(그것도 없으면 버튼이 그림을 뺀다)
+    if (skin) img.addEventListener('error', (e) => { e.stopImmediatePropagation(); img.src = dieSrc(DIE_REST); }, { once: true });
+    return img;
+  }
+
+  /** 판 위 주사위 창을 이 자리 말과 겹치지 않는 쪽에(말이 화면 아래쪽이면 위, 위쪽이면 아래) */
   private popAt(seat: number): PopAt {
     const y = this.scene?.seatScreenY(seat);
     if (y === null || y === undefined || !Number.isFinite(y)) return null;

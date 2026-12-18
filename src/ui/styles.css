@@ -973,6 +973,14 @@ a.btn { color: #fff; }
 .skill-btn.sel, .card-btn.sel { outline: 3px solid var(--sel); outline-offset: 1px; }
 .m-action { min-width: 136px; }
 .roll { font-size: 20px; min-width: 136px; border-radius: 18px; }
+/* 굴리기 버튼: 왼쪽에 내가 낀 꾸미기 주사위(없으면 기본 주사위)가 살랑살랑, 글자는 두 줄로 */
+.roll .roll-t { display: flex; flex-direction: column; align-items: center; line-height: 1.1; }
+.roll .roll-t b { font-weight: inherit; }
+.roll.has-die { flex-direction: row; gap: 4px; padding-left: 4px; padding-right: 8px; }
+.roll.has-die .roll-t b { max-width: 4.4em; word-break: keep-all; text-align: center; }
+.roll-die { flex: none; width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 2px 0 rgba(0,0,0,.35)); animation: die-wob 1.4s ease-in-out infinite; }
+@keyframes die-wob { 0%, 100% { transform: rotate(-12deg); } 50% { transform: translateY(-3px) rotate(10deg); } }
+@media (prefers-reduced-motion: reduce) { .roll-die { animation: none; } }
 .wait-text { font-family: var(--disp); font-weight: 400; font-size: 16px; color: #fff; --o: var(--edge); text-shadow: var(--outline); background: rgba(0,0,0,.2); border: 2px solid rgba(0,0,0,.25); border-radius: 16px; min-width: 136px; }
 /* 전투·갈림길 묻는 창 */
 .m-prompt { background: linear-gradient(var(--hl), rgba(255,255,255,0) 40px), var(--panel); border: 3px solid var(--edge); border-radius: 20px; padding: 12px; box-shadow: inset 0 0 0 2px var(--hl), 0 5px 0 var(--edge), 0 12px 28px rgba(0,0,0,.4); }

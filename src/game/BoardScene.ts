@@ -25,9 +25,14 @@ import { FONT_STACK } from '../ui/font.ts';
 
 /** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
 const FONT = FONT_STACK;
-const D = { ground: -3e6, bridge: -2.95e6, road: -2.9e6, deco: -2.85e6, block: -2.82e6, arrow: -2.81e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
+/** 깊이: 바닥 → 장식(발 y 만큼 더함) → 바탕 누르는 막 → 길 띠 → 발판 → 화살표 → 칸 표시. 장식은 판 높이(수천 px)만큼만 올라가 막 아래에 남는다 */
+const D = { ground: -3e6, deco: -2.85e6, shade: -2.822e6, track: -2.821e6, block: -2.82e6, arrow: -2.81e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
 const mix = mixColor;
+/** 발판 테두리(짙은 남색), 길 띠(바깥 테두리·안), 바탕 누르는 막 */
+const EDGE = 0x1b2238;
+const TRACK = { edge: 0x3a2414, fill: 0x6b4526 } as const;
+const SHADE = { color: 0x0b1630, alpha: 0.2 } as const;
 
 type Dir = 'down' | 'up' | 'left' | 'right';
 
@@ -337,6 +342,9 @@ export class BoardScene extends Phaser.Scene {
     this.statics = [];
     if (this.art && this.mapInfo) this.buildMap(this.mapInfo);
     else this.buildPads();
+    // 바탕(지형·집·나무)을 살짝 눌러 칸이 떠 보이게
+    this.keep(this.add.rectangle(0, 0, this.worldW, this.worldH, SHADE.color, SHADE.alpha).setOrigin(0).setDepth(D.shade));
+    this.buildTrack();
     this.buildBlocks();
     this.buildArrows();
     // 칸 표시
@@ -374,32 +382,65 @@ export class BoardScene extends Phaser.Scene {
     }
   }
 
-  /** 발판 색: 윗면, 옆면, 테두리. 특별한 칸은 칸 색을 옅게 깐 윗면에 진한 테두리 */
-  private blockColors(t: Tile): [top: number, side: number, edge: number] {
-    if (t.type === 'plain') return [0xf6ecd0, 0xb48e58, 0x9a7646];
-    const c = this.tileColor(t);
-    return [mix(c, 0xffffff, 0.62), mix(c, 0x10182a, 0.42), t.type === 'fate' ? 0x8a93a8 : c];
+  /** 발판 색: 윗면, 옆면. 특수 칸은 진한 칸 색(윗면 가운데에는 흰 판을 깐다) */
+  private blockColors(t: Tile): [top: number, side: number] {
+    if (t.type === 'plain') return [0xf6ecd0, 0x8a6a40];
+    // 운명 칸의 칸 색(흰색)은 흰 판과 겹쳐 회색으로
+    const c = t.type === 'fate' ? 0x8a93a8 : this.tileColor(t);
+    return [mix(c, 0xffffff, 0.08), mix(c, 0x10182a, 0.5)];
   }
 
-  /** 칸마다 도톰한 발판: 그림자 → 옆면 → 윗면(테두리와 반짝임). 아래 줄이 위 줄을 덮도록 위에서부터 */
+  /** 칸 밑의 길 띠: 떨어진 칸들이 한 줄로 이어진 길로 보이게(전체 지도에서도 길이 읽힌다) */
+  private buildTrack(): void {
+    const { cell } = this;
+    const g = this.keep(this.add.graphics().setDepth(D.track));
+    const y = (t: Tile) => this.cy(t) + this.lift * 0.5;
+    const band = (w: number, color: number) => {
+      g.lineStyle(w, color, 1);
+      for (const t of this.board.tiles) for (const n of t.next) g.lineBetween(this.cx(t), y(t), this.cx(this.tile(n)), y(this.tile(n)));
+      // 꺾이는 곳이 비지 않게 칸마다 네모를 덧깐다
+      g.fillStyle(color, 1);
+      for (const t of this.board.tiles) g.fillRoundedRect(this.cx(t) - w / 2, y(t) - w / 2, w, w, w * 0.2);
+    };
+    band(cell * 1.04, TRACK.edge);
+    band(cell * 0.9, TRACK.fill);
+  }
+
+  /**
+   * 칸마다 도톰한 발판: 그림자 → 옆면 → 윗면. 모든 칸에 짙은 테두리.
+   * 특수 칸은 높고 진한 칸 색 테두리 안에 흰 판(아이콘이 칸 색에 묻히지 않게), 기본 칸은 낮고 조금 작게 해 둘이 한눈에 갈린다.
+   * 윗면 높이는 모두 같아 칸 표시·말 자리는 그대로다. 아래 줄이 위 줄을 덮도록 위에서부터
+   */
   private buildBlocks(): void {
     const { cell, lift, ox, oy } = this;
     const g = this.keep(this.add.graphics().setDepth(D.block));
     const pad = Math.round(cell * 0.06);
-    const w = cell - pad * 2;
     const r = cell * 0.15;
+    const lw = Math.max(2, cell * 0.055);
+    const box = (t: Tile) => {
+      const plain = t.type === 'plain';
+      const ins = pad + (plain ? Math.round(cell * 0.05) : 0);
+      // below: 옆면 아래 끝(기본 칸은 얇게, 특수 칸은 두껍게)
+      return { plain, x0: ox + t.x * cell + ins, y0: oy + t.y * cell + ins, w: cell - ins * 2, below: plain ? -lift * 0.45 : lift * 0.7 };
+    };
     const tiles = [...this.board.tiles].sort((a, b) => a.y - b.y);
     for (const t of tiles) {
-      g.fillStyle(0x0b1a10, 0.3).fillRoundedRect(ox + t.x * cell + pad + cell * 0.04, oy + t.y * cell + pad + cell * 0.07, w, w, r);
+      const b = box(t);
+      g.fillStyle(0x0b1a10, 0.3).fillRoundedRect(b.x0 + cell * 0.04, b.y0 + cell * 0.07, b.w, b.w, r);
+      g.fillStyle(0x0b1a10, 0.35).fillRoundedRect(b.x0 + cell * 0.03, b.y0 + b.below + cell * 0.08, b.w, b.w, r);
     }
     for (const t of tiles) {
-      const x0 = ox + t.x * cell + pad;
-      const y0 = oy + t.y * cell + pad;
-      const [top, side, edge] = this.blockColors(t);
-      g.fillStyle(side).fillRoundedRect(x0, y0, w, w, r);
+      const { plain, x0, y0, w, below } = box(t);
+      const [top, side] = this.blockColors(t);
+      g.fillStyle(side).fillRoundedRect(x0, y0 + below, w, w, r);
+      g.lineStyle(lw, EDGE, 1).strokeRoundedRect(x0, y0 + below, w, w, r);
       g.fillStyle(top).fillRoundedRect(x0, y0 - lift, w, w, r);
-      g.lineStyle(Math.max(1.5, cell * (t.type === 'plain' ? 0.03 : 0.05)), edge, 1).strokeRoundedRect(x0, y0 - lift, w, w, r);
-      g.fillStyle(0xffffff, 0.4).fillRoundedRect(x0 + w * 0.12, y0 - lift + w * 0.07, w * 0.76, Math.max(2, w * 0.07), Math.max(1, w * 0.035));
+      g.lineStyle(lw, EDGE, 1).strokeRoundedRect(x0, y0 - lift, w, w, r);
+      if (!plain) {
+        const m = w * 0.13;
+        g.fillStyle(0xfffaf0, 1).fillRoundedRect(x0 + m, y0 - lift + m, w - m * 2, w - m * 2, r * 0.7);
+      }
+      g.fillStyle(0xffffff, plain ? 0.4 : 0.55).fillRoundedRect(x0 + w * 0.12, y0 - lift + w * 0.035, w * 0.76, Math.max(2, w * 0.05), Math.max(1, w * 0.025));
     }
   }
 
@@ -407,10 +448,12 @@ export class BoardScene extends Phaser.Scene {
     const look = TILE_LOOK[t.type];
     if (t.type === 'warp') return WARP_COLOR[t.label ?? 'A'] ?? look.color;
     if (t.type === 'weather' && t.el) return ELEMENT_COLOR[t.el];
+    // 깃발 칸(1:1 대결)은 칸에 그린 속성 색으로
+    if (t.type === 'flag') return ELEMENT_COLOR[t.el ?? 'water'];
     return look.color;
   }
 
-  /** 지형이 없을 때: 풀밭과 칸 사이 다리(발판은 buildBlocks) */
+  /** 지형이 없을 때: 풀밭과 장식(길 띠는 buildTrack, 발판은 buildBlocks) */
   private buildPads(): void {
     const { cell, S, ox, oy } = this;
     const b = this.board;
@@ -450,17 +493,6 @@ export class BoardScene extends Phaser.Scene {
         const meta = this.kit!.tiles[pick];
         const o = kitOrigin(meta, 'feet');
         this.keep(this.add.image(px, feet, kitKey(pick), 0).setOrigin(o.x, o.y).setScale(S * 0.82).setDepth(D.deco + feet));
-      }
-    }
-
-    // 이어진 칸 사이의 길(다리)
-    const bridge = this.keep(this.add.graphics().setDepth(D.bridge));
-    for (const t of b.tiles) {
-      for (const n of t.next) {
-        const u = this.tile(n);
-        const [x1, y1, x2, y2] = [this.cx(t), this.cy(t), this.cx(u), this.cy(u)];
-        bridge.lineStyle(cell * 0.4, 0x8a6a3c, 1).lineBetween(x1, y1, x2, y2);
-        bridge.lineStyle(cell * 0.28, 0xd9c28c, 1).lineBetween(x1, y1, x2, y2);
       }
     }
   }
