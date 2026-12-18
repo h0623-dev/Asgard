@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BOARDS, BOARD_IDS, CHAR_IDS, MODES, MODE_IDS, sideOf, type ItemId, type ModeId, type TileType } from '../src/shared/data.ts';
 import { matchCoins, TEAM_COINS } from '../src/shared/progression.ts';
 import {
-  act, createGame, GAUGE_PER_STEP, leaderFoe, resultPlace, standings, type GameEvent, type GameState,
+  act, createGame, GAUGE_PER_STEP, GAUGE_TILE, leaderFoe, resultPlace, standings, type GameEvent, type GameState,
 } from '../src/shared/rules.ts';
 import { randomInt } from '../src/shared/rng.ts';
 import { playBotGame, setups, team } from './helpers/sim.ts';
@@ -89,9 +89,10 @@ describe('team modes', () => {
       s.players.forEach((p) => expect(p.side).toBe(sideOf(mode, p.seat)));
     }
     expect(game('trio').players.map((p) => p.side)).toEqual([0, 1, 0, 1, 0, 1]);
-    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 판마다 정한 칸만큼 더(지금은 모든 판 1칸)
-    for (const id of ['village', 'pirate', 'factory', 'desert']) {
-      expect(game('trio', id).players.map((p) => p.trail.length - 1)).toEqual([0, 2, 2, 4, 4, 6]);
+    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 판마다 정한 칸만큼 더
+    for (const [id, blue] of [['village', 2], ['forest', 2], ['pirate', 2], ['desert', 3], ['ice', 3], ['factory', 4]] as const) {
+      expect(BOARDS[id].blueHead).toBe(blue);
+      expect(game('trio', id).players.map((p) => p.trail.length - 1)).toEqual([0, 1 + blue, 2, 3 + blue, 4, 5 + blue]);
     }
   });
 
@@ -109,10 +110,10 @@ describe('team modes', () => {
     clearOthers(s2, [0, 2]);
     place(s2, 0, T(10).id);
     place(s2, 2, T(11).id);
-    rigMove(s2, 2); // 남은 1칸: 밀어주기 없이 지나간다
+    rigMove(s2, 3);
     const ev2 = ok(act(s2, 0, { t: 'roll' }));
     expect(find(ev2, 'meet')).toBeUndefined();
-    expect(s2.players[0].tile).toBe(T(12).id);
+    expect(s2.players[0].tile).toBe(T(13).id);
   });
 
   it('still challenges a foe of the other side', () => {
@@ -136,54 +137,61 @@ describe('team modes', () => {
     expect(s.players[0].tile).toBe(T(14).id);
   });
 
-  it('splits the steps left with an ally it passes: half each, rounded down', () => {
-    // 10칸에서 5: 11칸(우리 편)에 닿을 때 남은 4칸 → 우리 편 2칸, 나 2칸
+  it('sends an ally it passes half the steps left (rounded down) and still goes all of its own', () => {
+    // 10칸에서 3: 11칸(우리 편)에 닿을 때 남은 2칸 → 우리 편 1칸(12칸 게이지 발판), 나는 2칸 그대로(13칸)
     const s = game('duo');
     clearOthers(s, [0, 2]);
     place(s, 0, T(10).id);
     place(s, 2, T(11).id);
     const gauge = s.players[2].gauge;
-    rigMove(s, 5);
+    rigMove(s, 3);
     const ev = ok(act(s, 0, { t: 'roll' }));
-    expect(find(ev, 'help')).toEqual({ e: 'help', seat: 0, ally: 2, path: [12, 13], left: 4, steps: 2 });
-    expect(s.players[2].tile).toBe(13);
-    expect(s.players[2].trail.slice(-3)).toEqual([11, 12, 13]);
-    expect(s.players[2].gauge).toBe(Math.min(100, gauge + 2 * GAUGE_PER_STEP));
+    expect(find(ev, 'help')).toEqual({ e: 'help', seat: 0, ally: 2, left: 2, steps: 1 });
+    expect(s.players[2].tile).toBe(12);
     expect(s.players[0].tile).toBe(13);
-    // 이동 연출: 내가 11칸까지 간 뒤 밀어 주고 나머지를 간다
-    expect(ev.filter((e) => e.e === 'move' || e.e === 'help').map((e) => e.e)).toEqual(['move', 'help', 'move']);
+    // 밀린 편도 칸마다 게이지가 차고, 멈춘 칸(게이지 발판) 효과를 받는다
+    expect(find(ev, 'tile')).toMatchObject({ seat: 2, kind: 'gauge' });
+    expect(s.players[2].gauge).toBe(Math.min(100, gauge + GAUGE_PER_STEP + GAUGE_TILE));
+    // 연출 순서: 내가 11칸까지 → 밀어주기 → 우리 편 이동·발판 → 내가 나머지 → 다음 차례
+    expect(ev.filter((e) => ['move', 'help', 'tile', 'turn'].includes(e.e)).map((e) => `${e.e}${'seat' in e ? e.seat : ''}`))
+      .toEqual(['move0', 'help0', 'move2', 'tile2', 'move0', 'turn1']);
 
-    // 남은 3칸 → 1칸씩(1칸은 없어진다)
-    const o = game('duo');
-    clearOthers(o, [0, 2]);
-    place(o, 0, T(10).id);
-    place(o, 2, T(11).id);
-    rigMove(o, 4);
-    expect(find(ok(act(o, 0, { t: 'roll' })), 'help')).toMatchObject({ path: [12], left: 3, steps: 1 });
-    expect(o.players[2].tile).toBe(12);
-    expect(o.players[0].tile).toBe(12);
-
-    // 남은 1칸 → 나눌 칸이 없으니 밀지 않고 내가 그대로 간다
-    const one = game('duo');
-    clearOthers(one, [0, 2]);
-    place(one, 0, T(10).id);
-    place(one, 2, T(11).id);
-    rigMove(one, 2);
-    expect(find(ok(act(one, 0, { t: 'roll' })), 'help')).toBeUndefined();
-    expect(one.players[2].tile).toBe(11);
-    expect(one.players[0].tile).toBe(12);
+    // 남은 3칸 → 우리 편 1칸, 나는 3칸 / 남은 1칸 → 밀지 않음
+    for (const [roll, ally, me] of [[4, 12, 14], [2, 11, 12]]) {
+      const o = game('duo');
+      clearOthers(o, [0, 2]);
+      place(o, 0, T(10).id);
+      place(o, 2, T(11).id);
+      rigMove(o, roll);
+      const e2 = ok(act(o, 0, { t: 'roll' }));
+      expect(find(e2, 'help')?.steps).toBe(roll > 2 ? Math.floor((roll - 1) / 2) : undefined);
+      expect([o.players[2].tile, o.players[0].tile]).toEqual([ally, me]);
+    }
   });
 
-  it('halves again for each ally on the same tile (3:3)', () => {
+  it('sends every ally on the tile, and a pushed ally pushes the allies it passes (3:3)', () => {
+    // 같은 칸의 우리 편 둘: 둘 다 남은 4칸의 반(2칸)씩, 나는 4칸
     const s = game('trio');
     clearOthers(s, [0, 2, 4]);
     place(s, 0, T(10).id);
     place(s, 2, T(11).id);
     place(s, 4, T(11).id);
     rigMove(s, 5);
-    const helps = ok(act(s, 0, { t: 'roll' })).filter((e) => e.e === 'help');
-    expect(helps).toMatchObject([{ ally: 2, path: [12, 13], left: 4 }, { ally: 4, path: [12], left: 2 }]);
-    expect(s.players[0].tile).toBe(12);
+    const ev = ok(act(s, 0, { t: 'roll' }));
+    expect(ev.filter((e) => e.e === 'help')).toMatchObject([{ seat: 0, ally: 2, left: 4, steps: 2 }, { seat: 0, ally: 4, left: 4, steps: 2 }]);
+    expect([s.players[2].tile, s.players[4].tile]).toEqual([13, 13]);
+
+    // 밀린 편이 또 우리 편을 지나치면 그 편도 민다: 남은 6칸 → 자리 2가 3칸, 그 길의 자리 4를 남은 2칸의 반(1칸)
+    const c = game('trio');
+    clearOthers(c, [0, 2, 4]);
+    place(c, 0, T(10).id);
+    place(c, 2, T(11).id);
+    place(c, 4, T(12).id);
+    c.turnSteps = 4;
+    rigMove(c, 3);
+    const ev2 = ok(act(c, 0, { t: 'roll' }));
+    expect(ev2.filter((e) => e.e === 'help')).toMatchObject([{ seat: 0, ally: 2, left: 6, steps: 3 }, { seat: 2, ally: 4, left: 2, steps: 1 }]);
+    expect(c.players[4].tile).toBe(13);
   });
 
   it('does not push an ally it lands on, or in solo games', () => {
@@ -214,14 +222,18 @@ describe('team modes', () => {
       place(s, 0, T(22).id);
       place(s, 2, T(23).id);
       rig(s, (r) => 1 + randomInt(r, 6) === 5 && randomInt(r, 2) === k);
-      expect(find(ok(act(s, 0, { t: 'roll' })), 'help')).toMatchObject({ path: [24, T(24).next[k]] });
-      ends.add(s.players[2].tile);
+      const ev = ok(act(s, 0, { t: 'roll' }));
+      const moved = ev.find((e) => e.e === 'move' && e.seat === 2) as Extract<GameEvent, { e: 'move' }>;
+      expect(moved.path).toEqual([24, T(24).next[k]]);
+      // 우리 편이 끝난 뒤(멈춘 칸 효과까지) 나는 갈림길에서 직접 고른다
+      expect(s.phase).toBe('branch');
+      ends.add(moved.path[1]);
     }
     expect([...ends].sort((x, y) => x - y)).toEqual([...T(24).next].sort((x, y) => x - y));
   });
 
-  it('runs a pushed ally over foe traps, springs one it stops on, and can reach the goal', () => {
-    // 지나가는 12칸 함정: 우리 편은 그대로 지나가고(안 걸림), 뒤따르는 나는 걸린다
+  it('plays a pushed ally by the roller rules: traps, forced fights and the goal', () => {
+    // 지나가는 12칸 함정: 밀린 우리 편이 걸려 거기 멈춘다. 함정이 터졌으니 나는 그대로 간다
     const s = game('duo');
     clearOthers(s, [0, 2]);
     s.traps.push({ tile: 12, owner: 1, turns: 1 });
@@ -229,22 +241,21 @@ describe('team modes', () => {
     place(s, 2, T(11).id);
     rigMove(s, 5);
     const ev = ok(act(s, 0, { t: 'roll' }));
-    expect(find(ev, 'help')).toMatchObject({ path: [12, 13] });
-    expect(s.players[2]).toMatchObject({ tile: 13, skip: 0 });
-    expect(ev.filter((e) => e.e === 'trap')).toMatchObject([{ seat: 0, tile: 12 }]);
+    expect(ev.filter((e) => e.e === 'trap')).toMatchObject([{ seat: 2, tile: 12 }]);
+    expect(s.players[2]).toMatchObject({ tile: 12, skip: 1 });
+    expect(ev.filter((e) => e.e === 'move' && e.seat === 0).flatMap((e) => (e as { path: number[] }).path)).toEqual([11, 12, 13, 14, 15]);
 
-    // 멈춘 13칸 함정: 우리 편이 걸린다. 함정이 터졌으니 나는 그대로 간다
-    const t = game('duo');
-    clearOthers(t, [0, 2]);
-    t.traps.push({ tile: 13, owner: 1, turns: 1 });
-    place(t, 0, T(10).id);
-    place(t, 2, T(11).id);
-    rigMove(t, 5);
-    const ev2 = ok(act(t, 0, { t: 'roll' }));
-    expect(ev2.filter((e) => ['move', 'help', 'trap'].includes(e.e)).map((e) => e.e)).toEqual(['move', 'help', 'trap', 'move']);
-    expect(find(ev2, 'trap')).toMatchObject({ seat: 2, tile: 13, turns: 1 });
-    expect(t.players[2].skip).toBe(1);
-    expect(t.players[0].tile).toBe(13);
+    // 지나치는 상대와는 고르지 않고 무조건 전투
+    const f = game('duo');
+    clearOthers(f, [0, 1, 2]);
+    place(f, 0, T(10).id);
+    place(f, 2, T(11).id);
+    place(f, 1, T(12).id);
+    rigMove(f, 5);
+    const ev2 = ok(act(f, 0, { t: 'roll' }));
+    expect(find(ev2, 'meet')?.seat).not.toBe(2);
+    expect(find(ev2, 'clash')).toMatchObject({ a: 2, b: 1, forced: false, pushed: true });
+    expect(find(ev2, 'battle')).toBeDefined();
 
     // 골까지 2칸 앞의 우리 편을 밀면 골인: 우리 편 승리
     const g = game('duo');
@@ -255,7 +266,7 @@ describe('team modes', () => {
     place(g, 2, p2);
     rigMove(g, 5);
     const ev3 = ok(act(g, 0, { t: 'roll' }));
-    expect(find(ev3, 'help')).toMatchObject({ path: [p1, goal] });
+    expect(ev3.find((e) => e.e === 'move' && e.seat === 2)).toMatchObject({ path: [p1, goal] });
     expect(find(ev3, 'finish')).toMatchObject({ seat: 2 });
     expect(g.phase).toBe('ended');
     expect(g.players[0].tile).toBe(p2);

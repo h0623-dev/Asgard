@@ -89,7 +89,7 @@ export async function showClash(host: HTMLElement, e: Extract<GameEvent, { e: 'c
   const side = (seat: number, role: string) => el('div', { class: 'cl-side', style: `--c:${SEAT_CSS[tint[seat]]}` },
     portrait(seats[seat].team[role === '공격' ? 0 : 1].id, 56, '', tint[seat]), el('b', {}, seats[seat].name), el('small', {}, role === '공격' ? '덤빈 팀' : '막는 팀'));
   const box = el('div', { class: 'clash-pop' },
-    el('div', { class: 'cl-title' }, e.forced ? '결투장! 피할 수 없다' : '결투!'),
+    el('div', { class: 'cl-title' }, e.forced ? '결투장! 피할 수 없다' : e.pushed ? '밀려 가다 만났다! 피할 수 없다' : '결투!'),
     el('div', { class: 'cl-row' }, side(e.a, '공격'), el('div', { class: 'cl-vs' }, 'VS'), side(e.b, '수비')));
   host.append(box);
   sfx('vs');

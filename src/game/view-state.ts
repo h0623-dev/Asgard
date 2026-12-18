@@ -74,12 +74,9 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'push':
       v.players[e.seat].tile = e.path[e.path.length - 1];
       break;
-    case 'help': {
-      const a = v.players[e.ally];
-      a.tile = e.path[e.path.length - 1];
-      a.gauge = Math.min(GAUGE_MAX, a.gauge + GAUGE_PER_STEP * e.path.length);
+    case 'help':
+      // 밀린 편의 이동은 뒤따르는 move 이벤트가 옮긴다
       break;
-    }
     case 'jump':
       v.players[e.seat].tile = e.to;
       break;
@@ -135,7 +132,7 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'clash':
       v.phase = 'battle';
       v.move = null;
-      v.battle = { id: e.id, a: e.a, b: e.b, tile: e.tile, resume: 'land', steps: 0, forced: e.forced };
+      v.battle = { id: e.id, a: e.a, b: e.b, tile: e.tile, resume: 'land', steps: 0, forced: e.forced, ...(e.pushed ? { pushed: true } : {}) };
       break;
     case 'battle':
       for (const side of [e.a, e.b]) {

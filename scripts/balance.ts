@@ -7,6 +7,7 @@
  * 팀은 무작위 3명을 '맞는 자리'에 놓는다(공격: 공격 주사위·공격력, 수비: 방어 주사위, 작전: 작전 보너스).
  * 고치기 전에 숫자를 시험해 보려면(파일은 그대로):
  *   BALANCE_TRY='{"bazzi":{"skill":{"cost":50}},"marid":{"hp":11}}' npm run balance -- chars
+ *   BALANCE_BLUE=2 npm run balance -- teams    (팀전 파랑 편 출발 칸 시험, '{"village":2}' 처럼 판마다도)
  */
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -22,6 +23,13 @@ for (const [id, patch] of Object.entries(TRY)) {
   const c = CHARACTERS[id as CharId] as unknown as Record<string, unknown>;
   if (!c) throw new Error(`없는 캐릭터: ${id}`);
   for (const [k, v] of Object.entries(patch)) c[k] = v && typeof v === 'object' ? { ...(c[k] as object), ...v } : v;
+}
+
+// 시험 출발 칸: 팀전 파랑 편이 더 앞에서 출발하는 칸 수(Board.blueHead). 숫자 하나면 모든 판, {"village":2} 처럼 판마다
+const BLUE = JSON.parse(process.env.BALANCE_BLUE ?? 'null') as number | Record<string, number> | null;
+if (BLUE !== null) for (const b of Object.values(BOARDS)) {
+  const n = typeof BLUE === 'number' ? BLUE : BLUE[b.id];
+  if (n !== undefined) b.blueHead = n;
 }
 
 type Team = TeamMember[];

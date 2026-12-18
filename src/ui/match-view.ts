@@ -91,6 +91,8 @@ export class MatchView {
   private deadline: number;
   private queue: Job[] = [];
   private playing = false;
+  /** 지금 전투가 밀어주기로 밀려 가다 만난 것인지(전투 화면 글) */
+  private clashPushed = false;
   private awaiting = false;
   private destroyed = false;
   private scene: BoardScene | null = null;
@@ -764,12 +766,12 @@ export class MatchView {
   }
 
   /** 전투 무대에 세울 두 팀(지금 보고 있는 상태 기준) */
-  private stageInfo(a: number, b: number, forced: boolean): StageInfo {
+  private stageInfo(a: number, b: number, forced: boolean, pushed = false): StageInfo {
     const f = (seat: number) => {
       const p = this.view.players[seat];
       return { seat, tint: this.tint[seat], name: this.name(seat), team: p.team.map((m) => m.id), hp: p.hp, maxHp: p.maxHp, look: this.seats[seat]?.look };
     };
-    return { a: f(a), b: f(b), forced, mySeat: this.seat, board: this.final.board };
+    return { a: f(a), b: f(b), forced, pushed, mySeat: this.seat, board: this.final.board };
   }
 
   private setStageOpen(on: boolean): void {
@@ -850,18 +852,15 @@ export class MatchView {
         await wait(ms(300));
         break;
       case 'help': {
-        const n = e.path.length;
-        const lost = e.left % 2 ? ' (홀수라 1칸 줄어듦)' : '';
-        // 민 말과 밀린 말이 같은 칸이라 글이 겹치지 않게, 밀린 말은 잠깐 뒤에 걸어가고 '+N칸'은 다 걸어간 뒤에 띄운다(animMs 'help' 안)
+        // 민 말과 밀린 말이 같은 칸이라 글이 겹치지 않게 '+N칸'은 잠깐 뒤에 띄운다. 밀린 말의 이동·전투는 뒤따르는 이벤트로 그린다
         sc.floatSeat(e.seat, '밀어주기!', '#9dffcf');
         sfx('good');
-        this.log(`${this.name(e.seat)}: 우리 편 ${this.name(e.ally)}에게 밀어주기! 남은 ${e.left}칸을 ${e.steps}칸씩 나눠 간다${lost}`);
-        this.alertMe(e.seat, '밀어주기!', `남은 ${e.left}칸을 우리 편과 ${e.steps}칸씩 나눠 가요${lost}`, 'good');
-        this.alertMe(e.ally, '우리 편이 밀어 줬다!', `${this.name(e.seat)} 덕분에 ${n}칸 앞으로`, 'good');
+        this.log(`${this.name(e.seat)}: 우리 편 ${this.name(e.ally)}에게 밀어주기! ${e.steps}칸 먼저 보내고, 나는 남은 ${e.left}칸을 그대로 간다`);
+        this.alertMe(e.seat, '밀어주기!', `우리 편이 ${e.steps}칸 먼저 가요. 나는 남은 ${e.left}칸 그대로!`, 'good');
+        this.alertMe(e.ally, '우리 편이 밀어 줬다!', `${this.name(e.seat)} 덕분에 ${e.steps}칸 앞으로. 길에서 만나는 상대와는 꼭 싸워요`, 'good');
         await wait(ms(450));
-        await sc.move(e.ally, e.path, ms(170));
-        sc.floatSeat(e.ally, `우리 편 덕분에 +${n}칸`, '#9dffcf');
-        await wait(ms(400));
+        sc.floatSeat(e.ally, `밀려서 +${e.steps}칸!`, '#9dffcf');
+        await wait(ms(350));
         break;
       }
       case 'jump':
@@ -922,7 +921,8 @@ export class MatchView {
         await sc.trap(e.seat, e.needle, ms(700));
         break;
       case 'clash':
-        this.log(`${this.name(e.a)} → ${this.name(e.b)} 결투!${e.forced ? ' (결투장)' : ''}`);
+        this.clashPushed = !!e.pushed;
+        this.log(`${this.name(e.a)} → ${this.name(e.b)} 결투!${e.forced ? ' (결투장)' : e.pushed ? ' (밀려 가다 만남)' : ''}`);
         if (this.quick(e.a, e.b)) {
           await sc.clash(e.a, e.b, e.tile, ms(QUICK_CLASH_MS - 50));
           break;
@@ -931,7 +931,7 @@ export class MatchView {
           const stage = this.stageOf();
           if (stage) {
             this.setStageOpen(true);
-            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced), ms(1350))]);
+            await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), stage.open(this.stageInfo(e.a, e.b, e.forced, e.pushed), ms(1350))]);
           } else {
             await Promise.all([sc.clash(e.a, e.b, e.tile, ms(700)), showClash(this.fx, e, this.seats, this.tint, ms(1350))]);
           }
@@ -944,7 +944,7 @@ export class MatchView {
         } else if (stage) {
           this.setStageOpen(true);
           const arena = BOARDS[this.view.board].tiles[e.tile]?.type === 'arena';
-          await stage.fight(e, this.stageInfo(e.a.seat, e.b.seat, arena), ms(5900));
+          await stage.fight(e, this.stageInfo(e.a.seat, e.b.seat, arena, this.clashPushed), ms(5900));
           this.setStageOpen(false);
         } else {
           await showBattle(this.fx, e, this.seats, this.tint, this.seat, ms(5900));

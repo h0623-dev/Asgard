@@ -55,7 +55,7 @@ const DIE_STYLE: Record<DieStyle, { fill: number; edge: number; text: string; gl
 export interface Fighter { seat: number; tint: number; name: string; team: CharId[]; hp: number; maxHp: number; look?: Look }
 /** a = 덤빈 팀(왼쪽), b = 막는 팀(오른쪽) */
 /** board: 판 id(배경을 판 테마로) */
-export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; mySeat: number; board: string }
+export interface StageInfo { a: Fighter; b: Fighter; forced: boolean; pushed?: boolean; mySeat: number; board: string }
 
 /** 전투 주사위 하나: 붐힐 주사위 그림 + 나온 수 딱지. 그림이 없으면(예전 에셋) 판에 수만 쓴다 */
 interface Die {
@@ -410,7 +410,7 @@ export class BattleScene extends Phaser.Scene {
     root.addAt(rays, 1);
     this.tweens.add({ targets: rays, angle: 360, duration: 24000, repeat: -1 });
     this.vs = this.label(W / 2, this.Y(236), 'VS', 62, '#ffe14d', '#c2410c').setShadow(0, 4 * u, '#1b2238', 0, true, true);
-    this.sub = this.label(W / 2, this.Y(286), info.forced ? '결투장! 피할 수 없다' : '결투!', 17, '#ffffff');
+    this.sub = this.label(W / 2, this.Y(286), info.forced ? '결투장! 피할 수 없다' : info.pushed ? '밀려 가다 만났다! 피할 수 없다' : '결투!', 17, '#ffffff');
     root.add([this.vs, this.sub]);
     const dots = this.label(0, 0, '카드·기술은 운에 맡겨라!', 13, '#ffffff');
     const bg = this.add.graphics();

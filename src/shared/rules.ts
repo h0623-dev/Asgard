@@ -13,7 +13,8 @@
  *   체력이 0이 되면 탈락. 골에 먼저 닿거나 상대 2팀을 탈락시키면 승리.
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
- *   밀어주기: 움직이다 우리 편이 선 칸을 지나치면 남은 칸을 반씩(내림) 나눠 우리 편이 먼저 가고 나는 남은 반만 간다(helpAllies, 2026-12-17).
+ *   밀어주기: 움직이다 우리 편이 선 칸을 지나치면 그 편이 내 남은 칸의 반(내림)만큼 먼저 가고, 나는 남은 칸을 그대로 간다.
+ *   밀린 편은 주사위를 던진 사람과 같은 규칙으로 간다(함정·멈춘 칸·골). 다만 갈림길은 무작위, 지나치는 상대와는 무조건 전투(passBy, 2026-12-18).
  * 1:1 대결: 골 없는 둥근 판을 둘이 맞은편에서 출발해 서로 반대 방향으로 돈다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고(상대 것이면 빼앗고),
  *   내 깃발에 멈추면 체력을 조금 회복한다. 깃발 4개를 모두 차지하거나 상대를 탈락시키면 승리.
  *   DUEL_ROUNDS 라운드가 지나면 깃발이 많은 쪽, 같으면 남은 체력 비율이 높은 쪽이 이긴다.
@@ -111,6 +112,8 @@ export interface BattleState {
   resume: 'land' | 'continue';
   steps: number;
   forced: boolean;
+  /** 밀어주기로 밀려 가다 지나친 상대와의 피할 수 없는 전투 */
+  pushed?: boolean;
   /** 무작위로 나온 카드·기술(덤빈 팀, 막는 팀) */
   picks: [Pick, Pick];
 }
@@ -131,8 +134,15 @@ export interface GameState {
   turnSteps: number;
   /** 이번 턴에 물살을 탔는지(한 턴에 1번) */
   boosted: boolean;
-  /** 진행 중인 이동(남은 칸). helped: 이번 이동에서 이미 밀어 준 우리 편 자리 */
-  move: { steps: number; choice?: number; helped?: number[] } | null;
+  /**
+   * 진행 중인 이동(남은 칸). seat: 움직이는 자리(없으면 차례인 사람, 밀어주기로 밀린 편이면 그 자리).
+   * recheck: 지금 선 칸을 다시 지나가는 칸으로 본다(밀어 준 뒤 이어 갈 때, 같은 칸의 다른 우리 편·상대)
+   */
+  move: { seat?: number; steps: number; choice?: number; recheck?: boolean } | null;
+  /** 밀어주기로 잠깐 멈춘 이동들(밀린 편의 이동이 끝나면 맨 뒤 것부터 이어 간다) */
+  resume?: { seat: number; steps: number }[];
+  /** 이번 턴에 이미 밀어 준 자리(한 턴에 한 번) */
+  helped?: number[];
   /** 갈림길 선택 대기 */
   pending: { steps: number; options: number[] } | null;
   /** 상대를 지나가는 중: 덤빌지 고르기 */
@@ -195,9 +205,8 @@ export type GameEvent =
   | { e: 'meet'; seat: number; foe: number; tile: number; steps: number }
   | { e: 'pass'; seat: number; foe: number }
   | { e: 'push'; seat: number; path: number[]; reason: 'banana' | 'lose' | 'fate' }
-  /** 팀전 밀어주기: seat 이 지나치며 우리 편 ally 를 path 대로 앞으로 보냄 */
-  /** 밀어주기: left 는 밀기 전 내 남은 칸, steps 는 반으로 나눈 칸(우리 편이 간 칸이자 내가 더 갈 칸) */
-  | { e: 'help'; seat: number; ally: number; path: number[]; left: number; steps: number }
+  /** 팀전 밀어주기: seat 이 지나치며 우리 편 ally 를 steps 칸 보냄(left = 내 남은 칸, 나는 그대로 다 간다). 밀린 편의 이동은 뒤따르는 move 등 */
+  | { e: 'help'; seat: number; ally: number; left: number; steps: number }
   | { e: 'jump'; seat: number; to: number; reason: 'warp' | 'fate' }
   | { e: 'boost'; seat: number; steps: number }
   | { e: 'tile'; seat: number; tile: number; kind: TileType; gauge?: number; luck?: Luck; weather?: Element; lost?: number }
@@ -209,7 +218,7 @@ export type GameEvent =
   | { e: 'item'; seat: number; item: ItemId; target?: number; heal?: number; tile?: number }
   | { e: 'skill'; seat: number; char: CharId; cost: number; heal?: number }
   | { e: 'trap'; seat: number; tile: number; owner: number; needle: boolean; turns: number }
-  | { e: 'clash'; id: number; a: number; b: number; tile: number; forced: boolean }
+  | { e: 'clash'; id: number; a: number; b: number; tile: number; forced: boolean; pushed?: boolean }
   | { e: 'battle'; id: number; tile: number; a: BattleSide; b: BattleSide; winner: 'a' | 'b'; rerolls: number; swapped: boolean }
   | { e: 'steal'; from: number; to: number; items: (ItemId | undefined)[] }
   | { e: 'out'; seat: number; by: number }
@@ -271,7 +280,7 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
   });
   const s: GameState = {
     v: 3, board, mode, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
-    turnDice: 0, turnSteps: 0, boosted: false, move: null, pending: null, challenge: null, battle: null,
+    turnDice: 0, turnSteps: 0, boosted: false, move: null, resume: [], helped: [], pending: null, challenge: null, battle: null,
     battleSeq: 0, weather: null, traps: [], flags: b.tiles.filter((t) => t.type === 'flag').map((t) => ({ tile: t.id, el: t.el ?? 'water', side: null })),
     players, outs: [], winner: null, ranking: null,
   };
@@ -285,8 +294,9 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
 
 /**
  * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정). 개인전은 HEAD_START, 팀전은 자리 번호만큼에 나중에 굴리는
- * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 봇끼리 재어(2026-12-17 운빨 전투 뒤, 판마다 2만 판) 모든 판
- * +1칸에서 빨강 편 승률 48.5~51.2%(운빨 전투 전에는 해적선·팩토리·베거이 사막만 +2칸이었음). 둥근 판은 맞은편에서 출발하니 0
+ * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 밀어주기를 '나는 남은 칸 그대로, 우리 편은 반'으로 바꾼 뒤(2026-12-18)
+ * 먼저 굴리는 빨강 편이 51.5% 로 앞서서 판마다 다시 맞춤: 붐힐마을·포레스트·해적선 +2, 베거이 사막·아이스리온 랜드 +3, 팩토리 +4칸
+ * → 봇끼리 판마다 2만 판 빨강 편 49.0~51.2%(평균 50.0%). `BALANCE_BLUE` 로 시험(scripts/balance.ts). 둥근 판은 맞은편에서 출발하니 0
  */
 export function headStart(s: { board: string; mode?: ModeId }, seat: number): number {
   const b = BOARDS[s.board];
@@ -521,20 +531,30 @@ function trapFor(s: GameState, p: PlayerState, tile: number): Trap | undefined {
   return s.traps.find((tr) => tr.tile === tile && areFoes(s, tr.owner, p.seat));
 }
 
+/** 지금 움직이는 사람: 보통은 차례인 사람, 밀어주기로 밀린 편이 가는 동안은 그 편 */
+const moverOf = (s: GameState): PlayerState => s.players[s.move?.seat ?? s.turn];
+
 /**
  * s.move 의 남은 칸만큼 한 칸씩 간다.
  * 멈추는 곳: 갈림길(고르기), 상대를 지나갈 때(덤빌지 고르기, 결투장이면 바로 전투), 물풍선 함정, 골.
+ * 밀어주기로 밀린 편(차례가 아닌 사람)은 갈림길을 무작위로 고르고 지나치는 상대와 무조건 싸운다(고를 것이 없다).
  */
 function advance(s: GameState, ev: GameEvent[]): void {
-  const p = s.players[s.turn];
+  const p = moverOf(s);
   const mv = s.move!;
+  const pushed = p.seat !== s.turn;
   let path: number[] = [];
   const flush = () => { if (path.length) { ev.push({ e: 'move', seat: p.seat, path }); path = []; } };
+  if (mv.recheck) {
+    mv.recheck = false;
+    if (mv.steps > 0 && passBy(s, p, p.tile, ev, flush)) return;
+  }
   while (mv.steps > 0) {
     const next = nextOf(s, p.seat, tileOf(s, p.tile));
     if (next.length === 0) { mv.steps = 0; break; }
     let nxt: number;
     if (mv.choice !== undefined) { nxt = mv.choice; mv.choice = undefined; }
+    else if (next.length > 1 && pushed) nxt = next[randomInt(s, next.length)];
     else if (next.length > 1) {
       flush();
       s.phase = 'branch';
@@ -562,18 +582,7 @@ function advance(s: GameState, ev: GameEvent[]): void {
       endTurn(s, ev);
       return;
     }
-    if (mv.steps > 0) {
-      if (helpAllies(s, p, nxt, ev, flush)) return;
-      const foe = foeAt(s, p, nxt);
-      if (foe) {
-        flush();
-        if (t.type === 'arena') { startBattle(s, p, foe, 'continue', true, ev); return; }
-        s.phase = 'challenge';
-        s.challenge = { foe: foe.seat, tile: nxt };
-        ev.push({ e: 'meet', seat: p.seat, foe: foe.seat, tile: nxt, steps: mv.steps });
-        return;
-      }
-    }
+    if (mv.steps > 0 && passBy(s, p, nxt, ev, flush)) return;
   }
   flush();
   s.move = null;
@@ -581,43 +590,40 @@ function advance(s: GameState, ev: GameEvent[]): void {
 }
 
 /**
- * 팀전 밀어주기: p 가 우리 편이 선 칸을 지나칠 때 남은 칸(R)을 반씩 나눈다(내림).
- * 우리 편이 먼저 floor(R/2) 칸을 가고, 나는 floor(R/2) 칸만 더 간다(R 이 홀수면 1칸은 없어진다). R<2 이면 밀지 않는다.
- * 밀린 편은 갈림길에서 길을 무작위로 고르고, 물풍선 함정은 밟고 지나간다. 멈춘 칸이 상대 함정이면 걸리고, 골에 닿으면 골인이다.
- * 멈춘 칸의 다른 발판 효과·전투는 없다. 물풍선에 갇혔거나 감옥에 있는 편은 밀지 않고, 한 번 움직이는 동안 같은 편은 한 번만 민다(s.move.helped).
- * 밀린 편의 골인으로 판이 끝나면 true.
+ * 남은 칸이 있는 채로 tile 을 지나갈 때. 멈추면(밀어주기·덤빌지 고르기·전투) true.
+ * 팀전 밀어주기: 그 칸의 우리 편을 내 남은 칸의 반(내림)만큼 먼저 보낸다. 나는 남은 칸을 그대로 갖고 기다렸다가,
+ * 밀린 편의 이동(전투·함정·멈춘 칸 효과까지)이 끝나면 이 칸부터 이어 간다(s.resume, endTurn).
+ * 물풍선에 갇혔거나 감옥에 있는 편, 이번 턴에 이미 밀린 편, 지금 움직이는 중인 사람은 밀지 않는다. 남은 칸이 1칸이면 밀지 않는다.
  */
-function helpAllies(s: GameState, p: PlayerState, tile: number, ev: GameEvent[], flush: () => void): boolean {
-  const mv = s.move;
-  if (!mv || !isTeamMode(s) || boardOf(s).ring) return false;
-  for (const a of s.players) {
-    const share = Math.floor(mv.steps / 2);
-    if (share < 1) break;
-    if (a.seat === p.seat || areFoes(s, p.seat, a.seat) || a.tile !== tile || !alive(a) || a.skip > 0 || a.jail > 0) continue;
-    const helped = (mv.helped ??= []);
-    if (helped.includes(a.seat)) continue;
-    helped.push(a.seat);
-    const path: number[] = [];
-    let goal = false;
-    while (path.length < share && !goal) {
-      const next = nextOf(s, a.seat, tileOf(s, a.tile));
-      if (!next.length) break;
-      const nx = next.length > 1 ? next[randomInt(s, next.length)] : next[0];
-      a.tile = nx;
-      a.trail.push(nx);
-      path.push(nx);
-      a.gauge = Math.min(GAUGE_MAX, a.gauge + GAUGE_PER_STEP);
-      goal = tileOf(s, nx).type === 'goal';
-    }
-    if (!path.length) continue;
+function passBy(s: GameState, p: PlayerState, tile: number, ev: GameEvent[], flush: () => void): boolean {
+  const mv = s.move!;
+  const ally = pushTarget(s, p, tile);
+  if (ally) {
     flush();
-    ev.push({ e: 'help', seat: p.seat, ally: a.seat, path, left: mv.steps, steps: share });
-    mv.steps = share;
-    if (goal) { s.move = null; finish(s, a, ev); return true; }
-    const trap = trapFor(s, a, a.tile);
-    if (trap) springTrap(s, a, trap, ev);
+    const steps = Math.floor(mv.steps / 2);
+    (s.helped ??= []).push(ally.seat);
+    (s.resume ??= []).push({ seat: p.seat, steps: mv.steps });
+    ev.push({ e: 'help', seat: p.seat, ally: ally.seat, left: mv.steps, steps });
+    s.move = { seat: ally.seat, steps };
+    advance(s, ev);
+    return true;
   }
-  return false;
+  const foe = foeAt(s, p, tile);
+  if (!foe) return false;
+  flush();
+  if (tileOf(s, tile).type === 'arena') { startBattle(s, p, foe, 'continue', true, ev); return true; }
+  if (p.seat !== s.turn) { startBattle(s, p, foe, 'continue', false, ev, true); return true; }
+  s.phase = 'challenge';
+  s.challenge = { foe: foe.seat, tile };
+  ev.push({ e: 'meet', seat: p.seat, foe: foe.seat, tile, steps: mv.steps });
+  return true;
+}
+
+function pushTarget(s: GameState, p: PlayerState, tile: number): PlayerState | null {
+  if (!isTeamMode(s) || boardOf(s).ring || !s.move || s.move.steps < 2) return null;
+  const busy = new Set([s.turn, ...(s.resume ?? []).map((r) => r.seat), ...(s.helped ?? [])]);
+  return s.players.find((a) => a.seat !== p.seat && !areFoes(s, p.seat, a.seat) && a.tile === tile && alive(a)
+    && a.skip === 0 && a.jail === 0 && !busy.has(a.seat)) ?? null;
 }
 
 /** 멈춘 칸: 상대가 있으면 전투, 없으면 발판 효과 */
@@ -654,7 +660,7 @@ function tileEffect(s: GameState, p: PlayerState, kind: TileType, t: Tile, ev: G
       s.boosted = true;
       const steps = t.n ?? 3;
       ev.push({ e: 'boost', seat: p.seat, steps });
-      s.move = { steps };
+      s.move = { seat: p.seat, steps };
       advance(s, ev);
       return;
     }
@@ -833,6 +839,7 @@ function soloStandings(s: AnyState): number[] {
 function endGame(s: GameState, reason: EndReason, winner: number | null, ev: GameEvent[]): void {
   s.phase = 'ended';
   s.move = null;
+  s.resume = [];
   s.pending = null;
   s.challenge = null;
   s.battle = null;
@@ -842,8 +849,21 @@ function endGame(s: GameState, reason: EndReason, winner: number | null, ev: Gam
   ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner, side: s.players[s.winner].side });
 }
 
+/** 지금 움직이던 사람의 일이 끝남: 밀어주기로 멈춰 둔 이동이 있으면 그것부터 이어 가고, 없으면 다음 차례로 */
 function endTurn(s: GameState, ev: GameEvent[]): void {
   if (s.phase === 'ended') return;
+  const back = s.resume?.pop();
+  if (back) {
+    s.phase = 'act';
+    s.pending = null;
+    s.challenge = null;
+    s.battle = null;
+    s.move = { seat: back.seat, steps: back.steps, recheck: true };
+    if (!alive(s.players[back.seat])) { s.move = null; endTurn(s, ev); return; }
+    advance(s, ev);
+    return;
+  }
+  s.helped = [];
   const me = s.players[s.turn];
   if (me.peace > 0) me.peace--;
   s.move = null;
@@ -945,14 +965,15 @@ function useTurnSkill(s: GameState, p: PlayerState, idx: number, ev: GameEvent[]
 
 // ── 전투 ──
 /** 둘 다 기다리지 않는다: 카드·기술을 무작위로 정하고 바로 결과를 낸다 */
-function startBattle(s: GameState, a: PlayerState, b: PlayerState, resume: 'land' | 'continue', forced: boolean, ev: GameEvent[]): void {
+function startBattle(s: GameState, a: PlayerState, b: PlayerState, resume: 'land' | 'continue', forced: boolean, ev: GameEvent[], pushed = false): void {
   s.phase = 'battle';
   s.battle = {
     id: ++s.battleSeq, a: a.seat, b: b.seat, tile: a.tile, resume, steps: s.move?.steps ?? 0, forced,
     picks: [randomPick(s, a), randomPick(s, b)],
   };
+  if (pushed) s.battle.pushed = true;
   s.move = null;
-  ev.push({ e: 'clash', id: s.battle.id, a: a.seat, b: b.seat, tile: a.tile, forced });
+  ev.push({ e: 'clash', id: s.battle.id, a: a.seat, b: b.seat, tile: a.tile, forced, ...(pushed ? { pushed } : {}) });
   resolveBattle(s, ev);
 }
 
@@ -1086,7 +1107,7 @@ function resolveBattle(s: GameState, ev: GameEvent[]): void {
 
   if (winner === 'a' && alive(A)) {
     if (bt.resume === 'continue' && bt.steps > 0) {
-      s.move = { steps: bt.steps };
+      s.move = { seat: A.seat, steps: bt.steps };
       advance(s, ev);
       return;
     }
