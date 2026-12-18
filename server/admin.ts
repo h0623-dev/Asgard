@@ -210,7 +210,7 @@ textarea{width:100%;min-height:120px;font:13px ui-monospace,monospace}
  <label>코인 <input type="number" id="coins" min="0" value="0"> <span class="muted" id="coinMax"></span></label>
  <label>다이아 <input type="number" id="gems" min="0" value="0"> <span class="muted" id="gemMax"></span> <span class="muted">(무료로 주는 다이아예요)</span></label>
  <div>캐릭터 <span class="muted">(이미 가진 사람은 코인으로 받아요)</span><div class="pick" id="chars"></div></div>
- <details><summary>꾸미기 고르기 <span class="muted" id="decoN"></span></summary><div id="decos"></div></details>
+ <details><summary>꾸미기 고르기 <span class="muted" id="decoN"></span> <span class="muted">(장식·물풍선·주사위는 받는 사람의 대표 캐릭터가, 이름표는 계정이 받아요)</span></summary><div id="decos"></div></details>
  <label>쓸 수 있는 때(대한민국 시간, 비우면 지금부터) <input type="datetime-local" id="starts"> ~ <input type="datetime-local" id="ends"> <span class="muted">끝을 비우면 끝 없음</span></label>
  <div style="margin-top:8px">
   <label><input type="radio" name="kind" value="shared" checked> <b>같이 쓰는 코드</b> — 코드 하나를 여러 사람이 써요(한 사람은 한 번)</label>

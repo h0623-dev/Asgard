@@ -7,9 +7,10 @@
  *   · 같이 쓰는 코드: 코드 하나를 여러 사람이 쓴다(묶음 = 코드). 쓸 수 있는 사람 수(maxUses)를 정할 수 있다(0 이면 제한 없음).
  *   · 한 번만 쓰는 코드: 같은 묶음에 코드를 여러 개 만들고, 코드마다 한 사람만 쓴다(maxUses 1).
  * - 이미 가진 캐릭터·꾸미기는 코인으로 바꿔 준다(뽑기에서 겹친 캐릭터와 같은 DUPLICATE_REFUND).
+ * - 장식·물풍선·주사위는 캐릭터마다 따로 가지므로 대표 캐릭터(팀 첫 자리)가 받는다(사용자 2026-12-18). 이름표는 계정에.
  */
 import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
-import { DECOS, type DecoId } from './deco.ts';
+import { DECOS, isCharKind, leadOf, type DecoId } from './deco.ts';
 import { DUPLICATE_REFUND, type Profile } from './progression.ts';
 
 /** 만드는 코드에 쓰는 글자(헷갈리는 0·O·1·I·L 은 뺌) */
@@ -86,9 +87,22 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
     else { chars[c] = 1; got.push(`캐릭터 ${CHARACTERS[c].name}`); }
   }
   const decos = [...p.decos];
+  const charDecos = { ...p.charDecos };
+  const lead = leadOf({ team: p.team, chars });
   for (const d of r.decos) {
-    if (decos.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${DECOS[d].name}(이미 있어서 ${DUPLICATE_REFUND}코인)`); }
-    else { decos.push(d); got.push(DECOS[d].name); }
+    const name = DECOS[d].name;
+    // 이름표: 계정에
+    if (!isCharKind(DECOS[d].kind)) {
+      if (decos.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${name}(이미 있어서 ${DUPLICATE_REFUND}코인)`); }
+      else { decos.push(d); got.push(name); }
+      continue;
+    }
+    // 장식·물풍선·주사위: 대표 캐릭터에게(캐릭터가 하나도 없으면 코인으로)
+    if (!lead) { coins += DUPLICATE_REFUND; got.push(`${name}(받을 캐릭터가 없어 ${DUPLICATE_REFUND}코인)`); continue; }
+    const who = CHARACTERS[lead].name;
+    const list = charDecos[lead] ?? [];
+    if (list.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${name}(${who}에게 이미 있어서 ${DUPLICATE_REFUND}코인)`); }
+    else { charDecos[lead] = [...list, d]; got.push(`${name}(${who}에게)`); }
   }
-  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, decos }, got };
+  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, decos, charDecos }, got };
 }

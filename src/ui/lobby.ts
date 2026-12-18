@@ -1225,7 +1225,7 @@ export class Lobby {
         el('div', { class: 'row account-row' }, privacyLink, el('div', { class: 'grow' }), remove)),
       el('section', { class: 'card gift-card' }, cardHead('선물 코드', helpButton('선물 코드', () => paras(
         '이벤트나 소식에서 받은 코드를 넣으면 코인·캐릭터·꾸미기 선물을 바로 받아요.',
-        '코드마다 한 계정이 한 번만 받을 수 있어요. 이미 가진 캐릭터나 꾸미기는 코인으로 바꿔 줘요.',
+        '코드마다 한 계정이 한 번만 받을 수 있어요. 꾸미기 장식·물풍선·주사위는 대표 캐릭터(팀 첫 자리)가 받아요. 이미 가진 캐릭터나 꾸미기는 코인으로 바꿔 줘요.',
         '틀린 코드를 여러 번 넣으면 잠시 넣을 수 없어요.'))),
         giftCodeForm({ get online() { return host.state.net === 'online'; }, send: (msg) => host.send(msg) })),
       this.blockedCard(),

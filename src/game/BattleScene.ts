@@ -19,7 +19,7 @@ import { FONT_STACK } from '../ui/font.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
 import { FX_KEY, MAP_INFO_KEY, MAP_KEY, bombArt, cardKey, charMeta, diceReady, dieTexture, kitKey, kitOrigin, plateArt, registerFx, soleLift, teamChar, type FxPieceInfo, type Kit } from './art.ts';
-import type { DecoId, Look } from '../shared/deco.ts';
+import { bombOf, diceOf, type DecoId, type Look } from '../shared/deco.ts';
 import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
@@ -695,7 +695,8 @@ export class BattleScene extends Phaser.Scene {
     const size = Math.min((rows === 1 ? 50 : 34) * u, avail / per - 12 * u);
     const gap = size + 8 * u;
     const ys = rows === 1 ? [this.Y(PANEL + 44)] : [this.Y(PANEL + 24), this.Y(PANEL + 24) + gap];
-    const skin = s.info.look?.dice ?? null;
+    // 싸우는 캐릭터가 고른 주사위(꾸미기, 캐릭터마다 따로)
+    const skin = diceOf(s.info.look, s.heroChar);
     s.dice = values.map((v, i) => {
       const r = rows === 1 ? 0 : Math.floor(i / per);
       const inRow = rows === 1 ? n : r === 0 ? per : n - per;
@@ -797,8 +798,8 @@ export class BattleScene extends Phaser.Scene {
     W.hero.play(`${W.heroLook}:idle_${W.dir > 0 ? 'right' : 'left'}`);
 
     // 물풍선이 날아간다
-    // 던지는 쪽이 고른 물풍선(꾸미기). 그림이 없으면 기본 물풍선
-    const skin = bombArt(this, W.info.look?.bomb);
+    // 던지는 캐릭터가 고른 물풍선(꾸미기, 캐릭터마다 따로). 그림이 없으면 기본 물풍선
+    const skin = bombArt(this, bombOf(W.info.look, W.heroChar) ?? undefined);
     const bMeta = skin?.meta ?? this.kit!.effects.balloon;
     const bName = skin?.name ?? 'balloon';
     const bo = kitOrigin(bMeta, 'center');

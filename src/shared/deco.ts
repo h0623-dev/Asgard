@@ -2,8 +2,10 @@
  * 꾸미기: 캐릭터 장식(머리·등·손), 물풍선 장식, 주사위, 이름표. 그림은 모두 붐힐마을 에셋(CharDeco·BombDeco·IDDeco)이고
  * id 와 원본 그림은 에셋 파이프라인(scripts/boomhill/build_assets.py DECO_WEAR·DECO_BOMB·DECO_DICE·DECO_PLATE)에 같은 이름으로 있다.
  * 주사위는 붐힐 주사위에 같은 이름의 물풍선 무늬를 입힌 것(dice_수박 ↔ bomb_수박).
- * 코인(판에서 버는 돈)이나 다이아(충전 재화, 값은 코인 값의 1/10, src/shared/wallet.ts)로 사고, 한 번 사면 가진 캐릭터 누구에게나 입힐 수 있다.
- * 장식은 캐릭터마다 부위별로 하나씩, 물풍선·주사위·이름표는 계정에 하나씩. 남에게는 판(자리 정보)·광장·방에서 보인다.
+ * 코인(판에서 버는 돈)이나 다이아(충전 재화, 값은 코인 값의 1/10, src/shared/wallet.ts)로 산다.
+ * 장식(머리·등·손)·물풍선·주사위는 캐릭터마다 따로 사고 따로 고른다(산 캐릭터만 쓴다. 사용자 2026-12-18). 이름표만 계정에 하나.
+ * 판 위(함정 물풍선·이동 주사위·판정 주사위)는 대표 캐릭터(판에 나온 첫 캐릭터)의 것, 전투는 싸우는 캐릭터의 것을 쓴다.
+ * 남에게는 판(자리 정보)·광장·방에서 보인다.
  */
 import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
 import type { Profile, ProfileResult } from './progression.ts';
@@ -122,118 +124,186 @@ export const DECO_IDS = Object.keys(DECOS) as DecoId[];
 export const isDeco = (v: unknown): v is DecoId => typeof v === 'string' && Object.hasOwn(DECOS, v);
 export const decoKind = (id: DecoId): DecoKind => DECOS[id].kind;
 export const isPart = (k: unknown): k is DecoPart => typeof k === 'string' && (DECO_PARTS as readonly string[]).includes(k);
+/** 캐릭터마다 따로 가지는 꾸미기: 장식 세 부위와 물풍선·주사위 */
+export type CharKind = DecoPart | 'bomb' | 'dice';
+export const CHAR_KINDS: readonly CharKind[] = ['head', 'back', 'hand', 'bomb', 'dice'];
+export const isCharKind = (k: unknown): k is CharKind => typeof k === 'string' && (CHAR_KINDS as readonly string[]).includes(k);
 const isKind = (k: unknown): k is DecoKind => typeof k === 'string' && (DECO_KINDS as readonly string[]).includes(k);
 const isChar = (c: unknown): c is CharId => typeof c === 'string' && (CHAR_IDS as readonly string[]).includes(c);
 
-/** 한 캐릭터가 입은 장식(부위마다 하나) */
-export type CharWear = Partial<Record<DecoPart, DecoId>>;
-/** 남에게 보이는 꾸미기: 판에 나온 캐릭터들의 장식, 물풍선, 주사위, 이름표 */
+/** 한 캐릭터가 입은 장식(부위마다 하나)과 쓰는 물풍선·주사위(없으면 기본) */
+export type CharWear = Partial<Record<CharKind, DecoId>>;
+/**
+ * 남에게 보이는 꾸미기: 판에 나온 캐릭터들의 차림(wear, 캐릭터마다 물풍선·주사위 포함), 이름표.
+ * bomb·dice 는 대표 캐릭터(판에 나온 첫 캐릭터)의 것: 판 위 함정·주사위에 쓴다. 전투는 wear[싸우는 캐릭터] 의 것(bombOf·diceOf)
+ */
 export interface Look { wear?: Partial<Record<CharId, CharWear>>; bomb?: DecoId; dice?: DecoId; plate?: DecoId }
+
+/** 전투에서 char 가 던지는 물풍선·굴리는 주사위(없으면 기본) */
+export const bombOf = (look: Look | undefined, char: CharId): DecoId | null => look?.wear?.[char]?.bomb ?? null;
+export const diceOf = (look: Look | undefined, char: CharId): DecoId | null => look?.wear?.[char]?.dice ?? null;
 
 /** 프로필에 저장하는 꾸미기 */
 export interface DecoState {
-  /** 가진 꾸미기 */
+  /** 계정이 가진 꾸미기(이름표) */
   decos: DecoId[];
-  /** 캐릭터마다 입은 장식 */
+  /** 캐릭터마다 가진 꾸미기(장식·물풍선·주사위). 산 캐릭터만 쓴다 */
+  charDecos: Partial<Record<CharId, DecoId[]>>;
+  /** 캐릭터마다 입은 장식과 쓰는 물풍선·주사위 */
   wear: Partial<Record<CharId, CharWear>>;
-  /** 쓰는 물풍선·주사위·이름표(없으면 기본) */
-  bomb: DecoId | null;
-  dice: DecoId | null;
+  /** 단 이름표(없으면 없음) */
   plate: DecoId | null;
 }
 
-export const emptyDecoState = (): DecoState => ({ decos: [], wear: {}, bomb: null, dice: null, plate: null });
+export const emptyDecoState = (): DecoState => ({ decos: [], charDecos: {}, wear: {}, plate: null });
 
 const charName = (c: CharId) => CHARACTERS[c].name;
 
-/** 입히기·떼기(id 가 null 이면 벗기기). 장식은 char(가진 캐릭터)가 있어야 한다 */
+/** 대표 캐릭터: 팀의 첫 자리(가지지 않았으면 가진 캐릭터 중 처음) */
+export function leadOf(p: Pick<Profile, 'team' | 'chars'>): CharId | null {
+  const team = Array.isArray(p.team) ? p.team : [];
+  return team.find((c) => isChar(c) && p.chars?.[c]) ?? CHAR_IDS.find((c) => p.chars?.[c]) ?? null;
+}
+
+/** 가졌는가: 장식·물풍선·주사위는 char 가, 이름표는 계정이 */
+export function ownsDeco(p: Pick<Profile, 'decos' | 'charDecos'>, id: DecoId, char?: CharId | null): boolean {
+  if (!isCharKind(DECOS[id].kind)) return p.decos.includes(id);
+  return !!char && !!p.charDecos[char]?.includes(id);
+}
+
+/** 안내 글의 '…을/를' */
+const WEAR_NOTE: Record<'bomb' | 'dice', string> = { bomb: '물풍선을', dice: '주사위를' };
+
+/** 입히기·떼기(id 가 null 이면 벗기기·기본으로). 장식·물풍선·주사위는 char(가진 캐릭터)가 그것을 가져야 한다 */
 export function wearDeco(p: Profile, kind: unknown, id: unknown, char?: unknown): ProfileResult {
   if (!isKind(kind)) return { ok: false, error: '없는 꾸미기 자리입니다' };
   if (id !== null && (!isDeco(id) || DECOS[id].kind !== kind)) return { ok: false, error: '없는 꾸미기입니다' };
-  if (id !== null && !p.decos.includes(id)) return { ok: false, error: '아직 가지지 않은 꾸미기입니다' };
-  if (isPart(kind)) {
+  if (isCharKind(kind)) {
     if (!isChar(char) || !p.chars[char]) return { ok: false, error: '가지지 않은 캐릭터입니다' };
+    if (id !== null && !ownsDeco(p, id, char)) return { ok: false, error: `${charName(char)}에게 아직 없는 꾸미기입니다` };
     const now: CharWear = { ...p.wear[char] };
     if (id === null) delete now[kind];
     else now[kind] = id;
     const wear = { ...p.wear };
     if (Object.keys(now).length) wear[char] = now;
     else delete wear[char];
-    const note = id === null ? `${charName(char)}의 ${KIND_NAMES[kind]} 장식을 벗겼어요` : `${charName(char)}에게 '${DECOS[id].name}'을(를) 입혔어요`;
+    const note = isPart(kind)
+      ? (id === null ? `${charName(char)}의 ${KIND_NAMES[kind]} 장식을 벗겼어요` : `${charName(char)}에게 '${DECOS[id].name}'을(를) 입혔어요`)
+      : `${charName(char)}의 ${WEAR_NOTE[kind]} ${id === null ? '기본으로' : `'${DECOS[id].name}'(으)로`} 바꿨어요`;
     return { ok: true, profile: { ...p, wear }, note };
   }
-  const note = id === null
-    ? (kind === 'bomb' ? '기본 물풍선으로 바꿨어요' : kind === 'dice' ? '기본 주사위로 바꿨어요' : '이름표를 뗐어요')
-    : (kind === 'bomb' ? `이제 '${DECOS[id].name}'을(를) 써요` : kind === 'dice' ? `이제 '${DECOS[id].name}'을(를) 굴려요` : `'${DECOS[id].name}' 이름표를 달았어요`);
-  return { ok: true, profile: { ...p, [kind]: id }, note };
+  if (id !== null && !p.decos.includes(id)) return { ok: false, error: '아직 가지지 않은 꾸미기입니다' };
+  const note = id === null ? '이름표를 뗐어요' : `'${DECOS[id].name}' 이름표를 달았어요`;
+  return { ok: true, profile: { ...p, plate: id }, note };
 }
 
 /** 다이아 값(코인 값의 1/10, 올림) */
 export const decoGems = (id: DecoId) => gemPriceOf(DECOS[id].price);
 
-/** 코인이나 다이아로 사기(how 를 안 주면 코인). 사면 바로 입힌다(장식은 char 에게, 물풍선·주사위·이름표는 계정에) */
+/**
+ * 코인이나 다이아로 사기(how 를 안 주면 코인). 사면 바로 입힌다.
+ * 장식·물풍선·주사위는 char(가진 캐릭터)의 것으로 사고(다른 캐릭터는 따로 사야 한다), 이름표는 계정에
+ */
 export function buyDeco(p: Profile, id: unknown, char?: unknown, how: unknown = 'coins'): ProfileResult {
   if (!isDeco(id)) return { ok: false, error: '없는 꾸미기입니다' };
   if (how !== 'coins' && how !== 'gems') return { ok: false, error: '값을 치를 방법을 골라 주세요' };
-  if (p.decos.includes(id)) return { ok: false, error: '이미 가진 꾸미기입니다' };
   const def = DECOS[id];
+  const forChar = isCharKind(def.kind);
+  if (forChar && !(isChar(char) && p.chars[char])) return { ok: false, error: '꾸미기를 줄 캐릭터를 골라 주세요' };
+  const who = char as CharId;
+  if (ownsDeco(p, id, forChar ? who : null)) return { ok: false, error: forChar ? `${charName(who)}에게 이미 있는 꾸미기입니다` : '이미 가진 꾸미기입니다' };
   const paid = pay(p, def.price, how as PayWith);
   if (!paid) return { ok: false, error: how === 'gems' ? '다이아가 부족합니다' : '코인이 부족합니다' };
-  const bought: Profile = { ...paid, decos: [...p.decos, id] };
-  const worn = isPart(def.kind) && !(isChar(char) && p.chars[char]) ? null : wearDeco(bought, def.kind, id, char);
-  const profile = worn?.ok ? worn.profile : bought;
-  const note = worn?.ok && isPart(def.kind) ? `'${def.name}'을(를) 사서 ${charName(char as CharId)}에게 입혔어요` : `'${def.name}'을(를) 샀어요`;
+  const bought: Profile = forChar
+    ? { ...paid, charDecos: { ...p.charDecos, [who]: [...(p.charDecos[who] ?? []), id] } }
+    : { ...paid, decos: [...p.decos, id] };
+  const worn = wearDeco(bought, def.kind, id, char);
+  const profile = worn.ok ? worn.profile : bought;
+  const note = !forChar ? `'${def.name}'을(를) 샀어요` : isPart(def.kind) ? `'${def.name}'을(를) 사서 ${charName(who)}에게 입혔어요` : `'${def.name}'을(를) 사서 ${charName(who)}에게 줬어요`;
   return { ok: true, profile, note };
 }
 
 /** 남에게 보이는 꾸미기(판에 나온 캐릭터들 것만) */
-export function lookOf(p: Pick<Profile, 'wear' | 'bomb' | 'dice' | 'plate'>, chars: readonly CharId[]): Look {
+export function lookOf(p: Pick<Profile, 'wear' | 'plate'>, chars: readonly CharId[]): Look {
   const look: Look = {};
   for (const c of chars) {
     const w = p.wear?.[c];
     if (w && Object.keys(w).length) (look.wear ??= {})[c] = { ...w };
   }
-  if (p.bomb) look.bomb = p.bomb;
-  if (p.dice) look.dice = p.dice;
+  leadPicks(look, chars);
   if (p.plate) look.plate = p.plate;
   return look;
 }
 
-/** AI 의 꾸미기: 부위마다 1/3 쯤 무작위 장식, 물풍선·주사위는 1/4 쯤. 이름표는 달지 않는다 */
+/** 판 위에 쓰는 물풍선·주사위: 대표 캐릭터(첫 캐릭터)의 것 */
+function leadPicks(look: Look, chars: readonly CharId[]): void {
+  const lead = chars[0] ? look.wear?.[chars[0]] : undefined;
+  if (lead?.bomb) look.bomb = lead.bomb;
+  if (lead?.dice) look.dice = lead.dice;
+}
+
+/** AI 의 꾸미기: 캐릭터마다 부위별로 1/3 쯤 무작위 장식, 물풍선·주사위는 1/4 쯤. 이름표는 달지 않는다 */
 export function botLook(randInt: (n: number) => number, chars: readonly CharId[]): Look {
   const byKind = (k: DecoKind) => DECO_IDS.filter((id) => DECOS[id].kind === k);
   const look: Look = {};
   for (const c of chars) {
     const w: CharWear = {};
-    for (const part of DECO_PARTS) {
-      if (randInt(3) !== 0) continue;
-      const list = byKind(part);
-      w[part] = list[randInt(list.length)];
+    for (const kind of CHAR_KINDS) {
+      if (randInt(isPart(kind) ? 3 : 4) !== 0) continue;
+      const list = byKind(kind);
+      w[kind] = list[randInt(list.length)];
     }
     if (Object.keys(w).length) (look.wear ??= {})[c] = w;
   }
-  if (randInt(4) === 0) {
-    const list = byKind('bomb');
-    look.bomb = list[randInt(list.length)];
-  }
-  if (randInt(4) === 0) {
-    const list = byKind('dice');
-    look.dice = list[randInt(list.length)];
-  }
+  leadPicks(look, chars);
   return look;
 }
 
-/** 저장된 값 바로잡기(repairProfile 에서): 모르는 것·가지지 않은 것·부위가 맞지 않는 것은 뺀다 */
-export function repairDecoState(p: Partial<Profile>): DecoState {
-  const decos = [...new Set((Array.isArray(p.decos) ? p.decos : []).filter(isDeco))];
-  const own = (id: unknown, kind: DecoKind): id is DecoId => isDeco(id) && DECOS[id].kind === kind && decos.includes(id);
-  const wear: Partial<Record<CharId, CharWear>> = {};
-  for (const c of CHAR_IDS) {
+/**
+ * 저장된 값 바로잡기(repairProfile 에서): 모르는 것·가지지 않은 것·자리가 맞지 않는 것은 뺀다.
+ * 캐릭터마다 가지기 전(2026-12-18 전, charDecos 가 없는 저장)의 꾸미기는 옮긴다(사용자 2026-12-18):
+ * 장식은 입고 있던 캐릭터들에게, 아무도 입지 않았으면 대표 캐릭터에게. 물풍선·주사위는 대표 캐릭터에게(쓰던 것은 그대로 고른 채로)
+ */
+export function repairDecoState(p: Partial<Profile> & { bomb?: unknown; dice?: unknown }): DecoState {
+  const owned = CHAR_IDS.filter((c) => p.chars?.[c]);
+  const all = [...new Set((Array.isArray(p.decos) ? p.decos : []).filter(isDeco))];
+  const decos = all.filter((id) => !isCharKind(DECOS[id].kind));
+  const charDecos: Partial<Record<CharId, DecoId[]>> = {};
+  const give = (c: CharId, id: DecoId) => {
+    const list = (charDecos[c] ??= []);
+    if (!list.includes(id)) list.push(id);
+  };
+  const rawWear = (c: CharId): Record<string, unknown> => {
     const w = p.wear?.[c];
-    if (!w || typeof w !== 'object' || !p.chars?.[c]) continue;
+    return w && typeof w === 'object' ? (w as Record<string, unknown>) : {};
+  };
+  const legacy = !p.charDecos || typeof p.charDecos !== 'object';
+  const lead = owned.length ? leadOf({ team: p.team ?? [], chars: p.chars ?? {} }) : null;
+  if (!legacy) {
+    for (const c of owned) {
+      const list = p.charDecos![c];
+      if (Array.isArray(list)) for (const id of list) if (isDeco(id) && isCharKind(DECOS[id].kind)) give(c, id);
+    }
+  } else {
+    for (const id of all) {
+      const kind = DECOS[id].kind;
+      if (!isCharKind(kind)) continue;
+      const wearers = isPart(kind) ? owned.filter((c) => rawWear(c)[kind] === id) : [];
+      if (wearers.length) for (const c of wearers) give(c, id);
+      else if (lead) give(lead, id);
+    }
+  }
+  const wear: Partial<Record<CharId, CharWear>> = {};
+  for (const c of owned) {
+    const w = rawWear(c);
+    const picked: Record<string, unknown> = legacy && c === lead ? { ...w, bomb: p.bomb, dice: p.dice } : w;
     const ok: CharWear = {};
-    for (const part of DECO_PARTS) if (own(w[part], part)) ok[part] = w[part];
+    for (const kind of CHAR_KINDS) {
+      const id = picked[kind];
+      if (isDeco(id) && DECOS[id].kind === kind && charDecos[c]?.includes(id)) ok[kind] = id;
+    }
     if (Object.keys(ok).length) wear[c] = ok;
   }
-  return { decos, wear, bomb: own(p.bomb, 'bomb') ? p.bomb : null, dice: own(p.dice, 'dice') ? p.dice : null, plate: own(p.plate, 'plate') ? p.plate : null };
+  const plate = isDeco(p.plate) && DECOS[p.plate].kind === 'plate' && decos.includes(p.plate) ? p.plate : null;
+  return { decos, charDecos, wear, plate };
 }

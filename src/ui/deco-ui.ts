@@ -1,11 +1,11 @@
 /**
  * 꾸미기 화면(캐릭터 탭의 '꾸미기'): 캐릭터 고르기, 입은 모습 미리 보기(걷는 모습·물풍선 또는 주사위·이름표),
- * 머리·등·손 장식과 물풍선·주사위·이름표 고르기, 사기 전에 미리 입어 보기.
+ * 머리·등·손 장식과 물풍선·주사위·이름표 고르기, 사기 전에 미리 입어 보기. 장식·물풍선·주사위는 고른 캐릭터의 것(캐릭터마다 따로 산다), 이름표는 계정의 것.
  * 규칙은 shared/deco.ts. 사기·입기는 서버에 요청만 하고, 서버가 보낸 프로필로 다시 그린다
  */
 import { sfx } from '../audio/sound.ts';
 import { CHARACTERS, CHAR_IDS, type CharId } from '../shared/data.ts';
-import { DECOS, DECO_IDS, DECO_KINDS, KIND_NAMES, decoGems, isPart, type CharWear, type DecoId, type DecoKind } from '../shared/deco.ts';
+import { DECOS, DECO_IDS, DECO_KINDS, KIND_NAMES, decoGems, isCharKind, isPart, ownsDeco, type CharWear, type DecoId, type DecoKind } from '../shared/deco.ts';
 import type { Profile } from '../shared/progression.ts';
 import type { ClientMsg } from '../shared/protocol.ts';
 import { CELL, dressedChar, effectSheet, frameAt, loadKit, type Anim, type Sheet, type SpriteMeta } from './canvas-art.ts';
@@ -68,24 +68,22 @@ export class DecoEditor {
   /** 미리 보기 차림(미리 입어 보는 것을 얹어서) */
   private previewLook(p: Profile, char: CharId): { wear: CharWear; bomb: DecoId | null; dice: DecoId | null; plate: DecoId | null } {
     const wear: CharWear = { ...p.wear[char] };
-    let { bomb, dice, plate } = p;
+    let plate = p.plate;
     const t = this.trying;
     if (t) {
       const k = DECOS[t].kind;
-      if (isPart(k)) wear[k] = t;
-      else if (k === 'bomb') bomb = t;
-      else if (k === 'dice') dice = t;
+      if (isCharKind(k)) wear[k] = t;
       else plate = t;
     }
-    return { wear, bomb, dice, plate };
+    return { wear, bomb: wear.bomb ?? null, dice: wear.dice ?? null, plate };
   }
 
   view(): HTMLElement {
     const p = this.host.profile;
     const box = el('div', { class: 'deco-view' });
     if (!p) { box.append(el('section', { class: 'card' }, el('p', { class: 'notice' }, '서버에 연결되면 꾸밀 수 있어요'))); return box; }
-    if (this.trying && p.decos.includes(this.trying)) this.trying = null;
     const char = this.pickChar(p);
+    if (this.trying && ownsDeco(p, this.trying, char)) this.trying = null;
     const look = this.previewLook(p, char);
     const online = this.host.online;
 
@@ -94,7 +92,7 @@ export class DecoEditor {
     for (const id of this.owned(p)) {
       const worn = Object.keys(p.wear[id] ?? {}).length;
       const b = el('button', { type: 'button', class: `deco-char${id === char ? ' sel' : ''}` }, portrait(id, 38), el('small', {}, CHARACTERS[id].name),
-        worn ? el('i', { class: 'deco-dot', title: '장식을 입었어요' }) : el('span'));
+        worn ? el('i', { class: 'deco-dot', title: '꾸몄어요' }) : el('span'));
       b.addEventListener('click', () => { if (id !== char) { this.char = id; this.trying = null; this.host.render(); } });
       chars.append(b);
     }
@@ -126,7 +124,7 @@ export class DecoEditor {
       const stop = el('button', { type: 'button', class: 'btn' }, '그만 보기');
       stop.addEventListener('click', () => { this.trying = null; this.host.render(); });
       trybar = el('div', { class: 'deco-try' }, el('div', { class: 'grow' }, el('b', {}, `'${def.name}' 입어 보는 중`),
-        el('small', {}, p.coins >= def.price || p.gems >= decoGems(t) ? `사면 ${isPart(def.kind) ? `${CHARACTERS[char].name}에게 바로 입혀요` : '바로 써요'}` : `코인이 ${def.price - p.coins} 모자라요`)), stop, buy);
+        el('small', {}, p.coins >= def.price || p.gems >= decoGems(t) ? `사면 ${isCharKind(def.kind) ? `${CHARACTERS[char].name}에게 바로 ${isPart(def.kind) ? '입혀요' : '줘요'}` : '바로 써요'}` : `코인이 ${def.price - p.coins} 모자라요`)), stop, buy);
     }
 
     // 고르기
@@ -138,7 +136,7 @@ export class DecoEditor {
     }
     const grid = el('div', { class: 'deco-grid' });
     const kind = this.kind;
-    const cur = isPart(kind) ? p.wear[char]?.[kind] ?? null : kind === 'bomb' ? p.bomb : kind === 'dice' ? p.dice : p.plate;
+    const cur = isCharKind(kind) ? p.wear[char]?.[kind] ?? null : p.plate;
     const none = el('button', { type: 'button', class: `deco-item none${!cur && !(this.trying && DECOS[this.trying].kind === kind) ? ' on' : ''}` },
       el('div', { class: 'pic deco-ico none', style: '--s:44px' }, el('span', { class: 'pic-txt' }, '×')), el('b', {}, NONE_NAME[kind]), el('small', {}, cur ? '벗기' : '쓰는 중'));
     none.addEventListener('click', () => {
@@ -150,7 +148,7 @@ export class DecoEditor {
     for (const id of DECO_IDS) {
       const def = DECOS[id];
       if (def.kind !== kind) continue;
-      const own = p.decos.includes(id);
+      const own = ownsDeco(p, id, char);
       const on = cur === id;
       const trying = this.trying === id;
       const state = on ? el('small', {}, '쓰는 중') : own ? el('small', {}, '가짐') : priceTag(def.price, decoGems(id), 12);
@@ -171,14 +169,14 @@ export class DecoEditor {
     // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기
     const card = el('section', { class: 'card deco-top' },
       el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins))), this.gemPill(p.gems)),
-      el('p', { class: 'muted' }, '캐릭터마다 머리·등·손 장식을 입히고, 물풍선·주사위·이름표를 골라요. 판·전투·광장에서 모두에게 보여요. 한 번 산 장식은 가진 캐릭터 누구에게나 입힐 수 있어요.'),
+      el('p', { class: 'muted' }, '머리·등·손 장식과 물풍선·주사위는 캐릭터마다 따로 사서 그 캐릭터만 써요. 이름표는 계정에 하나예요. 판·전투·광장에서 모두에게 보여요.'),
       chars,
       el('div', { class: 'deco-pin' }, stage, trybar),
       parts, seg,
       el('p', { class: 'muted deco-hint' }, isPart(kind)
         ? `${CHARACTERS[char].name}의 ${KIND_NAMES[kind]} 장식이에요. 가진 것은 누르면 입고(입은 것을 다시 누르면 벗어요), 안 가진 것은 누르면 먼저 입어 볼 수 있어요.`
-        : kind === 'bomb' ? '판에 놓는 물풍선과 전투에서 던지는 물풍선이 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.'
-          : kind === 'dice' ? '판에서 굴리는 주사위(이동·운명·탈출·전투)가 바뀌어요. 같은 이름의 물풍선 무늬예요. 안 가진 것은 누르면 먼저 볼 수 있어요.'
+        : kind === 'bomb' ? `${CHARACTERS[char].name}의 물풍선이에요. 전투에서 던지는 물풍선이 바뀌고, 대표 캐릭터(팀 첫 자리)면 판에 놓는 물풍선도 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.`
+          : kind === 'dice' ? `${CHARACTERS[char].name}의 주사위예요. 전투에서 굴리는 주사위가 바뀌고, 대표 캐릭터(팀 첫 자리)면 판에서 굴리는 주사위(이동·운명·탈출)도 바뀌어요. 같은 이름의 물풍선 무늬예요. 안 가진 것은 누르면 먼저 볼 수 있어요.`
             : '광장·방·판에서 이름 뒤에 깔려요. 안 가진 것은 누르면 먼저 볼 수 있어요.'),
       grid);
     if (!online) card.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
@@ -189,7 +187,7 @@ export class DecoEditor {
   private wear(kind: DecoKind, id: DecoId | null, char: CharId): void {
     if (!this.host.online) { toast('서버에 연결된 뒤에 입을 수 있습니다'); return; }
     sfx('card');
-    this.host.send(isPart(kind) ? { t: 'wearDeco', kind, id, char } : { t: 'wearDeco', kind, id });
+    this.host.send(isCharKind(kind) ? { t: 'wearDeco', kind, id, char } : { t: 'wearDeco', kind, id });
   }
 
   private gemPill(gems: number): HTMLElement {
@@ -202,10 +200,10 @@ export class DecoEditor {
   private buy(p: Profile, id: DecoId, char: CharId): void {
     const def = DECOS[id];
     const gems = decoGems(id);
-    const after = isPart(def.kind) ? `사면 ${CHARACTERS[char].name}에게 바로 입혀요.` : '사면 바로 써요.';
+    const after = isCharKind(def.kind) ? `사면 ${CHARACTERS[char].name}에게 바로 ${isPart(def.kind) ? '입혀요' : '줘요'}. 다른 캐릭터는 따로 사야 해요.` : '사면 바로 써요.';
     const send = (pay: 'coins' | 'gems') => {
       sfx('star');
-      this.host.send(isPart(def.kind) ? { t: 'buyDeco', id, char, pay } : { t: 'buyDeco', id, pay });
+      this.host.send(isCharKind(def.kind) ? { t: 'buyDeco', id, char, pay } : { t: 'buyDeco', id, pay });
     };
     const canCoins = p.coins >= def.price;
     const canGems = p.gems >= gems;

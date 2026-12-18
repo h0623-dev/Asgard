@@ -86,7 +86,12 @@ export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.starts
 export function queueDecos(scene: Phaser.Scene, looks: (Look | undefined)[]): void {
   const ids = new Set<DecoId>();
   for (const look of looks) {
-    for (const w of Object.values(look?.wear ?? {})) for (const id of wornIds(w)) ids.add(id);
+    for (const w of Object.values(look?.wear ?? {})) {
+      for (const id of wornIds(w)) ids.add(id);
+      // 캐릭터마다 고른 물풍선·주사위(전투에서 싸우는 캐릭터의 것을 쓴다)
+      if (w?.bomb) ids.add(w.bomb);
+      if (w?.dice) ids.add(w.dice);
+    }
     if (look?.bomb) ids.add(look.bomb);
     if (look?.dice) ids.add(look.dice);
     if (look?.plate) ids.add(look.plate);

@@ -3,7 +3,7 @@
  * 시간(ms)은 서버가 기다려 주는 시간(protocol.ts animMs)에 맞춘다.
  */
 import { CHARACTERS, ITEMS, SIDE_NAMES } from '../shared/data.ts';
-import type { DecoId } from '../shared/deco.ts';
+import { diceOf, type DecoId } from '../shared/deco.ts';
 import type { SeatInfo } from '../shared/protocol.ts';
 import { SECOND_HEAD, firstFaces, type BattleSide, type GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
@@ -188,7 +188,8 @@ export async function showBattle(host: HTMLElement, e: Extract<GameEvent, { e: '
 
   // 2) 주사위(굴리던 눈 → 바뀌기 전 눈)
   const changedFrom = (s: BattleSide) => s.dice.map((v, i) => (s.changed.includes(i) ? Math.max(1, Math.min(6, v === 6 ? 2 : 5)) : v));
-  const skin = (s: BattleSide) => seats[s.seat]?.look?.dice ?? null;
+  // 싸운 캐릭터가 고른 주사위(꾸미기, 캐릭터마다 따로)
+  const skin = (s: BattleSide) => diceOf(seats[s.seat]?.look, s.char);
   await Promise.all(parts.map((p) => tumble(p.slots, changedFrom(p.side), ms * 0.2, '', skin(p.side))));
   await wait(ms * 0.04);
   // 3) 슈퍼스타·저격으로 바뀐 눈

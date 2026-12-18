@@ -45,12 +45,20 @@ describe('gift code rules', () => {
     const { profile, got } = giveGift(p, { coins: 300, chars: ['uni', 'dao'], decos: ['crown'] });
     expect(profile.chars.uni).toBe(1);
     expect(profile.chars.dao).toBe(p.chars.dao); // 이미 있던 캐릭터는 레벨 그대로
-    expect(profile.decos).toContain('crown');
+    // 장식·물풍선·주사위는 대표 캐릭터(팀 첫 자리 디지니)가, 이름표는 계정이 받는다
+    expect(profile.charDecos).toEqual({ dizni: ['crown'] });
+    expect(profile.decos).toEqual([]);
     expect(profile.coins).toBe(100 + 300 + DUPLICATE_REFUND);
-    expect(got).toEqual(['300코인', '캐릭터 우니', `다오(이미 있어서 ${DUPLICATE_REFUND}코인)`, '왕관']);
-    const again = giveGift(profile, { coins: 0, chars: [], decos: ['crown'] });
+    expect(got).toEqual(['300코인', '캐릭터 우니', `다오(이미 있어서 ${DUPLICATE_REFUND}코인)`, '왕관(디지니에게)']);
+    const again = giveGift(profile, { coins: 0, chars: [], decos: ['crown', 'plate_gold'] });
     expect(again.profile.coins).toBe(profile.coins + DUPLICATE_REFUND);
-    expect(again.profile.decos.filter((d) => d === 'crown')).toHaveLength(1);
+    expect(again.got).toEqual([`왕관(디지니에게 이미 있어서 ${DUPLICATE_REFUND}코인)`, '황금 반짝이']);
+    expect(again.profile.charDecos.dizni).toEqual(['crown']);
+    expect(again.profile.decos).toEqual(['plate_gold']);
+    // 대표 캐릭터를 바꾸면 그 캐릭터가 받는다(다른 캐릭터가 가진 것과 따로)
+    const dao = giveGift({ ...again.profile, team: ['dao', 'dizni', 'bazzi'] }, { coins: 0, chars: [], decos: ['crown'] });
+    expect(dao.got).toEqual(['왕관(다오에게)']);
+    expect(dao.profile.charDecos).toEqual({ dizni: ['crown'], dao: ['crown'] });
   });
 });
 
@@ -143,10 +151,10 @@ describe('gift code server', () => {
     const prof = await a.wait('profile');
     const gift = await a.wait('gift');
     expect(gift.title).toBe('환영 선물');
-    expect(gift.got).toEqual(['300코인', '캐릭터 우니', '왕관']);
+    expect(gift.got).toEqual(['300코인', '캐릭터 우니', '왕관(디지니에게)']);
     expect(prof.profile.coins).toBe(before + 300);
     expect(prof.profile.chars.uni).toBe(1);
-    expect(store.byId(w.profile.id)!.decos).toContain('crown');
+    expect(store.byId(w.profile.id)!.charDecos.dizni).toContain('crown');
     expect(await redeem(a, 'WELCOME2027')).toEqual({ ok: false, error: '이미 받은 선물이에요' });
     // 다른 사람은 받을 수 있다
     const b = new Client();

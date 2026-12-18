@@ -39,7 +39,7 @@ describe('wallet rules', () => {
     if (!r.ok) throw new Error(r.error);
     expect(r.profile.gems).toBe(200 - decoGems('crown'));
     expect(r.profile.coins).toBe(0);
-    expect(r.profile.decos).toContain('crown');
+    expect(r.profile.charDecos.dao).toContain('crown');
     expect(r.profile.wear.dao?.head).toBe('crown');
     expect(buyDeco(fresh(0, 10), 'crown', 'dao', 'gems')).toEqual({ ok: false, error: '다이아가 부족합니다' });
     expect(buyDeco(fresh(), 'crown', 'dao', 'cash')).toEqual({ ok: false, error: '값을 치를 방법을 골라 주세요' });
@@ -204,7 +204,7 @@ describe('gem top-up server', () => {
 
     // 다이아로 꾸미기 사기
     a.send({ t: 'buyDeco', id: 'crown', char: 'dao', pay: 'gems' });
-    const bought = await a.wait('profile', (m) => m.profile.decos.includes('crown'));
+    const bought = await a.wait('profile', (m) => !!m.profile.charDecos.dao?.includes('crown'));
     expect(bought.profile.gems).toBe(330 - decoGems('crown'));
     expect(bought.profile.coins).toBe(w.profile.coins);
     a.close();
