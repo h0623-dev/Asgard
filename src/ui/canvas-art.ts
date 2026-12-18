@@ -29,6 +29,8 @@ export interface KitJson {
   characters: Record<string, SpriteMeta>;
   effects?: Record<string, SpriteMeta>;
   char_color?: Record<string, number[] | null>;
+  /** 지형·블록(풀밭, 깨지는 상자 등). 뽑기 연출이 쓴다 */
+  tiles?: Record<string, SpriteMeta>;
   /** 색 번호(theme.ts SEAT_COLORS)마다 팀 색 [r, g, b]. null = 원본 그대로(빨강) */
   team_tint?: (number[] | null)[];
 }
@@ -159,7 +161,7 @@ export async function preloadArt(onProgress: (done: number, total: number) => vo
   await Promise.all(jobs.map((j) => j.catch(() => null).then(() => onProgress(++done, jobs.length))));
 }
 
-type Dressed = { sheet: Sheet; meta: SpriteMeta };
+export type Dressed = { sheet: Sheet; meta: SpriteMeta };
 const dressed = new Map<string, Promise<Dressed | null>>();
 /** 다 만든 차림(그릴 때 기다리지 않고 바로 쓰려고) */
 const dressedDone = new Map<string, Dressed | null>();

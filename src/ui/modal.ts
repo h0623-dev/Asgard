@@ -36,6 +36,11 @@ export function showModal(title: string, body: string | Node, actions: ModalActi
   return close;
 }
 
+/** modal-root 에 직접 붙인 화면(뽑기 연출 등)이 맨 위일 때 뒤로가기로 할 일 */
+export function setBack(node: HTMLElement, fn: () => void): void {
+  backs.set(node, fn);
+}
+
 /** 안드로이드 뒤로가기: 맨 위 대화상자가 뒤로가기로 닫히면 닫고 true */
 export function modalBack(): boolean {
   const top = document.getElementById('modal-root')?.lastElementChild;

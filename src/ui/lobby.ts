@@ -43,6 +43,8 @@ import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { standingChar } from './canvas-art.ts';
+import { playSummonFx } from './summon-fx.ts';
+import { leadOf } from '../shared/deco.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 
@@ -1176,7 +1178,12 @@ export class Lobby {
     const p = this.p;
     const go = el('button', { type: 'button', class: 'btn primary big' }, '캐릭터 뽑기', el('small', {}, `${SUMMON_COST} 코인`));
     if (!p || p.coins < SUMMON_COST || !this.online) go.disabled = true;
-    go.addEventListener('click', () => this.host.send({ t: 'summon' }));
+    go.addEventListener('click', () => {
+      // 결과가 오기 전에 두 번 누르지 않게(결과가 오면 다시 그리며 새 버튼이 된다. 오류로 안 오면 잠시 뒤 풀어 준다)
+      go.disabled = true;
+      setTimeout(() => { if (go.isConnected) go.disabled = false; }, 2500);
+      this.host.send({ t: 'summon' });
+    });
     const rates = summonRates();
     const table = el('div', { class: 'rates' });
     for (const r of ['legend', 'rare', 'common'] as const) {
@@ -1197,8 +1204,22 @@ export class Lobby {
       el('section', { class: 'card' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
   }
 
+  /** 뽑기 결과: 붐힐 그림이 있으면 '물풍선 펑!' 연출(summon-fx.ts), 없거나 움직임 줄이기면 결과 창 */
   showSummon(r: Summoned): void {
     this.selected = r.id;
+    this.render();
+    const p = this.p;
+    if (!p || !hasArt()) { this.summonModal(r); return; }
+    const lv = p.chars[r.id] ?? 1;
+    const lead = leadOf(p);
+    void playSummonFx({
+      id: r.id, duplicate: r.duplicate, shards: r.shards ?? DUPLICATE_SHARDS[CHARACTERS[r.id].rarity],
+      have: p.shards[r.id] ?? 0, cost: lv < MAX_LEVEL ? levelShards(lv) : null,
+      lead, leadWear: lead ? p.wear?.[lead] : undefined, gotWear: p.wear?.[r.id],
+    }, () => this.render()).then((shown) => { if (!shown) this.summonModal(r); });
+  }
+
+  private summonModal(r: Summoned): void {
     const def = CHARACTERS[r.id];
     const body = el('div', { class: 'summon-result' }, portrait(r.id, 96),
       el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]));
@@ -1214,7 +1235,6 @@ export class Lobby {
       } else body.append(el('p', { class: 'muted' }, `최고 레벨이라 조각을 보관해 둡니다(${have}개)`));
     }
     showModal(r.duplicate ? '조각 획득!' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
-    this.render();
   }
 
   // ── 정보 ──────────────────────────────────────────
