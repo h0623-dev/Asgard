@@ -6,6 +6,7 @@
  * 화면을 누르면 결과로 건너뛰고(한 번 더 누르면 글까지 바로), 확인(또는 뒤로가기)으로 닫는다.
  * 그림은 붐힐 에셋(kit 캐릭터·물풍선·물줄기·물방울·블록·풀밭, fx 아틀라스, ui/levelup·checker)만 쓰고 판 테두리·빛·글자는 코드로 그린다.
  * 그림을 못 받으면 false 를 돌려주고, 부르는 쪽(lobby.showSummon)이 예전 결과 창을 띄운다.
+ * 뽑기 탭의 뽑기 기계 화면(SummonStage)은 연출 첫 장면과 같은 판을 같은 도구(Painter)로 그린다.
  */
 import { sfx, type Sfx } from '../audio/sound.ts';
 import { ART_BASE } from '../config.ts';
@@ -14,7 +15,7 @@ import type { CharWear, DecoId } from '../shared/deco.ts';
 import { RARITY_NAMES } from '../shared/progression.ts';
 import { dressedChar, effectSheet, frameAt, loadAtlas, loadImage, loadKit, type Anim, type Atlas, type Dressed, type KitJson, type Sheet } from './canvas-art.ts';
 import { el } from './dom.ts';
-import { decoImage, loadDecoJson } from './dress.ts';
+import { decoImage, loadDecoJson, wearKey } from './dress.ts';
 import { FONT_STACK, TEXT_STACK } from './font.ts';
 import { setBack } from './modal.ts';
 
@@ -36,18 +37,25 @@ export interface SummonShow {
 
 type Frames = { frame_w: number; frame_h: number; columns: number; offset: { x: number; y: number }; animations: Record<string, Anim> };
 interface Spr { sheet: Sheet; meta: Frames }
-interface Art {
-  kit: KitJson;
+type Tiles = Record<'grass' | 'grass_alt' | 'box_red' | 'box_orange', Spr>;
+/** 판(뽑기 기계 화면과 연출 첫 장면)에 드는 그림 */
+interface BoardArt {
   fx: Atlas;
-  got: Dressed;
   lead: Dressed | null;
   ball: Spr;
-  stream: Spr;
-  trap: Spr;
-  tiles: Record<'grass' | 'grass_alt' | 'box_red' | 'box_orange', Spr>;
-  levelup: HTMLImageElement | null;
+  tiles: Tiles;
   checker: HTMLImageElement | null;
 }
+/** 연출 전체에 드는 그림 */
+interface Art extends BoardArt {
+  got: Dressed;
+  stream: Spr;
+  trap: Spr;
+  levelup: HTMLImageElement | null;
+}
+interface Block { c: number; r: number; kind: 'box_red' | 'box_orange' }
+/** 판 위에 아래 줄부터 그릴 것 */
+interface Item { y: number; draw: () => void }
 
 // ── 시간(초) ──
 const BOOM = 2.9; // 물풍선이 터진다
@@ -65,7 +73,7 @@ const CX = 195, FEET = 408, BUB = FEET - 118, PANEL = FEET + 54;
 const RCOL = { common: '#e6efff', rare: '#4fb3ff', legend: '#ffb020' } as const;
 
 /** 블록 자리(가운데 십자 세 칸 안에 든 것은 깨진다). 대표 캐릭터가 걸어오는 (3,4)~(3,6) 은 비운다 */
-const BLOCKS: { c: number; r: number; kind: 'box_red' | 'box_orange' }[] = ([
+const BLOCKS: Block[] = ([
   [3, 1], [3, 0], [1, 3], [0, 3], [5, 3], [6, 3], [2, 5], [1, 1], [5, 1], [1, 5], [5, 5], [2, 0], [4, 0], [0, 2], [6, 2], [0, 4], [6, 4], [2, 6], [4, 6], [6, 6], [0, 6], [0, 0], [6, 0],
 ] as const).map(([c, r]) => ({ c, r, kind: (c + r) % 2 ? 'box_red' : 'box_orange' }));
 /** 물방울이 숨어 있던 블록 */
@@ -84,34 +92,58 @@ const TAU = Math.PI * 2;
 const cellXY = (c: number, r: number): [number, number] => [FX0 + c * CELL + CELL / 2, FY0 + r * CELL + CELL / 2];
 const inCross = (b: { c: number; r: number }) => (b.c === 3 && Math.abs(b.r - 3) <= 3) || (b.r === 3 && Math.abs(b.c - 3) <= 3);
 
-/** 그림을 다 받으면 Art, 하나라도 없으면 null */
-async function loadArt(r: SummonShow): Promise<Art | null> {
+/** 키트 연출 그림(물풍선·물줄기·물방울) */
+async function effSpr(kit: KitJson, name: string): Promise<Spr | null> {
+  const meta = kit.effects?.[name];
+  const sheet = meta ? await effectSheet(name) : null;
+  return meta && sheet ? { sheet, meta } : null;
+}
+
+const tileImgs = new Map<string, Promise<HTMLImageElement>>();
+/** 지형·블록 그림(한 번만 받는다) */
+async function tileSpr(kit: KitJson, name: string): Promise<Spr | null> {
+  const meta = kit.tiles?.[name];
+  if (!meta) return null;
+  let img = tileImgs.get(meta.file);
+  if (!img) {
+    img = loadImage(ART_BASE + 'kit/' + meta.file);
+    img.catch(() => tileImgs.delete(meta.file));
+    tileImgs.set(meta.file, img);
+  }
+  return { sheet: await img, meta };
+}
+
+/** 화면 조각 그림(없어도 된다) */
+const uiImg = (name: string) => loadImage(`${ART_BASE}ui/${name}.png`).catch(() => null);
+
+/** 판 그림: 대표 캐릭터(차림), 착용한 물풍선(없으면 기본), 풀밭·블록. 하나라도 없으면 null */
+async function loadBoardArt(lead: CharId | null, wear: CharWear | undefined): Promise<BoardArt | null> {
   const kit = await loadKit();
-  const spr = async (name: string): Promise<Spr | null> => {
-    const meta = kit.effects?.[name];
-    const sheet = meta ? await effectSheet(name) : null;
-    return meta && sheet ? { sheet, meta } : null;
-  };
-  const tile = async (name: string): Promise<Spr | null> => {
-    const meta = kit.tiles?.[name];
-    return meta ? { sheet: await loadImage(ART_BASE + 'kit/' + meta.file), meta } : null;
-  };
   const ball = async (): Promise<Spr | null> => {
-    const skin: DecoId | undefined = r.leadWear?.bomb;
+    const skin: DecoId | undefined = wear?.bomb;
     if (skin) {
       const info = (await loadDecoJson())?.bomb[skin];
       const img = info ? await decoImage(info.file) : null;
       if (info && img) return { sheet: img, meta: info };
     }
-    return spr('balloon');
+    return effSpr(kit, 'balloon');
   };
-  const opt = (name: string) => loadImage(`${ART_BASE}ui/${name}.png`).catch(() => null);
-  const [fx, got, lead, b, stream, trap, grass, grassAlt, red, orange, levelup, checker] = await Promise.all([
-    loadAtlas('fx'), dressedChar(r.id, r.gotWear), r.lead ? dressedChar(r.lead, r.leadWear) : Promise.resolve(null),
-    ball(), spr('stream'), spr('trap_bubble'), tile('grass'), tile('grass_alt'), tile('box_red'), tile('box_orange'), opt('levelup'), opt('checker'),
+  const [fx, man, b, grass, grassAlt, red, orange, checker] = await Promise.all([
+    loadAtlas('fx'), lead ? dressedChar(lead, wear) : Promise.resolve(null), ball(),
+    tileSpr(kit, 'grass'), tileSpr(kit, 'grass_alt'), tileSpr(kit, 'box_red'), tileSpr(kit, 'box_orange'), uiImg('checker'),
   ]);
-  if (!got || !b || !stream || !trap || !grass || !grassAlt || !red || !orange) return null;
-  return { kit, fx, got, lead, ball: b, stream, trap, tiles: { grass, grass_alt: grassAlt, box_red: red, box_orange: orange }, levelup, checker };
+  if (!b || !grass || !grassAlt || !red || !orange) return null;
+  return { fx, lead: man, ball: b, tiles: { grass, grass_alt: grassAlt, box_red: red, box_orange: orange }, checker };
+}
+
+/** 연출 그림을 다 받으면 Art, 하나라도 없으면 null */
+async function loadArt(r: SummonShow): Promise<Art | null> {
+  const kit = await loadKit();
+  const [board, got, stream, trap, levelup] = await Promise.all([
+    loadBoardArt(r.lead, r.leadWear), dressedChar(r.id, r.gotWear), effSpr(kit, 'stream'), effSpr(kit, 'trap_bubble'), uiImg('levelup'),
+  ]);
+  if (!board || !got || !stream || !trap) return null;
+  return { ...board, got, stream, trap, levelup };
 }
 
 /** 애니메이션 프레임(loop 를 정해서) */
@@ -132,10 +164,115 @@ export async function playSummonFx(r: SummonShow, onClose: () => void): Promise<
   return true;
 }
 
-class SummonFx {
+/** 판과 연출을 그리는 도구(뽑기 기계 화면과 연출이 같이 쓴다). 좌표는 가로 390 기준 논리 좌표 */
+abstract class Painter {
+  protected readonly canvas: HTMLCanvasElement;
+  protected readonly ctx: CanvasRenderingContext2D;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d')!;
+  }
+
+  /** 프레임 가운데를 x,y 에 */
+  protected center(s: Spr, idx: number, x: number, y: number, k: number, alpha = 1): void {
+    const { frame_w: fw, frame_h: fh, columns: cols } = s.meta;
+    const g = this.ctx;
+    g.save();
+    g.globalAlpha *= alpha;
+    g.drawImage(s.sheet, (idx % cols) * fw, Math.floor(idx / cols) * fh, fw, fh, x - (fw * k) / 2, y - (fh * k) / 2, fw * k, fh * k);
+    g.restore();
+  }
+
+  /** 캐릭터: 발(칸 아래 가운데)을 x,y 에(키트 offset 기준이라 차림을 입혀 넓어진 그림도 같은 자리) */
+  protected char(d: Dressed, idx: number, x: number, y: number, k: number, alpha = 1): void {
+    const m = d.meta;
+    const g = this.ctx;
+    g.save();
+    g.globalAlpha *= alpha;
+    g.drawImage(d.sheet, (idx % m.columns) * m.frame_w, Math.floor(idx / m.columns) * m.frame_h, m.frame_w, m.frame_h,
+      x - 20 * k + m.offset.x * k, y - 40 * k + m.offset.y * k, m.frame_w * k, m.frame_h * k);
+    g.restore();
+  }
+
+  /** 지형·블록: 왼쪽 아래를 x,y 에 */
+  protected tile(s: Spr, idx: number, x: number, y: number): void {
+    const { frame_w: fw, frame_h: fh, columns: cols } = s.meta;
+    this.ctx.drawImage(s.sheet, (idx % cols) * fw, Math.floor(idx / cols) * fh, fw, fh, x, y - fh * TS, fw * TS, fh * TS);
+  }
+
+  /** fx 아틀라스 조각 한 번 재생(ms 가 끝을 넘으면 안 그린다) */
+  protected piece(atlas: Atlas, name: string, ms: number, x: number, y: number, k: number): void {
+    const p = atlas.pieces[name];
+    if (!p?.anim || ms < 0) return;
+    const total = p.anim.frame_ms.reduce((a, b) => a + b, 0);
+    if (ms >= total) return;
+    const i = frameAt({ frames: p.anim.frames, frame_ms: p.anim.frame_ms, loop: false }, ms);
+    const f = atlas.frames[`${name}:${i}`]?.frame;
+    if (!f) return;
+    this.ctx.drawImage(atlas.img, f.x, f.y, f.w, f.h, x - (f.w * k) / 2, y - (f.h * k) / 2, f.w * k, f.h * k);
+  }
+
+  protected text(s: string, x: number, y: number, size: number, o: { font?: string; color?: string; stroke?: string | null; alpha?: number; glow?: string; max?: number } = {}): void {
+    const g = this.ctx;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    const family = o.font ?? FONT_STACK;
+    let px = size;
+    g.font = `${px}px ${family}`;
+    // 칸보다 길면 줄인다(12px 아래로는 줄이지 않는다)
+    while (o.max && px > 12 && g.measureText(s).width > o.max) g.font = `${--px}px ${family}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    if (o.glow) { g.shadowColor = o.glow; g.shadowBlur = 18; }
+    if (o.stroke !== null) { g.lineWidth = Math.max(3, px * 0.2); g.strokeStyle = o.stroke ?? '#072a6a'; g.strokeText(s, x, y); }
+    g.shadowBlur = 0;
+    g.fillStyle = o.color ?? '#fff';
+    g.fillText(s, x, y);
+    g.restore();
+  }
+
+  protected rr(x: number, y: number, w: number, h: number, r: number): void {
+    this.ctx.beginPath();
+    this.ctx.roundRect(x, y, w, h, r);
+  }
+
+  protected glow(x: number, y: number, r: number, color: string, a: number): void {
+    if (a <= 0) return;
+    const g = this.ctx;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, rgba(color, a));
+    grad.addColorStop(1, rgba(color, 0));
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(x, y, r, 0, TAU);
+    g.fill();
+  }
+
+  /** 판: 나무 테두리·풀밭·블록과 extra(캐릭터·물풍선)를 아래 줄이 앞에 오게. frame(b): 그 블록의 프레임(null 이면 깨져 없어짐) */
+  protected board(tiles: Tiles, frame: (b: Block) => number | null, extra: Item[]): void {
+    const g = this.ctx;
+    this.rr(FX0 - 10, FY0 - 10, GRID * CELL + 20, GRID * CELL + 20, 14);
+    g.fillStyle = '#3a2414';
+    g.fill();
+    g.strokeStyle = '#1b2238';
+    g.lineWidth = 4;
+    g.stroke();
+    for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) this.tile((r + c) % 2 ? tiles.grass_alt : tiles.grass, 0, FX0 + c * CELL, FY0 + (r + 1) * CELL);
+    const items: Item[] = [];
+    for (const b of BLOCKS) {
+      const f = frame(b);
+      if (f === null) continue;
+      const s = tiles[b.kind];
+      items.push({ y: b.r, draw: () => this.tile(s, f, FX0 + b.c * CELL, FY0 + (b.r + 1) * CELL + 5 * TS) });
+    }
+    [...items, ...extra].sort((a, b) => a.y - b.y).forEach((x) => x.draw());
+  }
+}
+
+class SummonFx extends Painter {
   private readonly root: HTMLElement;
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
   private readonly ok: HTMLButtonElement;
   private readonly start = performance.now();
   /** 건너뛰기로 앞당긴 시간(초) */
@@ -157,6 +294,7 @@ class SummonFx {
   private readonly col: string;
 
   constructor(r: SummonShow, art: Art, onClose: () => void) {
+    super(el('canvas', { 'aria-hidden': 'true' }));
     this.r = r;
     this.art = art;
     this.onClose = onClose;
@@ -169,8 +307,6 @@ class SummonFx {
       [BOOM, 'boost'], [BOOM + 0.05, 'clash'], [BOOM + 0.3, 'bubble'], [POP + BURST, 'pop'],
       [POP + 0.85, this.rar === 'legend' ? 'win' : r.duplicate ? 'star' : 'good'],
     ] as [number, Sfx][]).sort((a, b) => a[0] - b[0]);
-    this.canvas = el('canvas', { 'aria-hidden': 'true' });
-    this.ctx = this.canvas.getContext('2d')!;
     this.ok = el('button', { type: 'button', class: 'btn primary big sfx-ok' }, '확인');
     this.ok.addEventListener('click', (e) => { e.stopPropagation(); this.close(); });
     this.root = el('div', { class: 'summon-fx', role: 'dialog', 'aria-modal': 'true', 'aria-label': `캐릭터 뽑기 결과: ${CHARACTERS[r.id].name}` }, this.canvas, this.ok);
@@ -244,83 +380,6 @@ class SummonFx {
     g.restore();
   }
 
-  // ── 그리기 도구 ──
-  /** 프레임 가운데를 x,y 에 */
-  private center(s: Spr, idx: number, x: number, y: number, k: number, alpha = 1): void {
-    const { frame_w: fw, frame_h: fh, columns: cols } = s.meta;
-    const g = this.ctx;
-    g.save();
-    g.globalAlpha *= alpha;
-    g.drawImage(s.sheet, (idx % cols) * fw, Math.floor(idx / cols) * fh, fw, fh, x - (fw * k) / 2, y - (fh * k) / 2, fw * k, fh * k);
-    g.restore();
-  }
-
-  /** 캐릭터: 발(칸 아래 가운데)을 x,y 에(키트 offset 기준이라 차림을 입혀 넓어진 그림도 같은 자리) */
-  private char(d: Dressed, idx: number, x: number, y: number, k: number, alpha = 1): void {
-    const m = d.meta;
-    const g = this.ctx;
-    g.save();
-    g.globalAlpha *= alpha;
-    g.drawImage(d.sheet, (idx % m.columns) * m.frame_w, Math.floor(idx / m.columns) * m.frame_h, m.frame_w, m.frame_h,
-      x - 20 * k + m.offset.x * k, y - 40 * k + m.offset.y * k, m.frame_w * k, m.frame_h * k);
-    g.restore();
-  }
-
-  /** 지형·블록: 왼쪽 아래를 x,y 에 */
-  private tile(s: Spr, idx: number, x: number, y: number): void {
-    const { frame_w: fw, frame_h: fh, columns: cols } = s.meta;
-    this.ctx.drawImage(s.sheet, (idx % cols) * fw, Math.floor(idx / cols) * fh, fw, fh, x, y - fh * TS, fw * TS, fh * TS);
-  }
-
-  /** fx 아틀라스 조각 한 번 재생(ms 가 끝을 넘으면 안 그린다) */
-  private fx(name: string, ms: number, x: number, y: number, k: number): void {
-    const p = this.art.fx.pieces[name];
-    if (!p?.anim || ms < 0) return;
-    const total = p.anim.frame_ms.reduce((a, b) => a + b, 0);
-    if (ms >= total) return;
-    const i = frameAt({ frames: p.anim.frames, frame_ms: p.anim.frame_ms, loop: false }, ms);
-    const f = this.art.fx.frames[`${name}:${i}`]?.frame;
-    if (!f) return;
-    this.ctx.drawImage(this.art.fx.img, f.x, f.y, f.w, f.h, x - (f.w * k) / 2, y - (f.h * k) / 2, f.w * k, f.h * k);
-  }
-
-  private text(s: string, x: number, y: number, size: number, o: { font?: string; color?: string; stroke?: string | null; alpha?: number; glow?: string; max?: number } = {}): void {
-    const g = this.ctx;
-    g.save();
-    g.globalAlpha *= o.alpha ?? 1;
-    const family = o.font ?? FONT_STACK;
-    let px = size;
-    g.font = `${px}px ${family}`;
-    // 칸보다 길면 줄인다(12px 아래로는 줄이지 않는다)
-    while (o.max && px > 12 && g.measureText(s).width > o.max) g.font = `${--px}px ${family}`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.lineJoin = 'round';
-    if (o.glow) { g.shadowColor = o.glow; g.shadowBlur = 18; }
-    if (o.stroke !== null) { g.lineWidth = Math.max(3, px * 0.2); g.strokeStyle = o.stroke ?? '#072a6a'; g.strokeText(s, x, y); }
-    g.shadowBlur = 0;
-    g.fillStyle = o.color ?? '#fff';
-    g.fillText(s, x, y);
-    g.restore();
-  }
-
-  private rr(x: number, y: number, w: number, h: number, r: number): void {
-    this.ctx.beginPath();
-    this.ctx.roundRect(x, y, w, h, r);
-  }
-
-  private glow(x: number, y: number, r: number, color: string, a: number): void {
-    if (a <= 0) return;
-    const g = this.ctx;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, rgba(color, a));
-    grad.addColorStop(1, rgba(color, 0));
-    g.fillStyle = grad;
-    g.beginPath();
-    g.arc(x, y, r, 0, TAU);
-    g.fill();
-  }
-
   private rays(x: number, y: number, r: number, n: number, rot: number, a: number, rainbow: boolean): void {
     if (a <= 0) return;
     const g = this.ctx;
@@ -384,26 +443,8 @@ class SummonFx {
     const { art } = this;
     this.text('캐릭터 뽑기', CX, 40, 28);
     this.text('물풍선이 터지면 숨어 있던 캐릭터가 나와요', CX, 76, 14, { font: TEXT_STACK, stroke: null, color: '#bfe0ff', max: 360 });
-    // 판 테두리와 풀밭
-    this.rr(FX0 - 10, FY0 - 10, GRID * CELL + 20, GRID * CELL + 20, 14);
-    g.fillStyle = '#3a2414';
-    g.fill();
-    g.strokeStyle = '#1b2238';
-    g.lineWidth = 4;
-    g.stroke();
-    for (let r = 0; r < GRID; r++) for (let c = 0; c < GRID; c++) this.tile((r + c) % 2 ? art.tiles.grass_alt : art.tiles.grass, 0, FX0 + c * CELL, FY0 + (r + 1) * CELL);
-    // 블록·캐릭터·물풍선을 아래 줄이 앞에 오게
     const boomMs = (t - BOOM) * 1000;
-    const items: { y: number; draw: () => void }[] = [];
-    for (const b of BLOCKS) {
-      const s = art.tiles[b.kind];
-      const x = FX0 + b.c * CELL, y = FY0 + (b.r + 1) * CELL + 5 * TS;
-      if (inCross(b) && t >= BOOM + 0.06) {
-        const bm = boomMs - 60;
-        if (bm > 450) continue;
-        items.push({ y: b.r, draw: () => this.tile(s, frameOf(s.meta.animations.break, bm, false), x, y) });
-      } else items.push({ y: b.r, draw: () => this.tile(s, 0, x, y) });
-    }
+    const items: Item[] = [];
     // 대표 캐릭터: 가운데로 걸어와 물풍선을 놓고 오른쪽 아래로 피했다가, 터지면 만세
     let pc = 3, pr = 6.4, dir = 'up', moving = false;
     for (let i = 0; i < PATH.length - 1; i++) {
@@ -444,7 +485,12 @@ class SummonFx {
         },
       });
     }
-    items.sort((a, b) => a.y - b.y).forEach((x) => x.draw());
+    // 십자 안의 블록은 터지면 깨진다
+    this.board(art.tiles, (b) => {
+      if (!inCross(b) || t < BOOM + 0.06) return 0;
+      const bm = boomMs - 60;
+      return bm > 450 ? null : frameOf(art.tiles[b.kind].meta.animations.break, bm, false);
+    }, items);
     // 3·2·1
     if (t >= 1.25 && t < BOOM) {
       const [bx, by] = cellXY(3, 3);
@@ -478,7 +524,7 @@ class SummonFx {
       }
       this.glow(x, y, 50 * s, '#e6efff', 0.4);
       this.bubbleChar(x, y, s, t);
-      if (u > 0 && u < 1) this.fx('splash', (t - BOOM - 0.3) * 1000, sx, sy, 1.6);
+      if (u > 0 && u < 1) this.piece(this.art.fx, 'splash', (t - BOOM - 0.3) * 1000, sx, sy, 1.6);
     }
   }
 
@@ -532,8 +578,8 @@ class SummonFx {
       } else {
         const pm = (t - BURST) * 1000;
         if (pm < 360) this.center(art.trap, [6, 7, 8][Math.floor(pm / 120)], CX, BUB, 3.2, 1 - pm / 480);
-        this.fx('splash', pm, CX, BUB, 3.2);
-        this.fx('bubbles', pm, CX, BUB - 20, 2.4);
+        this.piece(this.art.fx, 'splash', pm, CX, BUB, 3.2);
+        this.piece(this.art.fx, 'bubbles', pm, CX, BUB - 20, 2.4);
         const jy = -58 * Math.sin(Math.PI * seg(t, BURST, BURST + 0.42));
         g.fillStyle = 'rgba(0,0,0,.35)';
         g.beginPath();
@@ -542,9 +588,9 @@ class SummonFx {
         this.char(art.got, frameOf(art.got.meta.animations.hurrah, pm, true), CX, FEET + jy, 3);
         for (let i = 0; i < (rar === 'common' ? 4 : 8); i++) {
           const tt = pm - i * 140;
-          this.fx(i % 2 ? 'twinkle' : 'sparkle', ((tt % 700) + 700) % 700, CX + (hash(i + 3) - 0.5) * 300, BUB - 20 + (hash(i + 11) - 0.5) * 240, 1.4);
+          this.piece(this.art.fx, i % 2 ? 'twinkle' : 'sparkle', ((tt % 700) + 700) % 700, CX + (hash(i + 3) - 0.5) * 300, BUB - 20 + (hash(i + 11) - 0.5) * 240, 1.4);
         }
-        if (rar === 'legend') for (let i = 0; i < 4; i++) this.fx('confetti', pm - i * 260, 70 + i * 85, BUB - 190 + hash(i) * 60, 2.2);
+        if (rar === 'legend') for (let i = 0; i < 4; i++) this.piece(this.art.fx, 'confetti', pm - i * 260, 70 + i * 85, BUB - 190 + hash(i) * 60, 2.2);
       }
       this.result(t);
     });
@@ -613,5 +659,129 @@ class SummonFx {
     this.text(`조각 ${r.have} / ${r.cost}`, CX, y + 13, 16);
     g.restore();
     if (r.have >= r.cost) this.text('레벨업 할 수 있어요!', CX, PANEL + 190, 16, { color: '#4fdc6a', alpha: seg(t, 1.7, 1.9) });
+  }
+}
+
+// ── 뽑기 탭의 뽑기 기계 화면 ──
+const SW = 390, SH = 380;
+/** 기계 화면 안에서 판을 놓는 세로 위치(판 테두리 위쪽이 5) */
+const STAGE_DY = 5 - (FY0 - 10);
+
+/**
+ * 뽑기 탭 위쪽의 뽑기 기계 화면: 연출 첫 장면과 같은 판. 대표 캐릭터(입은 차림)가 아래 칸에 서 있고,
+ * 가운데 칸에는 놓을 물풍선(착용한 꾸미기)이 흐리게 떠 있다. 테두리 전구가 돌고, 블록이 하나씩 반짝인다(캐릭터가 숨어 있다).
+ * 화면에 보일 때만 움직이고, '동작 줄이기'면 멈춘 한 장만 그린다. 그림을 못 받으면 숨긴다
+ */
+export class SummonStage extends Painter {
+  readonly el: HTMLElement;
+  private art: BoardArt | null = null;
+  private key = '';
+  private raf = 0;
+  private readonly start = performance.now();
+  private readonly still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  constructor() {
+    super(el('canvas', { role: 'img', 'aria-label': '뽑기 기계: 물풍선이 터지면 블록에 숨은 캐릭터가 나와요' }));
+    this.el = el('div', { class: 'sm-screen' }, this.canvas);
+    new ResizeObserver(() => this.paint()).observe(this.el);
+    document.addEventListener('visibilitychange', () => this.wake());
+  }
+
+  /** 대표 캐릭터와 차림(바뀌면 그림을 다시 받는다). 그린 뒤 화면에 보이면 움직인다 */
+  set(lead: CharId | null, wear: CharWear | undefined): void {
+    const key = `${lead ?? ''}|${wearKey(wear)}|${wear?.bomb ?? ''}`;
+    if (key === this.key) { this.wake(); return; }
+    this.key = key;
+    loadBoardArt(lead, wear).then((art) => {
+      if (this.key !== key) return;
+      this.art = art;
+      this.el.hidden = !art;
+      this.paint();
+      this.wake();
+    }, () => { if (this.key === key) this.el.hidden = true; });
+  }
+
+  /** 화면에 다시 보일 때 부른다(보이지 않으면 저절로 멈춘다) */
+  wake(): void {
+    if (this.raf || this.still || !this.art || !this.visible()) return;
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private visible(): boolean {
+    return this.el.isConnected && !document.hidden && this.el.offsetParent !== null;
+  }
+
+  private readonly frame = (): void => {
+    if (!this.visible()) { this.raf = 0; return; }
+    this.raf = requestAnimationFrame(this.frame);
+    this.paint();
+  };
+
+  private paint(): void {
+    const art = this.art;
+    const w = this.el.clientWidth;
+    if (!art || !w) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.round(w * dpr), ch = Math.round(((w * SH) / SW) * dpr);
+    if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+    }
+    const t = this.still ? 0.4 : (performance.now() - this.start) / 1000;
+    const g = this.ctx;
+    const k = cw / SW;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, SW, SH);
+    g.translate(0, STAGE_DY);
+    // 대표 캐릭터: 아래 칸에서 이쪽을 보고 서 있다가 가끔 만세
+    const items: Item[] = [];
+    const lead = art.lead;
+    if (lead) {
+      const cheer = !this.still && t % 6 > 5.1;
+      const anim = lead.meta.animations[cheer ? 'hurrah' : 'idle_down'];
+      const [lx, ly] = cellXY(3, 6);
+      items.push({ y: 6.1, draw: () => this.char(lead, frameOf(anim, t * 1000, true), lx, ly + CELL / 2, TS) });
+    }
+    // 가운데 칸: 놓을 물풍선이 흐리게 떠 있다
+    const [bx, by] = cellXY(3, 3);
+    items.push({
+      y: 3, draw: () => {
+        const p = 0.5 + 0.5 * Math.sin(t * 3);
+        g.save();
+        g.setLineDash([5, 5]);
+        g.lineDashOffset = -t * 12;
+        g.strokeStyle = `rgba(255,255,255,${0.35 + 0.3 * p})`;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.arc(bx, by, 21 + 2 * p, 0, TAU);
+        g.stroke();
+        g.restore();
+        this.center(art.ball, frameOf(art.ball.meta.animations.idle, t * 1000, true), bx, by - 4 - 3 * Math.sin(t * 2.4), TS, 0.55 + 0.2 * p);
+      },
+    });
+    this.board(art.tiles, () => 0, items);
+    // 블록 하나씩 반짝(캐릭터가 숨어 있다)
+    if (!this.still) {
+      const step = 0.8, n = Math.floor(t / step);
+      const b = BLOCKS[Math.floor(hash(n) * BLOCKS.length)];
+      const [x, y] = cellXY(b.c, b.r);
+      this.piece(art.fx, 'twinkle', (t - n * step) * 1000, x, y - 6, 0.5);
+    }
+    // 테두리 전구(오락실 기계처럼 돈다)
+    const L = FX0 - 5, T = FY0 - 5, side = GRID * CELL + 10, count = 48;
+    for (let i = 0; i < count; i++) {
+      const d = (i / count) * side * 4;
+      const s = Math.floor(d / side), u = d - s * side;
+      const x = s === 0 ? L + u : s === 1 ? L + side : s === 2 ? L + side - u : L;
+      const y = s === 0 ? T : s === 1 ? T + u : s === 2 ? T + side : T + side - u;
+      const on = this.still ? i % 2 === 0 : (i + Math.floor(t * 8)) % 3 === 0;
+      const col = i % 2 ? '#ff5aa8' : '#ffe45c';
+      if (on) this.glow(x, y, 9, col, 0.6);
+      g.fillStyle = on ? '#fffbe0' : '#5a3a1a';
+      g.beginPath();
+      g.arc(x, y, 2.6, 0, TAU);
+      g.fill();
+    }
   }
 }

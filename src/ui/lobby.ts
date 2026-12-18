@@ -43,7 +43,7 @@ import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { standingChar } from './canvas-art.ts';
-import { playSummonFx } from './summon-fx.ts';
+import { SummonStage, playSummonFx } from './summon-fx.ts';
 import { leadOf } from '../shared/deco.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
@@ -158,6 +158,8 @@ export class Lobby {
   private board: BoardPick;
   /** 대전 탭 위쪽 마을 마당(한 번 만들어 계속 쓴다: 다시 그려도 걷던 자리 그대로) */
   private yard: LobbyYard | null = null;
+  /** 뽑기 탭의 뽑기 기계 화면(다시 그려도 같은 것을 붙인다) */
+  private stage: SummonStage | null = null;
   /** 광장 채팅·방 채팅(한 번 만들어 계속 쓴다: 다시 그려도 쓰던 글이 남는다) */
   private readonly plazaBox: ChatBox;
   private readonly roomBox: ChatBox;
@@ -293,6 +295,7 @@ export class Lobby {
     const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.social2(this.plazaTab()) : this.tab === 'friends' ? this.social2(this.friendsTab())
       : this.tab === 'rank' ? this.rankTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.classList.toggle('home', this.tab === 'play' && !(this.online && this.host.state.room));
+    this.body.classList.toggle('summon', this.tab === 'summon');
     this.body.replaceChildren(content);
     this.body.scrollTop = scroll;
     for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
@@ -301,6 +304,7 @@ export class Lobby {
       try { keep.node.setSelectionRange(keep.start, keep.end); } catch { /* 숫자 칸 등 */ }
     }
     this.yard?.wake();
+    this.stage?.wake();
     this.syncQueueTimer();
   }
 
@@ -1174,9 +1178,13 @@ export class Lobby {
   }
 
   // ── 뽑기 ──────────────────────────────────────────
+  /**
+   * 뽑기 탭: 뽑기 연출 '물풍선 펑!'과 같은 오락실 색. 위는 뽑기 기계(연출 첫 장면과 같은 판 + 전구 테두리, summon-fx.ts SummonStage),
+   * 아래는 확률 정보(캐릭터마다 가졌는지·레벨·조각도 함께)
+   */
   private summonTab(): HTMLElement {
     const p = this.p;
-    const go = el('button', { type: 'button', class: 'btn primary big' }, '캐릭터 뽑기', el('small', {}, `${SUMMON_COST} 코인`));
+    const go = el('button', { type: 'button', class: 'btn primary big sm-go' }, '캐릭터 뽑기', el('small', {}, `${SUMMON_COST} 코인`));
     if (!p || p.coins < SUMMON_COST || !this.online) go.disabled = true;
     go.addEventListener('click', () => {
       // 결과가 오기 전에 두 번 누르지 않게(결과가 오면 다시 그리며 새 버튼이 된다. 오류로 안 오면 잠시 뒤 풀어 준다)
@@ -1184,24 +1192,44 @@ export class Lobby {
       setTimeout(() => { if (go.isConnected) go.disabled = false; }, 2500);
       this.host.send({ t: 'summon' });
     });
+    let screen: Node | string = '';
+    if (hasArt()) {
+      this.stage ??= new SummonStage();
+      const lead = p ? leadOf(p) : null;
+      this.stage.set(lead, lead ? p?.wear?.[lead] : undefined);
+      screen = this.stage.el;
+    } else {
+      const hero = uiPic('hero');
+      if (hero) screen = el('img', { class: 'summon-hero', src: hero, alt: '' });
+    }
+    const owned = CHAR_IDS.filter((id) => p?.chars[id]).length;
     const rates = summonRates();
     const table = el('div', { class: 'rates' });
     for (const r of ['legend', 'rare', 'common'] as const) {
       table.append(el('div', { class: `rate-head r-${r}` }, `${RARITY_NAMES[r]} ${pct(RARITY_RATES[r])}`));
       for (const x of rates.filter((y) => CHARACTERS[y.id].rarity === r)) {
-        table.append(el('div', { class: 'rate-row' }, portrait(x.id, 24), el('span', {}, CHARACTERS[x.id].name), el('b', {}, pct(x.rate))));
+        const lv = p?.chars[x.id];
+        const shards = p?.shards[x.id] ?? 0;
+        const mine = lv
+          ? el('i', { class: 'rate-own' }, `Lv.${lv}`, shards ? el('em', {}, ` · 조각 ${shards}`) : '')
+          : el('i', { class: 'rate-own none' }, '없음');
+        table.append(el('div', { class: `rate-row${lv ? '' : ' missing'}` }, portrait(x.id, 28), el('span', {}, CHARACTERS[x.id].name), mine, el('b', {}, pct(x.rate))));
       }
     }
-    const hero = uiPic('hero');
     return el('div', { class: 'tab-summon' },
-      el('section', { class: 'card summon-card' },
-        cardHead('캐릭터 뽑기', helpButton('캐릭터 뽑기', () => paras(
-          `한 번에 ${SUMMON_COST} 코인으로 캐릭터 하나를 뽑습니다.`,
-          `이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개). 조각으로 레벨을 올려요.`,
-          '코인은 판을 마치면 얻습니다(유료 판매 없음). 아래에 캐릭터마다 나올 확률이 있어요.'))),
-        hero ? el('img', { class: 'summon-hero', src: hero, alt: '' }) : '',
+      el('section', { class: 'summon-machine' },
+        el('div', { class: 'sm-head' },
+          el('h3', { class: 'disp' }, '캐릭터 뽑기'),
+          helpButton('캐릭터 뽑기', () => paras(
+            `한 번에 ${SUMMON_COST} 코인으로 캐릭터 하나를 뽑습니다. 대표 캐릭터가 물풍선을 놓아 블록을 깨면, 블록에 숨어 있던 캐릭터가 나와요.`,
+            `이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개). 조각으로 레벨을 올려요.`,
+            '코인은 판을 마치면 얻습니다(유료 판매 없음). 아래에 캐릭터마다 나올 확률이 있어요.'))),
+        screen,
+        el('div', { class: 'sm-info' },
+          el('span', {}, '물풍선이 터지면 블록에 숨은 캐릭터가 나와요'),
+          el('b', {}, `가진 캐릭터 ${owned} / ${CHAR_IDS.length}`)),
         go, this.online ? el('span') : el('p', { class: 'notice' }, '서버에 연결된 뒤에 뽑을 수 있어요')),
-      el('section', { class: 'card' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
+      el('section', { class: 'card summon-rates' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
   }
 
   /** 뽑기 결과: 붐힐 그림이 있으면 '물풍선 펑!' 연출(summon-fx.ts), 없거나 움직임 줄이기면 결과 창 */

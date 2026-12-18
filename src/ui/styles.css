@@ -444,7 +444,8 @@ a.btn { color: #fff; }
 .overlay { position: fixed; inset: 0; background: rgba(5,8,25,.66); display: grid; place-items: center; z-index: 100; padding: 20px; }
 .overlay.top { z-index: 250; }
 /* 뽑기 연출 '물풍선 펑!'(summon-fx.ts): 화면 전체 캔버스 + 아래 확인 버튼 */
-.summon-fx { position: fixed; inset: 0; z-index: 110; background: #130c36; touch-action: none; user-select: none; -webkit-user-select: none; }
+.summon-fx { position: fixed; inset: 0; z-index: 110; background: #130c36; touch-action: none; user-select: none; -webkit-user-select: none; animation: sfx-in .2s ease-out; }
+@keyframes sfx-in { from { opacity: 0; } }
 .summon-fx canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .summon-fx .sfx-ok { position: absolute; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); min-width: 200px; opacity: 0; pointer-events: none; transition: opacity .25s; }
 .summon-fx .sfx-ok.show { opacity: 1; pointer-events: auto; }
@@ -946,8 +947,25 @@ a.btn { color: #fff; }
 .team-slot span { font-family: var(--disp); font-size: 16px; text-shadow: var(--outline); }
 .team-slot .pos { font-family: var(--disp); font-weight: 400; font-size: 13px; color: var(--gold); text-shadow: var(--outline); }
 .guide-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.summon-card { text-align: center; }
-.summon-card .card-head { text-align: left; }
+/* 뽑기 탭: 뽑기 연출 '물풍선 펑!'(summon-fx.ts)과 같은 오락실 색. 위는 뽑기 기계(판 화면 + 버튼), 아래는 확률 정보 */
+.l-body.summon { background: radial-gradient(rgba(190,220,255,.16) 1px, transparent 1.6px) 0 0 / 22px 22px, linear-gradient(#1b1350, #2c1a6e 60%, #130c36); }
+.summon-machine { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px 14px; border-radius: 22px; background: linear-gradient(#3e1f92, #241364); border: 3px solid #1a0830; box-shadow: inset 0 0 0 2px rgba(255,90,168,.6), 0 0 18px rgba(255,90,168,.35), 0 5px 0 #1a0830; }
+.sm-head { position: relative; display: flex; justify-content: center; align-items: center; min-height: 36px; }
+.sm-head h3 { margin: 0; font-size: 28px; color: #ffe45c; text-shadow: 0 0 12px rgba(255,228,92,.55), 0 2px 0 #5a0f0f, 2px 0 0 #5a0f0f, -2px 0 0 #5a0f0f, 0 -2px 0 #5a0f0f; }
+.sm-head .help-btn { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+/* 키가 작은 화면에서도 아래 뽑기 버튼이 첫 화면에 보이게 판 화면 크기를 화면 높이에 맞춘다 */
+.sm-screen { width: min(100%, 44vh); margin: 0 auto; border-radius: 14px; overflow: hidden; background: #130c36; box-shadow: inset 0 0 0 2px #1a0830; }
+.sm-screen canvas { display: block; width: 100%; aspect-ratio: 390 / 380; }
+.sm-info { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; color: #bfe0ff; font-size: 14px; }
+.sm-info b { color: #fff; font-size: 14px; }
+.summon-machine .notice { margin: 0; }
+.summon-rates { background: rgba(10,8,40,.82); border-color: #1a0830; box-shadow: 0 4px 0 #1a0830; }
+.summon-rates .rate-head.r-common { color: #e6efff; }
+.rate-own { font-style: normal; font-size: 12px; font-weight: 800; color: #4fdc6a; white-space: nowrap; }
+.rate-own em { font-style: normal; color: #c9b6ff; }
+.rate-own.none { color: rgba(255,255,255,.45); }
+.rate-row.missing .face { filter: grayscale(.85) brightness(.75); }
+.rate-row b { min-width: 44px; text-align: right; }
 .summon-hero { display: block; width: 100%; max-height: 180px; object-fit: contain; image-rendering: pixelated; margin: 0 auto 10px; border-radius: 14px; }
 .icon-btn.on { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px var(--sel), 0 3px 0 var(--btn-edge); }
 
