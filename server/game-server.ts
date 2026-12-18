@@ -41,6 +41,7 @@ import {
   AUTO_SANCTION, EVIDENCE_LINES, EVIDENCE_MS, MUTE_MS, REPORTER_MIN_GAMES, REPORTS_PER_DAY, REPORT_AGAIN_MS, REPORT_REASON_NAMES,
   SANCTION_REPORTERS, SANCTION_WINDOW_MS, cleanReportText, isReportReason, kstTime, muteText, type ReportReason,
 } from '../src/shared/report.ts';
+import { sparkDeco, sparkShard, sparkSummon } from '../src/shared/sparks.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs, startDelayMs,
@@ -396,6 +397,15 @@ export class GameServer {
       case 'summon': {
         const r = summon(s.profile, randomInt(0, 1_000_000) / 1_000_000);
         this.applyProfile(s, r.ok ? { ...r, profile: track(r.profile, 'summon', 1, Date.now()) } : r);
+        return;
+      }
+      case 'sparkBuy': {
+        const now = Date.now();
+        if (msg.item === 'summon') {
+          const r = sparkSummon(s.profile, randomInt(0, 1_000_000) / 1_000_000, now);
+          this.applyProfile(s, r.ok ? { ...r, profile: track(r.profile, 'summon', 1, now) } : r);
+        } else if (msg.item === 'shard') this.applyProfile(s, sparkShard(s.profile, msg.char, msg.n ?? 1, now));
+        else if (msg.item === 'deco') this.applyProfile(s, sparkDeco(s.profile, msg.id, msg.char, now));
         return;
       }
       case 'setDeck': this.applyProfile(s, setDeck(s.profile, msg.slot, msg.cards, msg.name)); return;

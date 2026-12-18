@@ -19,7 +19,7 @@ export type { Profile };
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
  *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim,
- *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay 를 더했다.
+ *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay, 반짝 조각 상점 sparkBuy·summoned 의 spark 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -140,6 +140,11 @@ export type ClientMsg =
   | { t: 'purchase'; data: string; signature: string }
   /** 내 충전 기록 보기 */
   | { t: 'purchases' }
+  /**
+   * 반짝 조각 상점(src/shared/sparks.ts): summon 뽑기 1번(뽑기처럼 summoned 를 받는다) / shard 캐릭터(char) 조각 n 개 /
+   * deco 이번 주 꾸미기(id, 장식·물풍선·주사위면 char 에게)
+   */
+  | { t: 'sparkBuy'; item: 'summon' | 'shard' | 'deco'; char?: CharId; n?: number; id?: DecoId }
   /** 꾸미기 입히기·떼기(id null). 장식(머리·등·손)은 char 가 있어야 한다 */
   | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId }
   /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */

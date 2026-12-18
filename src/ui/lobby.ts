@@ -44,6 +44,8 @@ import { LobbyYard } from './lobby-yard.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { standingChar } from './canvas-art.ts';
 import { SummonStage, playSummonFx } from './summon-fx.ts';
+import { sparkIcon, sparkShopBody } from './spark-shop.ts';
+import { SPARK_SHARD, SPARK_SUMMON } from '../shared/sparks.ts';
 import { leadOf } from '../shared/deco.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
@@ -1151,7 +1153,7 @@ export class Lobby {
       helpButton('캐릭터 조각', () => paras(
         `뽑기나 선물에서 이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개).`,
         `조각을 모아 그 캐릭터의 레벨을 올립니다. Lv.1 에서 최고 레벨(Lv.${MAX_LEVEL})까지 조각 ${shardsToMax(1)}개가 듭니다.`,
-        '최고 레벨이 된 뒤에 받은 조각도 버리지 않고 보관해 둡니다.'))));
+        '최고 레벨이 되면 남은 조각과 그 뒤에 받는 조각은 반짝 조각이 됩니다. 반짝 조각은 뽑기 탭의 반짝 조각 상점에서 써요.'))));
     if (lv < MAX_LEVEL) {
       const cost = levelShards(lv);
       const next = lv + 1;
@@ -1165,7 +1167,7 @@ export class Lobby {
       box.append(up);
       if (have < cost) box.append(el('p', { class: 'muted small' }, `뽑기에서 ${def.name}이(가) 또 나오면 조각 ${DUPLICATE_SHARDS[def.rarity]}개를 받아요`));
     } else {
-      box.append(el('p', { class: 'notice' }, have ? `최고 레벨입니다 · 보관 중인 조각 ${have}개` : '최고 레벨입니다'));
+      box.append(el('p', { class: 'notice' }, '최고 레벨입니다 · 조각은 반짝 조각이 되어 뽑기 탭 상점에서 써요'));
     }
     return box;
   }
@@ -1180,7 +1182,7 @@ export class Lobby {
   // ── 뽑기 ──────────────────────────────────────────
   /**
    * 뽑기 탭: 뽑기 연출 '물풍선 펑!'과 같은 오락실 색. 위는 뽑기 기계(연출 첫 장면과 같은 판 + 전구 테두리, summon-fx.ts SummonStage),
-   * 아래는 확률 정보(캐릭터마다 가졌는지·레벨·조각도 함께)
+   * 가운데는 반짝 조각 상점(spark-shop.ts), 아래는 확률 정보(캐릭터마다 가졌는지·레벨·조각도 함께)
    */
   private summonTab(): HTMLElement {
     const p = this.p;
@@ -1223,13 +1225,29 @@ export class Lobby {
           helpButton('캐릭터 뽑기', () => paras(
             `한 번에 ${SUMMON_COST} 코인으로 캐릭터 하나를 뽑습니다. 대표 캐릭터가 물풍선을 놓아 블록을 깨면, 블록에 숨어 있던 캐릭터가 나와요.`,
             `이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개). 조각으로 레벨을 올려요.`,
+            '최고 레벨 캐릭터가 또 나오면 반짝 조각을 받아요. 아래 반짝 조각 상점에서 써요.',
             '코인은 판을 마치면 얻습니다(유료 판매 없음). 아래에 캐릭터마다 나올 확률이 있어요.'))),
         screen,
         el('div', { class: 'sm-info' },
           el('span', {}, '물풍선이 터지면 블록에 숨은 캐릭터가 나와요'),
           el('b', {}, `가진 캐릭터 ${owned} / ${CHAR_IDS.length}`)),
         go, this.online ? el('span') : el('p', { class: 'notice' }, '서버에 연결된 뒤에 뽑을 수 있어요')),
+      p ? this.sparkShop(p) : '',
       el('section', { class: 'card summon-rates' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
+  }
+
+  /** 반짝 조각 상점 카드: 가진 반짝 조각, 설명, 물건 칸들 */
+  private sparkShop(p: Profile): HTMLElement {
+    const host = { online: this.online, send: (m: Parameters<LobbyHost['send']>[0]) => this.host.send(m) };
+    return el('section', { class: 'card spark-shop' },
+      cardHead('반짝 조각 상점',
+        el('span', { class: 'l-coins ss-have', 'aria-label': `반짝 조각 ${p.sparks}개` }, sparkIcon(20), el('b', {}, String(p.sparks))),
+        helpButton('반짝 조각 상점', () => paras(
+          '최고 레벨(Lv.10) 캐릭터가 뽑기·선물에서 또 나오면 그 조각은 반짝 조각이 됩니다. 최고 레벨이 될 때 남은 조각도 반짝 조각이 돼요.',
+          `반짝 조각으로 뽑기 1번(${SPARK_SUMMON.price}개, 한 주에 ${SPARK_SUMMON.perWeek}번), 원하는 캐릭터 조각(1개에 ${SPARK_SHARD.price}개, 한 주에 ${SPARK_SHARD.perWeek}개), 이번 주 꾸미기를 살 수 있어요.`,
+          '이번 주 꾸미기는 매주 월요일 0시에 바뀝니다. 장식·물풍선·주사위는 고른 캐릭터에게, 이름표는 계정에 들어가요.',
+          '반짝 조각은 돈으로 사거나 다른 사람에게 줄 수 없어요.'))),
+      sparkShopBody(p, host));
   }
 
   /** 뽑기 결과: 붐힐 그림이 있으면 '물풍선 펑!' 연출(summon-fx.ts), 없거나 움직임 줄이기면 결과 창 */
@@ -1242,7 +1260,7 @@ export class Lobby {
     const lead = leadOf(p);
     void playSummonFx({
       id: r.id, duplicate: r.duplicate, shards: r.shards ?? DUPLICATE_SHARDS[CHARACTERS[r.id].rarity],
-      have: p.shards[r.id] ?? 0, cost: lv < MAX_LEVEL ? levelShards(lv) : null,
+      have: p.shards[r.id] ?? 0, cost: lv < MAX_LEVEL ? levelShards(lv) : null, ...(r.spark ? { spark: p.sparks } : {}),
       lead, leadWear: lead ? p.wear?.[lead] : undefined, gotWear: p.wear?.[r.id],
     }, () => this.render()).then((shown) => { if (!shown) this.summonModal(r); });
   }
@@ -1255,14 +1273,16 @@ export class Lobby {
     else {
       const lv = this.p?.chars[r.id] ?? 1;
       const have = this.p?.shards[r.id] ?? 0;
-      body.append(el('p', {}, `이미 있는 캐릭터라 조각 ${r.shards ?? DUPLICATE_SHARDS[def.rarity]}개를 받았습니다`));
-      if (lv < MAX_LEVEL) {
+      const got = r.shards ?? DUPLICATE_SHARDS[def.rarity];
+      body.append(el('p', {}, r.spark ? `최고 레벨 캐릭터라 반짝 조각 ${got}개를 받았습니다` : `이미 있는 캐릭터라 조각 ${got}개를 받았습니다`));
+      if (r.spark) body.append(el('p', { class: 'muted' }, `가진 반짝 조각 ${this.p?.sparks ?? 0}개 · 아래 반짝 조각 상점에서 써요`));
+      else if (lv < MAX_LEVEL) {
         const cost = levelShards(lv);
         body.append(shardBar(have, cost));
         if (have >= cost) body.append(el('p', { class: 'ok-text' }, '레벨을 올릴 수 있어요! 캐릭터 화면에서 올려 보세요.'));
-      } else body.append(el('p', { class: 'muted' }, `최고 레벨이라 조각을 보관해 둡니다(${have}개)`));
+      }
     }
-    showModal(r.duplicate ? '조각 획득!' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
+    showModal(r.spark ? '반짝 조각 획득!' : r.duplicate ? '조각 획득!' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
   }
 
   // ── 정보 ──────────────────────────────────────────

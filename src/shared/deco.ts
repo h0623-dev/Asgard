@@ -207,16 +207,29 @@ export const decoGems = (id: DecoId) => gemPriceOf(DECOS[id].price);
 export function buyDeco(p: Profile, id: unknown, char?: unknown, how: unknown = 'coins'): ProfileResult {
   if (!isDeco(id)) return { ok: false, error: '없는 꾸미기입니다' };
   if (how !== 'coins' && how !== 'gems') return { ok: false, error: '값을 치를 방법을 골라 주세요' };
+  const can = canGetDeco(p, id, char);
+  if (can) return { ok: false, error: can };
+  const paid = pay(p, DECOS[id].price, how as PayWith);
+  if (!paid) return { ok: false, error: how === 'gems' ? '다이아가 부족합니다' : '코인이 부족합니다' };
+  return grantDeco(paid, id, char);
+}
+
+/** 그 꾸미기를 받을 수 없는 까닭(받을 수 있으면 null): 장식·물풍선·주사위는 받을 캐릭터(char)를 가져야 하고, 이미 있으면 안 된다 */
+export function canGetDeco(p: Profile, id: DecoId, char?: unknown): string | null {
+  const forChar = isCharKind(DECOS[id].kind);
+  if (forChar && !(isChar(char) && p.chars[char])) return '꾸미기를 줄 캐릭터를 골라 주세요';
+  if (ownsDeco(p, id, forChar ? (char as CharId) : null)) return forChar ? `${charName(char as CharId)}에게 이미 있는 꾸미기입니다` : '이미 가진 꾸미기입니다';
+  return null;
+}
+
+/** 꾸미기를 준다(값은 이미 치렀다. canGetDeco 로 먼저 확인한다). 받으면 바로 입힌다 */
+export function grantDeco(p: Profile, id: DecoId, char?: unknown): ProfileResult {
   const def = DECOS[id];
   const forChar = isCharKind(def.kind);
-  if (forChar && !(isChar(char) && p.chars[char])) return { ok: false, error: '꾸미기를 줄 캐릭터를 골라 주세요' };
   const who = char as CharId;
-  if (ownsDeco(p, id, forChar ? who : null)) return { ok: false, error: forChar ? `${charName(who)}에게 이미 있는 꾸미기입니다` : '이미 가진 꾸미기입니다' };
-  const paid = pay(p, def.price, how as PayWith);
-  if (!paid) return { ok: false, error: how === 'gems' ? '다이아가 부족합니다' : '코인이 부족합니다' };
   const bought: Profile = forChar
-    ? { ...paid, charDecos: { ...p.charDecos, [who]: [...(p.charDecos[who] ?? []), id] } }
-    : { ...paid, decos: [...p.decos, id] };
+    ? { ...p, charDecos: { ...p.charDecos, [who]: [...(p.charDecos[who] ?? []), id] } }
+    : { ...p, decos: [...p.decos, id] };
   const worn = wearDeco(bought, def.kind, id, char);
   const profile = worn.ok ? worn.profile : bought;
   const note = !forChar ? `'${def.name}'을(를) 샀어요` : isPart(def.kind) ? `'${def.name}'을(를) 사서 ${charName(who)}에게 입혔어요` : `'${def.name}'을(를) 사서 ${charName(who)}에게 줬어요`;

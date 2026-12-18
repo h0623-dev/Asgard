@@ -75,7 +75,7 @@ export function giftText(r: GiftReward): string {
   return bits.join(', ');
 }
 
-/** 보상 주기: 이미 가진 캐릭터는 조각으로, 꾸미기는 DUPLICATE_REFUND 코인으로. got 은 받은 것을 한 줄씩 */
+/** 보상 주기: 이미 가진 캐릭터는 조각으로(최고 레벨이면 반짝 조각으로), 꾸미기는 DUPLICATE_REFUND 코인으로. got 은 받은 것을 한 줄씩 */
 export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: string[] } {
   let coins = r.coins;
   const got: string[] = [];
@@ -83,9 +83,13 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
   if (r.gems) got.push(`다이아 ${r.gems}개`);
   const chars = { ...p.chars };
   let shards = p.shards;
+  let sparks = p.sparks;
   for (const c of r.chars) {
-    if (chars[c]) { const d = addDuplicate({ shards }, c); shards = d.shards; got.push(`${CHARACTERS[c].name}(이미 있어서 조각 ${d.got}개)`); }
-    else { chars[c] = 1; got.push(`캐릭터 ${CHARACTERS[c].name}`); }
+    if (chars[c]) {
+      const d = addDuplicate({ shards, sparks, chars }, c);
+      ({ shards, sparks } = d);
+      got.push(`${CHARACTERS[c].name}(이미 있어서 ${d.spark ? '반짝 조각' : '조각'} ${d.got}개)`);
+    } else { chars[c] = 1; got.push(`캐릭터 ${CHARACTERS[c].name}`); }
   }
   const decos = [...p.decos];
   const charDecos = { ...p.charDecos };
@@ -105,5 +109,5 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
     if (list.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${name}(${who}에게 이미 있어서 ${DUPLICATE_REFUND}코인)`); }
     else { charDecos[lead] = [...list, d]; got.push(`${name}(${who}에게)`); }
   }
-  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, shards, decos, charDecos }, got };
+  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, shards, sparks, decos, charDecos }, got };
 }

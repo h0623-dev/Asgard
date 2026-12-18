@@ -28,6 +28,8 @@ export interface SummonShow {
   have: number;
   /** 다음 레벨업에 드는 조각(최고 레벨이면 null) */
   cost: number | null;
+  /** 최고 레벨이라 조각이 반짝 조각이 됐을 때: 지금 가진 반짝 조각 */
+  spark?: number;
   /** 물풍선을 놓는 캐릭터(대표)와 그 차림 */
   lead: CharId | null;
   leadWear?: CharWear;
@@ -639,11 +641,12 @@ class SummonFx extends Painter {
       line('도감에서 처음 만난 선물을 받을 수 있어요', PANEL + 152, 14, '#bfe0ff');
       return;
     }
-    line(`이미 있어서 ${name} 조각 +${r.shards}개`, PANEL + 126);
     if (r.cost === null) {
-      line(`최고 레벨이라 조각을 보관해요(${r.have}개)`, PANEL + 152, 14, '#bfe0ff');
+      line(`이미 있어서 반짝 조각 +${r.shards}개`, PANEL + 126, 16, '#ffe45c');
+      line(`최고 레벨이라 반짝 조각이 돼요 · 모두 ${r.spark ?? r.shards}개`, PANEL + 152, 14, '#bfe0ff');
       return;
     }
+    line(`이미 있어서 ${name} 조각 +${r.shards}개`, PANEL + 126);
     const w = 240, x = CX - w / 2, y = PANEL + 148, fill = Math.min(1, r.have / r.cost);
     g.save();
     g.globalAlpha = la;

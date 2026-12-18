@@ -120,6 +120,49 @@ def cut_gem(img, Image):
     return gem
 
 
+# 반짝 조각 아이콘 'spark'(src/shared/sparks.ts): 반짝이는 별 그림의 넷째 장에서 가장 큰 별 하나만 남기고 진한 주황 테두리를 두른다
+SPARK_FROM = ('010_ui/Bonus__Star00', 3)
+SPARK_EDGE = (150, 70, 0, 255)
+
+
+def cut_spark(bnb_dir, Image):
+    base = os.path.join(bnb_dir, '2d', SPARK_FROM[0])
+    with open(base + '.json', encoding='utf-8') as f:
+        fr = [fr for fr in json.load(f)['frames'] if fr.get('w')][SPARK_FROM[1]]
+    img = Image.open(base + '.png').convert('RGBA').crop((fr['x'], fr['y'], fr['x'] + fr['w'], fr['y'] + fr['h']))
+    px = img.load()
+    w, h = img.size
+    seen, best = set(), []
+    for y in range(h):
+        for x in range(w):
+            if px[x, y][3] and (x, y) not in seen:
+                part, todo = [], [(x, y)]
+                seen.add((x, y))
+                while todo:
+                    cx, cy = todo.pop()
+                    part.append((cx, cy))
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            q = (cx + dx, cy + dy)
+                            if 0 <= q[0] < w and 0 <= q[1] < h and q not in seen and px[q][3]:
+                                seen.add(q)
+                                todo.append(q)
+                if len(part) > len(best):
+                    best = part
+    x0, y0 = min(x for x, _ in best), min(y for _, y in best)
+    x1, y1 = max(x for x, _ in best), max(y for _, y in best)
+    star = Image.new('RGBA', (x1 - x0 + 3, y1 - y0 + 3), (0, 0, 0, 0))
+    sp = star.load()
+    for x, y in best:
+        sp[x - x0 + 1, y - y0 + 1] = px[x, y]
+    solid = {(x - x0 + 1, y - y0 + 1) for x, y in best}
+    for y in range(star.height):
+        for x in range(star.width):
+            if (x, y) not in solid and any((x + dx, y + dy) in solid for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                sp[x, y] = SPARK_EDGE
+    return star
+
+
 # 속성 깃발 색 바꾸기: 원본 깃발(tile_flag, 빨강)의 빨간 천만 이 색으로(금색 장식·흰 무늬·검은 테두리는 그대로)
 FLAG_TINTS = {'tile_flag_1': (40, 110, 255), 'tile_flag_n': (150, 156, 170)}
 
@@ -1146,6 +1189,7 @@ def build(hub_dir, bnb_dir, out_dir):
                 recolor_red(img, tint).save(os.path.join(out_dir, 'kit', 'icons', f'{other}.png'), optimize=True)
         if name == 'gem_box':
             cut_gem(img, Image).save(os.path.join(out_dir, 'kit', 'icons', 'gem.png'), optimize=True)
+    cut_spark(bnb_dir, Image).save(os.path.join(out_dir, 'kit', 'icons', 'spark.png'), optimize=True)
     # 1-4) 주사위(아이콘과 같은 폴더)
     for name, img in cut_dice(bnb_dir, Image).items():
         img.save(os.path.join(out_dir, 'kit', 'icons', f'{name}.png'), optimize=True)
@@ -1164,7 +1208,7 @@ def build(hub_dir, bnb_dir, out_dir):
 
     with open(os.path.join(out_dir, 'manifest.json'), 'w', encoding='utf-8') as f:
         json.dump({'source': 'NEXON REPLAY Boomhill Open Assets (Lab Track)',
-                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *FLAG_TINTS, 'gem', *DICE],
+                   'kit': KIT_FILES, 'bombers': BOMBERS, 'icons': [*ICONS, *FLAG_TINTS, 'gem', 'spark', *DICE],
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},

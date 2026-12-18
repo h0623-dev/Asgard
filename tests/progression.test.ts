@@ -58,10 +58,12 @@ describe('progression', () => {
       const before = p.shards.dao ?? 0;
       const r = levelUp(p, 'dao');
       expect(r.ok).toBe(true);
-      if (r.ok) { expect(before - (r.profile.shards.dao ?? 0)).toBe(levelShards(lv)); p = r.profile; }
+      if (r.ok) { expect(before - (r.profile.shards.dao ?? 0) - (r.profile.sparks - p.sparks)).toBe(levelShards(lv)); p = r.profile; }
+      if (r.ok && lv === 9) expect(r.note).toBe('최고 레벨! 남은 조각 5개는 반짝 조각이 됐어요');
     }
     expect(p.chars.dao).toBe(10);
-    expect(p.shards).toEqual({ dao: 5, bazzi: 3 }); // 남은 조각은 그대로 쌓아 둔다
+    expect(p.shards).toEqual({ bazzi: 3 }); // 최고 레벨이 되면 남은 조각은 반짝 조각으로
+    expect(p.sparks).toBe(5);
     expect(p.coins).toBe(777); // 코인은 쓰지 않는다
     expect(levelUp(p, 'dao').ok).toBe(false);
     expect(levelUp({ ...p, shards: { ethi: 50 } }, 'ethi').ok).toBe(false); // 없는 캐릭터

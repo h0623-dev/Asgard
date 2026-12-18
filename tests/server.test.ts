@@ -100,6 +100,11 @@ describe('game server', () => {
     a.send({ t: 'summon' });
     const s = await a.wait('profile', (m) => !!m.summoned);
     expect(s.summoned!.id).toBeTruthy();
+    // 반짝 조각 상점: 반짝 조각이 없으면 살 수 없다
+    a.send({ t: 'sparkBuy', item: 'summon' });
+    expect((await a.wait('error')).message).toBe('반짝 조각이 부족합니다');
+    a.send({ t: 'sparkBuy', item: 'shard', char: 'dao', n: 1 });
+    expect((await a.wait('error')).message).toBe('반짝 조각이 부족합니다');
     a.close();
   });
 

@@ -1,6 +1,7 @@
 /**
  * 판 밖 성장: 캐릭터 모으기(뽑기)·레벨업·판 보상. 서버가 이 규칙으로 프로필을 바꾼다(클라이언트는 요청만).
  * 레벨업은 그 캐릭터의 조각으로 한다(사용자 2026-12-18). 조각은 뽑기·선물에서 이미 가진 캐릭터가 겹쳐 나오면 생긴다.
+ * 최고 레벨 캐릭터의 조각은 '반짝 조각'이 되어 한곳에 모이고, 뽑기 탭의 반짝 조각 상점에서 쓴다(src/shared/sparks.ts, 사용자 2026-12-18).
  * 결제는 아직 없다. 넣게 되면 Google Play 결제만 쓴다(Lab Track 규정, 인게임 광고 금지).
  */
 import { BOARD_IDS, CHARACTERS, CHAR_IDS, MAX_LEVEL, MODE_IDS, type BoardId, type CharId, type ModeId, type Rarity } from './data.ts';
@@ -11,6 +12,8 @@ import { repairDex, type DexKey } from './dex.ts';
 import { RANK_START, rankDelta, seasonOf, softReset, tierOf, type TierId } from './ranking.ts';
 import type { TeamMember } from './rules.ts';
 
+/** 반짝 조각 상점에서 이번 주(week: 그 주 월요일, 한국 시간)에 산 횟수(src/shared/sparks.ts) */
+export interface SparkShop { week: string; summon: number; shard: number }
 /** 판의 종류: 랭크전(빠른 대전, 점수 변동) / 친선전(방) / 연습 */
 export type MatchKind = 'rank' | 'room' | 'practice';
 /** 판 방식별 기록. wins: 개인전 1등 · 팀전 이김 */
@@ -30,8 +33,12 @@ export interface Profile extends DecoState {
   gems: number;
   /** 가진 캐릭터와 레벨 */
   chars: Partial<Record<CharId, number>>;
-  /** 캐릭터 조각(겹친 캐릭터에서 생긴다, 레벨업에 쓴다). 최고 레벨이 된 뒤에 생긴 조각도 쌓아 둔다 */
+  /** 캐릭터 조각(겹친 캐릭터에서 생긴다, 레벨업에 쓴다). 최고 레벨 캐릭터의 조각은 두지 않고 반짝 조각(sparks)으로 바꾼다 */
   shards: Partial<Record<CharId, number>>;
+  /** 반짝 조각: 최고 레벨 캐릭터의 조각이 모인 것. 반짝 조각 상점에서 쓴다 */
+  sparks: number;
+  /** 반짝 조각 상점에서 이번 주에 산 횟수 */
+  sparkShop: SparkShop;
   /** 출전 팀 3명: [공격, 수비, 작전] 자리 */
   team: CharId[];
   stats: { games: number; firsts: number; modes: Partial<Record<ModeId, ModeStats>> };
@@ -88,7 +95,7 @@ export const KO_COINS = 10;
 export function newProfile(id: string, name: string, now: number): Profile {
   return {
     id, name, coins: STARTING_COINS, gems: 0,
-    chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])), shards: {},
+    chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])), shards: {}, sparks: 0, sparkShop: { week: '', summon: 0, shard: 0 },
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
     ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, tutorial: false, mutedUntil: 0, dex: [], ...emptyDecoState(),
@@ -108,11 +115,19 @@ export function repairProfile(p: Profile): Profile {
     if (typeof lv === 'number' && lv >= 1) chars[id] = Math.min(MAX_LEVEL, Math.floor(lv));
   }
   for (const id of STARTER_TEAM) chars[id] ??= 1;
+  // 최고 레벨 캐릭터에 남은 조각(반짝 조각이 생기기 전 저장, 2026-12-18 전)은 반짝 조각으로 옮긴다
   const shards: Partial<Record<CharId, number>> = {};
+  let sparks = Math.max(0, num(p.sparks));
   for (const id of CHAR_IDS) {
     const n = num(p.shards?.[id]);
-    if (n > 0) shards[id] = n;
+    if (n <= 0) continue;
+    if (chars[id] === MAX_LEVEL) sparks += n;
+    else shards[id] = n;
   }
+  const ss = p.sparkShop;
+  const sparkShop: SparkShop = ss && typeof ss.week === 'string'
+    ? { week: ss.week, summon: Math.max(0, num(ss.summon)), shard: Math.max(0, num(ss.shard)) }
+    : { week: '', summon: 0, shard: 0 };
   let team = (p.team ?? []).filter((id, i, a) => chars[id] && a.indexOf(id) === i);
   for (const id of STARTER_TEAM) if (team.length < 3 && !team.includes(id)) team.push(id);
   team = team.slice(0, 3);
@@ -133,7 +148,7 @@ export function repairProfile(p: Profile): Profile {
   const seasons = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && typeof x.season === 'string').slice(0, SEASONS_MAX)
     .map((x): SeasonRecord => ({ season: x.season, points: num(x.points), tier: tierOf(num(x.points)).id, games: num(x.games), wins: num(x.wins), reward: num(x.reward) }));
   return {
-    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, shards, team,
+    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, shards, sparks, sparkShop, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
     rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, mutedUntil: Math.max(0, num(p.mutedUntil)), dex: repairDex(p.dex), ...repairDecoState({ ...p, chars }),
   };
@@ -184,14 +199,22 @@ export function shardsToMax(level: number): number {
   return LEVEL_SHARDS.slice(Math.max(0, level - 1)).reduce((a, b) => a + b, 0);
 }
 
-/** 겹친 캐릭터 하나를 조각으로 바꿔 넣는다. 받은 조각 수도 돌려준다 */
-export function addDuplicate(p: Pick<Profile, 'shards'>, id: CharId): { shards: Partial<Record<CharId, number>>; got: number } {
-  const got = DUPLICATE_SHARDS[CHARACTERS[id].rarity];
-  return { shards: { ...p.shards, [id]: (p.shards[id] ?? 0) + got }, got };
+type ShardBag = Pick<Profile, 'shards' | 'sparks' | 'chars'>;
+
+/** 그 캐릭터 조각 n 개를 넣는다. 최고 레벨 캐릭터면 반짝 조각으로(spark) */
+export function addShards(p: ShardBag, id: CharId, n: number): { shards: Partial<Record<CharId, number>>; sparks: number; spark: boolean } {
+  if (p.chars[id] === MAX_LEVEL) return { shards: p.shards, sparks: p.sparks + n, spark: true };
+  return { shards: { ...p.shards, [id]: (p.shards[id] ?? 0) + n }, sparks: p.sparks, spark: false };
 }
 
-/** 뽑기 결과: duplicate 면 shards 만큼 그 캐릭터 조각을 받았다 */
-export interface Summoned { id: CharId; duplicate: boolean; shards?: number }
+/** 겹친 캐릭터 하나를 조각으로 바꿔 넣는다(최고 레벨이면 반짝 조각으로). 받은 조각 수도 돌려준다 */
+export function addDuplicate(p: ShardBag, id: CharId): { shards: Partial<Record<CharId, number>>; sparks: number; got: number; spark: boolean } {
+  const got = DUPLICATE_SHARDS[CHARACTERS[id].rarity];
+  return { ...addShards(p, id, got), got };
+}
+
+/** 뽑기 결과: duplicate 면 shards 만큼 그 캐릭터 조각을 받았다(spark: 최고 레벨이라 반짝 조각으로 받았다) */
+export interface Summoned { id: CharId; duplicate: boolean; shards?: number; spark?: boolean }
 export type ProfileResult = { ok: true; profile: Profile; note?: string; summoned?: Summoned } | { ok: false; error: string };
 
 export function setTeam(p: Profile, team: CharId[]): ProfileResult {
@@ -208,8 +231,12 @@ export function levelUp(p: Profile, id: CharId): ProfileResult {
   const have = p.shards[id] ?? 0;
   if (have < cost) return { ok: false, error: '조각이 부족합니다' };
   const shards = { ...p.shards, [id]: have - cost };
-  if (!shards[id]) delete shards[id];
-  return { ok: true, profile: { ...p, shards, chars: { ...p.chars, [id]: lv + 1 } } };
+  const left = shards[id] ?? 0;
+  // 최고 레벨이 되면 남은 조각은 반짝 조각으로
+  const top = lv + 1 === MAX_LEVEL;
+  if (!left || top) delete shards[id];
+  const profile: Profile = { ...p, shards, sparks: p.sparks + (top ? left : 0), chars: { ...p.chars, [id]: lv + 1 } };
+  return top && left ? { ok: true, profile, note: `최고 레벨! 남은 조각 ${left}개는 반짝 조각이 됐어요` } : { ok: true, profile };
 }
 
 /** 캐릭터별 뽑기 확률(공개용) */
@@ -221,16 +248,20 @@ export function summonRates(): { id: CharId; rate: number }[] {
   });
 }
 
-/** rand: 0 이상 1 미만 */
-export function summon(p: Profile, rand: number): ProfileResult {
-  if (p.coins < SUMMON_COST) return { ok: false, error: '코인이 부족합니다' };
+/** 캐릭터 하나 뽑기(값은 치르지 않는다: summon 은 코인, 반짝 조각 상점은 반짝 조각). rand: 0 이상 1 미만 */
+export function drawSummon(p: Profile, rand: number): { profile: Profile; summoned: Summoned } {
   let r = rand;
   let id: CharId = CHAR_IDS[0];
   for (const x of summonRates()) { r -= x.rate; id = x.id; if (r < 0) break; }
-  const coins = p.coins - SUMMON_COST;
-  if (!p.chars[id]) return { ok: true, profile: { ...p, coins, chars: { ...p.chars, [id]: 1 } }, summoned: { id, duplicate: false } };
-  const { shards, got } = addDuplicate(p, id);
-  return { ok: true, profile: { ...p, coins, shards }, summoned: { id, duplicate: true, shards: got } };
+  if (!p.chars[id]) return { profile: { ...p, chars: { ...p.chars, [id]: 1 } }, summoned: { id, duplicate: false } };
+  const { shards, sparks, got, spark } = addDuplicate(p, id);
+  return { profile: { ...p, shards, sparks }, summoned: { id, duplicate: true, shards: got, ...(spark ? { spark } : {}) } };
+}
+
+/** 코인으로 뽑기. rand: 0 이상 1 미만 */
+export function summon(p: Profile, rand: number): ProfileResult {
+  if (p.coins < SUMMON_COST) return { ok: false, error: '코인이 부족합니다' };
+  return { ok: true, ...drawSummon({ ...p, coins: p.coins - SUMMON_COST }, rand) };
 }
 
 /**
