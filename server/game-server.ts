@@ -1172,7 +1172,8 @@ export class GameServer {
   }
 
   private chatLine(ch: ChatChannel, text: string, from?: Session): ChatLine {
-    return { ch, id: ++this.chatSeq, uid: from?.uid ?? '', name: from?.profile?.name ?? '', text, at: Date.now(), ...(from ? {} : { sys: true }) };
+    const lead = from?.profile?.team[0];
+    return { ch, id: ++this.chatSeq, uid: from?.uid ?? '', name: from?.profile?.name ?? '', text, at: Date.now(), ...(lead ? { lead } : {}), ...(from ? {} : { sys: true }) };
   }
 
   /** 방 알림(들어옴·나감) */
@@ -1226,6 +1227,7 @@ export class GameServer {
       if (ch === 'side' && !isTeamMode(m.state)) return;
       const side = m.state.players[s.seat].side;
       line.seat = s.seat;
+      line.lead = m.seats[s.seat]?.team[0]?.id ?? line.lead;
       to = m.seats.flatMap((r, seat) => (r.session && (ch === 'match' || m.state.players[seat].side === side) ? [r.session] : []));
     }
     s.lastChat = now;

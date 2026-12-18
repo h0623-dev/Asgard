@@ -20,6 +20,7 @@ import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { ChatHub, type SharedChats } from './chat-hub.ts';
+import { MiniChat } from './mini-chat.ts';
 import { bondChip } from './dex-ui.ts';
 import { Coach, type CoachLink } from './coach.ts';
 import {
@@ -136,6 +137,8 @@ export class MatchView {
   private matchBox: ChatBox | null = null;
   private sideBox: ChatBox | null = null;
   private chatPanel: HTMLElement | null = null;
+  /** 채팅 창이 닫혀 있을 때 판 왼쪽 아래의 작은 투명 채팅 창 */
+  private mini: MiniChat | null = null;
   private chatBtn: HTMLButtonElement | null = null;
   private chatUnread = 0;
 
@@ -272,6 +275,7 @@ export class MatchView {
       this.chatUnread++;
       this.paintChatBtn();
     }
+    this.mini?.refresh(true);
   }
 
   /** 친구 목록·길드가 바뀌었다: 열려 있는 채팅 칸을 새로 */
@@ -306,6 +310,10 @@ export class MatchView {
       this.hub.mount();
       this.hub.scrollDown();
     }
+    if (this.mini) {
+      this.mini.el.hidden = open;
+      this.mini.refresh();
+    }
   }
 
   /** 채팅 이름을 눌렀다: 차단·신고·친구 신청(앱이 친구·길드 창에서도 부른다) */
@@ -328,10 +336,11 @@ export class MatchView {
     this.matchBox?.refresh();
     this.sideBox?.refresh();
     this.host.chats.refresh();
+    this.mini?.refresh();
   }
 
-  /** 채팅 창: 이모트 줄 + 채팅 칸 4개(전체 = 판 모두, 팀 = 우리 편(팀전만), 친구 귓속말, 길드) */
-  private buildChat(): HTMLElement {
+  /** 채팅 창: 이모트 줄 + 채팅 칸 4개(전체 = 판 모두, 팀 = 우리 편(팀전만), 친구 귓속말, 길드). 닫혀 있을 때는 작은 투명 창 */
+  private buildChat(): HTMLElement[] {
     const team = this.team;
     const common = {
       myUid: () => this.host.myUid(),
@@ -361,7 +370,17 @@ export class MatchView {
     panel.hidden = true;
     this.chatPanel = panel;
     this.hub.mount();
-    return panel;
+    this.mini = new MiniChat({
+      boxes: () => [this.matchBox, this.sideBox, chats.friendBox, chats.guildBox],
+      myUid: () => this.host.myUid(),
+      unread: () => this.chatUnread,
+      onOpen: (latest) => {
+        // 가장 최근 글의 칸에 안 읽은 글이 있으면 그 칸으로 연다
+        if (latest && this.hub?.unreadOf(latest)) this.hub.select(latest);
+        this.toggleChat(true);
+      },
+    });
+    return [panel, this.mini.el];
   }
 
   // ── 화면 만들기 ────────────────────────────────────
@@ -432,7 +451,7 @@ export class MatchView {
       mapBtn.classList.toggle('on', on);
     });
     const fieldWrap = el('div', { class: 'm-field-wrap' }, this.field, this.fx, this.logEl, this.bannerEl, this.alertEl, mapBtn, this.netEl);
-    if (chatOn) fieldWrap.append(this.buildChat());
+    if (chatOn) fieldWrap.append(...this.buildChat());
     this.fieldWrap = fieldWrap;
 
     this.hand = el('div', { class: 'm-hand' });

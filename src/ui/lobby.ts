@@ -32,6 +32,7 @@ import { block, blockedList, isBlocked, unblock } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
 import { ChatHub, type HubTab, type SharedChats } from './chat-hub.ts';
 import { GuildPage } from './guild-ui.ts';
+import { MiniChat } from './mini-chat.ts';
 import { DailyUi, sideButton } from './daily-ui.ts';
 import { DeckEditor, deckMix } from './deck-ui.ts';
 import { DecoEditor } from './deco-ui.ts';
@@ -168,12 +169,17 @@ export class Lobby {
   private readonly roomBox: ChatBox;
   /** 방 채팅이 어느 방의 것인가(방이 바뀌면 비운다) */
   private chatRoom = '';
+  /** 홈 마당 왼쪽 아래의 작은 투명 채팅 창(누르면 마당 위에 큰 채팅 창) */
+  private readonly mini: MiniChat;
+  private homeChat = false;
   private users: OnlineUser[] = [];
   private onlineCount = 0;
   /** 광장: 지금 하는 판(관전할 수 있는 것) */
   private liveMatches: LiveMatch[] = [];
   /** 서버에 광장을 열었다고 알렸다(접속자 목록을 받는 중) */
   private plazaSent = false;
+  /** 홈 작은 채팅 창에 보일 광장 지난 글을 받아 두었다(연결마다 한 번) */
+  private plazaPeeked = false;
   private tabBtns = new Map<Nav, HTMLButtonElement>();
   /** 아래 탭을 그린 때 에셋이 있었는지(시작할 때 에셋 확인보다 먼저 만들어지므로 그 뒤에 다시 그린다) */
   private navArt: boolean | null = null;
@@ -256,7 +262,13 @@ export class Lobby {
       friend: () => this.host.chats.friendPane(),
       guild: () => this.host.chats.guildPane(),
     }, () => !this.root.hidden && this.hub.el.isConnected);
-    this.hub.onUnread = () => this.renderNav();
+    this.hub.onUnread = () => { this.renderNav(); this.mini?.refresh(); };
+    this.mini = new MiniChat({
+      boxes: () => [this.plazaBox, host.chats.friendBox, host.chats.guildBox],
+      myUid: () => host.state.uid,
+      unread: () => this.hub.unreadOf('all') + this.hub.unreadOf('friend') + this.hub.unreadOf('guild'),
+      onOpen: (latest) => this.openHomeChat(latest),
+    });
     this.guildPage = new GuildPage({
       get guild() { return host.state.guild; },
       get guilds() { return host.state.guilds; },
@@ -274,6 +286,7 @@ export class Lobby {
   /** 탭 옮기기 */
   private go(tab: Tab): void {
     this.tab = tab;
+    this.homeChat = false;
     if (isSocial(tab)) this.social = tab;
     if (tab === 'guild') this.guildPage.open();
     this.body.scrollTop = 0;
@@ -282,7 +295,13 @@ export class Lobby {
 
   /** 안드로이드 뒤로가기: 다른 탭이면 홈으로 돌아가고 true */
   back(): boolean {
-    if (this.root.hidden || this.tab === 'play') return false;
+    if (this.root.hidden) return false;
+    if (this.tab === 'play') {
+      // 홈의 큰 채팅 창이 열려 있으면 작은 창으로
+      if (!this.homeChat) return false;
+      this.closeHomeChat();
+      return true;
+    }
     this.tab = 'play';
     this.body.scrollTop = 0;
     this.render();
@@ -358,8 +377,18 @@ export class Lobby {
 
   /** 광장 탭을 보고 있는 동안만 서버에서 접속자 목록을 받는다 */
   private syncPlaza(): void {
-    if (!this.online) { this.plazaSent = false; return; }
-    const want = this.tab === 'plaza' && !this.root.hidden;
+    if (!this.online) { this.plazaSent = false; this.plazaPeeked = false; return; }
+    // 광장 탭이나 홈의 큰 채팅 창을 보는 동안 광장 목록·지난 글을 받는다
+    const want = (this.tab === 'plaza' || (this.tab === 'play' && this.homeChat)) && !this.root.hidden;
+    if (!want && !this.plazaPeeked && this.tab === 'play' && !this.root.hidden && !this.host.state.room) {
+      // 홈의 작은 채팅 창: 광장 지난 글만 한 번 받고 바로 닫는다(새 글은 광장을 열지 않아도 온다)
+      this.plazaPeeked = true;
+      this.host.send({ t: 'plaza', open: true });
+      this.host.send({ t: 'plaza', open: false });
+      this.plazaSent = false;
+      return;
+    }
+    if (want) this.plazaPeeked = true;
     if (want === this.plazaSent) return;
     this.plazaSent = want;
     this.host.send({ t: 'plaza', open: want });
@@ -373,6 +402,7 @@ export class Lobby {
     else if (line.ch !== 'friend' && line.ch !== 'guild') return;
     if (!shown) return;
     this.hub.note(line, this.host.state.uid);
+    this.mini.refresh(true);
     // 귓속말은 채팅을 보고 있지 않으면 잠깐 알린다
     if (line.ch === 'friend' && !line.sys && line.uid !== this.host.state.uid && !this.root.hidden
       && !(this.hub.current === 'friend' && this.hub.el.isConnected)) toast(`${line.name}님의 귓속말: ${line.text}`);
@@ -415,7 +445,7 @@ export class Lobby {
     this.users = m.users;
     this.onlineCount = m.online;
     this.liveMatches = m.matches ?? [];
-    if (m.history) this.plazaBox.setLines(m.history);
+    if (m.history) { this.plazaBox.setLines(m.history); this.mini.refresh(); }
     if (this.tab === 'plaza') this.render();
   }
 
@@ -502,7 +532,34 @@ export class Lobby {
       side.prepend(sideButton(portrait('bazzi', 30), '튜토리얼', () => this.host.tutorial(), 0, 'hot'));
     }
     const stage = el('div', { class: 'home-stage' }, this.yard.el, side, this.teamPill());
+    if (this.online) {
+      if (this.homeChat) stage.append(this.homeChatPanel());
+      else { this.mini.refresh(); stage.append(this.mini.el); }
+    }
     return el('div', { class: 'tab-home' }, stage, this.dock());
+  }
+
+  /** 홈 마당 위의 큰 채팅 창(칸 4개). 닫으면 작은 투명 창으로 */
+  private homeChatPanel(): HTMLElement {
+    const close = el('button', { type: 'button', class: 'btn small' }, '닫기');
+    close.addEventListener('click', () => this.closeHomeChat());
+    return el('div', { class: 'home-chat' },
+      el('div', { class: 'row m-chat-head' }, el('b', {}, '채팅'), el('div', { class: 'grow' }), close),
+      this.hub.at('home', 'all').el);
+  }
+
+  /** 작은 채팅 창을 눌렀다: 가장 최근 글의 칸에 안 읽은 글이 있으면 그 칸으로 연다 */
+  private openHomeChat(latest: HubTab | null): void {
+    sfx('click');
+    if (latest && this.hub.unreadOf(latest)) this.hub.preset('home', latest);
+    this.homeChat = true;
+    this.render();
+    this.hub.scrollDown();
+  }
+
+  private closeHomeChat(): void {
+    this.homeChat = false;
+    this.render();
   }
 
   /** 홈 오른쪽 위: 내 팀 얼굴과 덱 이름(누르면 캐릭터 탭) */

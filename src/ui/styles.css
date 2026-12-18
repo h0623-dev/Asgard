@@ -545,13 +545,6 @@ a.btn { color: #fff; }
 .chat-log { height: clamp(200px, calc(100dvh - 430px), 520px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--bg); border: 2px solid var(--edge); border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; user-select: text; }
 .room-chat .chat-log { height: 170px; }
 .chat-empty { margin: auto; text-align: center; }
-.cl { line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
-.cl-time { color: var(--muted); font-size: 12px; margin-right: 5px; }
-.cl-name { border: 0; background: none; padding: 0; margin-right: 6px; font-weight: 900; color: #8fb6ff; }
-.cl.mine .cl-name { color: var(--gold); }
-.cl.sys { text-align: center; color: var(--muted); font-size: 12px; }
-.cl-tag { font-size: 12px; font-weight: 800; background: #24452a; color: #a7f3a0; border-radius: 6px; padding: 1px 5px; margin-right: 5px; }
-.cl.side .cl-text { color: #c9f7c4; }
 .chat-bar { display: flex; align-items: center; gap: 6px; }
 .chat-ch { display: flex; gap: 4px; }
 .chat-input { flex: 1; min-width: 0; min-height: 44px; background: var(--bg); color: var(--text); border: 2px solid var(--edge); border-radius: 12px; padding: 9px 10px; font-size: 16px; }
@@ -1224,8 +1217,6 @@ a.btn { color: #fff; }
 .whisper-chips { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
 .whisper-chips .btn { flex: none; }
 .whisper-chips .btn:not(.on) { --a: var(--card2); --b: var(--card2); color: var(--muted); --o: var(--edge); }
-.cl.whisper .cl-text { color: #f5c6ff; }
-.cl-to { font-size: 12px; font-weight: 800; color: #f5c6ff; margin-right: 6px; }
 .m-chat .chat-log { height: clamp(100px, 22vh, 240px); }
 .m-chat .hub-tab { min-height: 32px; }
 
@@ -1239,3 +1230,83 @@ a.btn { color: #fff; }
 .guild-notice { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 2px solid var(--edge); font-size: 14px; overflow-wrap: anywhere; }
 .guild-acts { gap: 6px; }
 .friend-row.master .fr-info b { color: var(--gold); }
+
+/* ═══ 채팅 줄: 얼굴 + 이름 + 말풍선(2026-12-18) ═══
+   남의 글은 왼쪽 흰 말풍선, 내 글은 오른쪽 노란 말풍선, 귓속말 분홍, 우리 편 초록, 알림은 가운데 알약 */
+.chat-log { gap: 8px; padding: 10px 8px; background: linear-gradient(#0a3584, #0b3a8c 40%); }
+.chat-empty { color: var(--muted); font-size: 14px; }
+.cl { display: flex; align-items: flex-start; gap: 7px; line-height: 1.4; word-break: break-word; overflow-wrap: anywhere; }
+.cl.new { animation: clin .2s ease-out; }
+.cl.join { margin-top: -5px; }
+.cl-face { flex: none; width: 36px; height: 36px; padding: 0; border: 2px solid var(--c, #fff); border-radius: 50%; background: radial-gradient(circle at 50% 35%, #6fc4ff, #1d6fe0); overflow: hidden; display: grid; place-items: center; box-shadow: 0 2px 0 var(--edge); }
+.cl-face .pic.face { --s: 34px; border: 0; border-radius: 50%; background: transparent; box-shadow: none; }
+.cl.join .cl-face { visibility: hidden; height: 0; border-width: 0; box-shadow: none; }
+.cl-initial { font-family: var(--disp); font-size: 16px; color: #fff; text-shadow: var(--outline); }
+.cl-body { min-width: 0; max-width: calc(100% - 50px); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.cl-head { display: flex; align-items: center; gap: 5px; min-height: 16px; padding-left: 2px; }
+.cl-name { border: 0; background: none; padding: 0; font-size: 12px; font-weight: 800; color: #d6ebff; }
+.cl-line { display: flex; align-items: flex-end; gap: 5px; max-width: 100%; }
+.cl-bubble { min-width: 0; padding: 6px 11px 7px; border-radius: 4px 14px 14px 14px; background: #fff; color: #0c2a63; font-size: 14px; font-weight: 600; box-shadow: 0 2px 0 rgba(4,22,60,.5); user-select: text; }
+.cl.join .cl-bubble { border-radius: 14px; }
+.cl-time { flex: none; font-size: 12px; color: var(--muted); opacity: .8; }
+.cl.mine { justify-content: flex-end; }
+.cl.mine .cl-body { align-items: flex-end; max-width: 86%; }
+.cl.mine .cl-head { padding: 0 2px 0 0; }
+.cl.mine .cl-line { flex-direction: row-reverse; }
+.cl.mine .cl-bubble { background: linear-gradient(#fff4ad, #ffd84a); color: #5b3200; border-radius: 14px 4px 14px 14px; box-shadow: 0 2px 0 #b06d08; }
+.cl.mine.join .cl-bubble { border-radius: 14px; }
+.cl.whisper .cl-bubble { background: #ffe3f7; color: #6d1259; box-shadow: 0 2px 0 #b04f97; }
+.cl.mine.whisper .cl-bubble { background: linear-gradient(#ffeefa, #ffbde9); }
+.cl.side .cl-bubble { background: #e0fcda; color: #12481c; box-shadow: 0 2px 0 #3f9450; }
+.cl.mine.side .cl-bubble { background: linear-gradient(#edffe8, #b5f2a7); }
+.cl-tag { font-size: 12px; font-weight: 800; background: #2f9a46; color: #fff; border-radius: 6px; padding: 0 6px; }
+.cl-to { font-size: 12px; font-weight: 800; color: #ffc9f0; }
+.cl.sys { justify-content: center; }
+.cl.sys .cl-text { font-size: 12px; font-weight: 700; color: #e6f3ff; background: rgba(4,22,60,.5); border-radius: 999px; padding: 3px 12px; text-align: center; }
+@keyframes clin { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
+/* 채팅 칸 막대: 한 줄 알약 안에 칸 4개, 칸마다 색 점(작은 채팅 창 꼬리표와 같은 색) */
+.hub-tabs { gap: 3px; padding: 3px; background: var(--bg); border: 2px solid var(--edge); border-radius: 14px; }
+.hub-tab { --tc: #7fd6ff; min-height: 34px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 5px; }
+.hub-tab[data-hub="team"] { --tc: #7dea8c; }
+.hub-tab[data-hub="friend"] { --tc: #ff9be3; }
+.hub-tab[data-hub="guild"] { --tc: #ffb54d; }
+.hub-tab::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tc); box-shadow: 0 0 0 2px rgba(255,255,255,.18); }
+.hub-tab.on { background: linear-gradient(#ffffff, #dcf1ff); color: #0c2a63; box-shadow: 0 2px 0 var(--edge); }
+.hub-tab.on::before { box-shadow: 0 0 0 2px rgba(12,42,99,.25); }
+.m-chat .hub-tab { min-height: 32px; }
+/* 입력 줄: 둥근 알약 */
+.chat-bar .chat-input { border-radius: 999px; padding: 9px 16px; background: #fff; color: #0c2a63; border-color: var(--edge); }
+.chat-bar .chat-input::placeholder { color: #7a93b8; }
+.chat-bar .chat-input:disabled { background: #c9d6ea; }
+.chat-send { border-radius: 999px; padding: 0 16px; }
+/* 판 채팅 창: 앱의 파란 카드 색 */
+.m-chat { background: linear-gradient(rgba(25,110,222,.97), rgba(13,77,176,.97)); border: 3px solid var(--edge); border-radius: 18px; box-shadow: inset 0 2px 0 var(--hl), 0 8px 22px rgba(0,0,0,.4); padding: 8px 10px 10px; }
+.m-chat-head b { font-family: var(--disp); font-weight: 400; font-size: 20px; text-shadow: var(--outline); }
+/* ═══ 작은 투명 채팅 창(판·홈, src/ui/mini-chat.ts) ═══
+   대화하지 않을 때: 최근 3줄만 반투명하게. 새 글이 오면 잠깐 진하게. 누르면 큰 채팅 창 */
+.mini-chat { position: absolute; left: 8px; bottom: 34px; z-index: 4; width: min(66%, 340px); display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 6px 8px; border-radius: 14px; background: linear-gradient(rgba(4,22,60,.16), rgba(4,22,60,.36)); border: 1px solid rgba(255,255,255,.16); color: #fff; cursor: pointer; opacity: .7; transition: opacity .35s, background .35s; }
+.mini-chat.fresh, .mini-chat:hover, .mini-chat:focus-visible { opacity: 1; background: linear-gradient(rgba(4,22,60,.3), rgba(4,22,60,.55)); outline: none; }
+.mini-chat.empty { width: auto; padding: 4px; opacity: .85; }
+.mini-chat[hidden] { display: none; }
+.mc-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mc-line { --tc: #7fd6ff; display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,.9), 0 0 1px #000; }
+.mc-line.t-team { --tc: #7dea8c; }
+.mc-line.t-friend { --tc: #ff9be3; }
+.mc-line.t-guild { --tc: #ffb54d; }
+.mc-line.new { animation: clin .2s ease-out; }
+.mc-tag { flex: none; font-size: 12px; font-weight: 800; line-height: 18px; padding: 0 6px; border-radius: 6px; background: var(--tc); color: #0c2a63; text-shadow: none; }
+.mc-name { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 800; color: #ffe27a; }
+.mc-line.mine .mc-name { color: #fff6c4; }
+.mc-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 700; }
+.mc-line.t-friend .mc-text { color: #ffdcf5; }
+.mc-head { position: relative; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px 2px 4px; border-radius: 999px; background: rgba(255,255,255,.22); font-size: 12px; font-weight: 800; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.mc-head .tab-badge { top: -7px; right: -10px; }
+.mini-chat:not(.empty) .mc-head { margin-top: 2px; }
+.m-field-wrap.battling .mini-chat { display: none; }
+.home-stage .mini-chat { left: 10px; bottom: 28px; z-index: 1; }
+/* 홈 마당 위의 큰 채팅 창 */
+.home-chat { position: absolute; left: 8px; right: 8px; top: 8px; bottom: 26px; z-index: 2; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border-radius: 18px; border: 3px solid var(--edge); background: linear-gradient(rgba(25,110,222,.97), rgba(13,77,176,.97)); box-shadow: inset 0 2px 0 var(--hl), 0 8px 22px rgba(0,0,0,.35); animation: popin .15s ease-out; }
+.home-chat .chat-hub, .home-chat .hub-body, .home-chat .chat-box { flex: 1; min-height: 0; }
+.home-chat .chat-log { flex: 1; height: auto; min-height: 80px; }
+@media (min-width: 720px) { .home-chat { right: auto; width: min(560px, calc(100% - 16px)); } }
+@media (min-width: 720px) { .m-chat { right: auto; width: min(600px, calc(100% - 12px)); } }

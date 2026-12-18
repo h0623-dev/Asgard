@@ -20,7 +20,7 @@ export type { Profile };
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
  *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim,
  *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay, 반짝 조각 상점 sparkBuy·summoned 의 spark,
- *    채팅 귓속말 friend(chat 의 to, 줄의 to·toName)·길드 채팅 guild, 길드 guild·guildList·guildCreate·guildJoin·guildLeave·guildKick·guildMaster·guildNotice 를 더했다.
+ *    채팅 귓속말 friend(chat 의 to, 줄의 to·toName)·길드 채팅 guild, 길드 guild·guildList·guildCreate·guildJoin·guildLeave·guildKick·guildMaster·guildNotice, 채팅 줄의 lead 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -41,9 +41,9 @@ export type ChatChannel = 'plaza' | 'room' | 'match' | 'side' | 'friend' | 'guil
 export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 'side', 'friend', 'guild'];
 /**
  * 채팅 한 줄. uid 는 보낸 사람의 공개 번호(계정 번호에서 만든 것, 차단에 쓴다). sys 는 서버 알림(들어옴·나감).
- * seat 은 판 채팅에서 보낸 자리. to·toName 은 귓속말(friend)을 받는 친구
+ * seat 은 판 채팅에서 보낸 자리. to·toName 은 귓속말(friend)을 받는 친구. lead 는 보낸 사람의 대표 캐릭터(판에서는 그 판의 맨 앞, 채팅 줄 얼굴)
  */
-export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean; to?: string; toName?: string }
+export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean; to?: string; toName?: string; lead?: CharId }
 /** 접속한 사람의 지금 상태(watch: 다른 판 관전 중) */
 export type UserState = 'lobby' | 'room' | 'queue' | 'match' | 'watch';
 /** 관전할 수 있는 지금 하는 판(광장 목록). 연습 판은 넣지 않는다 */

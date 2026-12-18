@@ -2,12 +2,15 @@
  * 채팅 창 하나(글 목록 + 입력 칸): 채팅 칸 4개(chat-hub.ts 전체·팀·친구·길드)가 칸마다 하나씩 쓴다.
  * 한 번 만들어 계속 쓴다(로비를 다시 그려도 쓰던 글과 입력 중인 글이 남는다).
  * 차단한 사람(blocks.ts)의 글은 보이지 않는다. 신고가 쌓여 채팅이 막힌 동안(mutedUntil)은 입력 칸을 막고 까닭을 보인다.
+ * 한 줄은 얼굴(보낸 사람의 대표 캐릭터) + 이름 + 말풍선. 내 글은 오른쪽 노란 말풍선, 귓속말은 분홍, 우리 편은 초록,
+ * 서버 알림은 가운데 작은 알약. 같은 사람이 2분 안에 이어 쓴 줄은 얼굴·이름을 빼고 말풍선만 붙인다.
  */
 import { CHAT_MAX } from '../shared/chat.ts';
 import type { ChatChannel, ChatLine } from '../shared/protocol.ts';
 import { muteText } from '../shared/report.ts';
 import { isBlocked } from './blocks.ts';
 import { el } from './dom.ts';
+import { portrait } from './pics.ts';
 
 export interface ChatBoxOptions {
   placeholder: string;
@@ -29,6 +32,8 @@ export interface ChatBoxOptions {
 }
 
 const MAX_LINES = 120;
+/** 같은 사람이 이만큼 안에 이어 쓰면 얼굴·이름을 빼고 붙인다 */
+const JOIN_MS = 120_000;
 /** 서버는 (모든 채팅을 합쳐) 1초에 한 번만 받는다. 그 안에 누르면 1초가 찰 때 보낸다 */
 const SEND_GAP_MS = 1000;
 let lastSend = 0;
@@ -104,7 +109,13 @@ export class ChatBox {
     this.lines.push(line);
     if (this.lines.length > MAX_LINES) this.lines.splice(0, this.lines.length - MAX_LINES);
     if (this.lines.length === 1 || this.log.childElementCount >= MAX_LINES) this.paint();
-    else this.log.append(this.row(line));
+    else {
+      // 새로 온 줄만 살짝 떠오른다(다시 그릴 때마다 모든 줄이 움직이지 않게 끝나면 뗀다)
+      const row = this.row(line, this.lines[this.lines.length - 2]);
+      row.classList.add('new');
+      row.addEventListener('animationend', () => row.classList.remove('new'), { once: true });
+      this.log.append(row);
+    }
     if (stick || line.uid === this.opts.myUid()) this.scrollDown();
     return true;
   }
@@ -120,6 +131,9 @@ export class ChatBox {
     this.lines = [];
     this.paint();
   }
+
+  /** 최근 n 줄(작은 채팅 창) */
+  recent(n: number): ChatLine[] { return this.lines.slice(-n); }
 
   /** 차단 목록이 바뀌었을 때 다시 그린다 */
   refresh(): void {
@@ -186,22 +200,35 @@ export class ChatBox {
 
   private paint(): void {
     if (!this.lines.length) { this.log.replaceChildren(el('p', { class: 'chat-empty muted' }, this.opts.empty)); return; }
-    this.log.replaceChildren(...this.lines.map((l) => this.row(l)));
+    this.log.replaceChildren(...this.lines.map((l, i) => this.row(l, this.lines[i - 1])));
   }
 
-  private row(l: ChatLine): HTMLElement {
+  private row(l: ChatLine, prev?: ChatLine): HTMLElement {
     if (l.sys) return el('div', { class: 'cl sys' }, el('span', { class: 'cl-text' }, l.text));
     const mine = l.uid === this.opts.myUid();
-    const name = el('button', { type: 'button', class: 'cl-name' }, l.name);
+    const join = !!prev && !prev.sys && prev.uid === l.uid && prev.ch === l.ch && (prev.to ?? '') === (l.to ?? '') && l.at - prev.at < JOIN_MS;
     const color = this.opts.colorOf?.(l);
-    if (color) name.style.color = color;
-    if (this.opts.onName) name.addEventListener('click', () => this.opts.onName!(l));
-    // 귓속말: 내가 보낸 것은 받는 친구 이름을 붙인다
-    // (보낸 사람 → 받는 사람 순서로 읽히게 이름 뒤에 둔다)
-    const side = l.ch === 'side' ? el('span', { class: 'cl-tag' }, '우리 편') : '';
-    const to = l.ch === 'friend' && mine && l.toName ? el('span', { class: 'cl-to' }, `→ ${l.toName}`) : '';
-    return el('div', { class: `cl${mine ? ' mine' : ''}${l.ch === 'side' ? ' side' : ''}${l.ch === 'friend' ? ' whisper' : ''}` },
-      el('span', { class: 'cl-time' }, hhmm(l.at)),
-      side, name, to, el('span', { class: 'cl-text' }, l.text));
+    const tap = (node: HTMLElement) => { if (this.opts.onName) node.addEventListener('click', () => this.opts.onName!(l)); return node; };
+    // 머리: (우리 편) 이름, 내 귓속말은 '→ 받는 친구'
+    const head = el('div', { class: 'cl-head' });
+    if (l.ch === 'side') head.append(el('span', { class: 'cl-tag' }, '우리 편'));
+    if (!mine) {
+      const name = tap(el('button', { type: 'button', class: 'cl-name' }, l.name));
+      if (color) name.style.color = color;
+      head.append(name);
+    }
+    if (l.ch === 'friend' && mine && l.toName) head.append(el('span', { class: 'cl-to' }, `→ ${l.toName}`));
+    let face: HTMLElement | string = '';
+    if (!mine) {
+      face = tap(el('button', { type: 'button', class: 'cl-face', 'aria-label': l.name, tabindex: '-1' },
+        l.lead ? portrait(l.lead, 32) : el('span', { class: 'cl-initial' }, l.name.slice(0, 1))));
+      if (color) face.style.setProperty('--c', color);
+    }
+    const kind = l.ch === 'side' ? ' side' : l.ch === 'friend' ? ' whisper' : '';
+    return el('div', { class: `cl${mine ? ' mine' : ''}${join ? ' join' : ''}${kind}` },
+      face,
+      el('div', { class: 'cl-body' },
+        join || !head.childElementCount ? '' : head,
+        el('div', { class: 'cl-line' }, el('span', { class: 'cl-bubble cl-text' }, l.text), el('span', { class: 'cl-time' }, hhmm(l.at)))));
   }
 }

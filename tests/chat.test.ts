@@ -82,6 +82,7 @@ describe('chat server', () => {
     const got = await b.line((l) => l.ch === 'plaza' && l.uid === wa.uid);
     expect(got.text).toBe('안녕 ** ***********');
     expect(got.name).toBe(wa.profile.name);
+    expect(got.lead).toBe(wa.profile.team[0]); // 채팅 줄 얼굴: 대표 캐릭터
     expect((await a.line((l) => l.id === got.id)).text).toBe(got.text); // 보낸 사람도 받는다
     // 너무 빨리 또 보내면 거절
     a.send({ t: 'chat', ch: 'plaza', text: '또' });
