@@ -19,7 +19,7 @@ export const BUILD_ID = __BUILD_ID__;
 // ── NEXON Replay 랩 트랙 필수 표기 (docs/reference/LabTrack_참가가이드_원문.md STEP 3) ──
 
 /** 발급받은 콘텐츠 고유번호. 하이픈까지 그대로 한 줄로 표기해야 하며 줄이거나 바꿀 수 없다. */
-export const CONTENT_ID = 'RL-26G-BH-ZC251-5';
+export const CONTENT_ID = 'RL-26G-BH-HQHJT-Q';
 /**
  * 화면 표기용. 가이드의 형식 예시("REPLAY No. RL-26G-BH-1A1AA-0")를 따른다.
  * TODO: '콘텐츠 고유번호 표기 가이드'(replay.nexon.com) 원문으로 최종 확인.
