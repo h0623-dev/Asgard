@@ -395,7 +395,7 @@ UI_PANELS = {
 }
 # 바둑판 무늬 바닥(방 화면 아래쪽, 24px 마다 되풀이): 이름 -> (원본, 자를 곳)
 UI_TILES = {'checker': ('Prepare__CAStage_1', (2, 570, 26, 594))}
-# 아이콘·작은 그림: 이름 -> (원본, 프레임). 프레임 번호의 뜻은 원본 json 의 role(normal·pressed·checked…)
+# 아이콘·작은 그림: 이름 -> (원본, 프레임[, 자를 곳]). 프레임 번호의 뜻은 원본 json 의 role(normal·pressed·checked…)
 UI_ICONS = {
     'close': ('UX__Dlg_Notice_Close_Bt', 0), 'close_down': ('UX__Dlg_Notice_Close_Bt', 1),
     'back': ('GlobalUI__BtBack', 0), 'back_down': ('GlobalUI__BtBack', 1),
@@ -410,6 +410,9 @@ UI_ICONS = {
     'levelup': ('UXMatching__LevelUp', 0),
     # 덤비기 순간 판 위 상대 머리에: '위험!' 글자, 빨간 아래 화살표
     'danger': ('Game__NoticeDangerTile', 0), 'arrow_down': ('Game__StartIndicator', 0),
+    # 덤비기·지나가기 버튼에서 튀어나오는 캐릭터 그림: 로비 '협공배틀'·'일반모드' 카드의 밝은 장면(3)에서
+    # 위쪽 원본 글자 띠와 반짝이 띠 아래의 그림 칸만 자른다(원본 글자는 쓰지 않는다)
+    'pick_fight': ('Lobby__Battle_bt01', 3, (11, 71, 120, 173)), 'pick_pass': ('Lobby__Normal_bt01', 3, (11, 71, 120, 173)),
 }
 # 큰 그림(배경·띠 그림): 이름 -> (원본, 자를 곳 또는 None). 반투명 그림자(테두리 밖)는 지운다.
 # 게임 이름 글자가 든 Matching_Back06·07 은 쓰지 않는다
@@ -515,8 +518,9 @@ def build_ui(bnb_dir, out_dir, Image):
     for name, (src, box) in UI_TILES.items():
         Image.open(os.path.join(bnb_dir, UI_SRC, src + '.png')).convert('RGBA').crop(box).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
         meta['tiles'].append(name)
-    for name, (src, index) in UI_ICONS.items():
-        ui_frame(bnb_dir, src, index, Image).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
+    for name, (src, index, *box) in UI_ICONS.items():
+        img = ui_frame(bnb_dir, src, index, Image)
+        (img.crop(box[0]) if box else img).save(os.path.join(ui_dir, f'{name}.png'), optimize=True)
         meta['icons'].append(name)
     for name, (src, box) in UI_ART.items():
         img = ui_frame(bnb_dir, src, 0, Image)

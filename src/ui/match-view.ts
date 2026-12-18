@@ -615,6 +615,7 @@ export class MatchView {
   /**
    * 지나가는 길의 상대: 덤빌까? 창을 띄우지 않는다. 판 위 상대 머리에 붐힐 '위험!' 글자와 빨간 화살표(BoardScene.danger),
    * 아래 조작칸은 통째로 한 줄 정보(상대 얼굴·이름·체력·이길 확률)와 붐힐 큰 버튼 두 개(덤비기!·지나가기)로 바뀐다.
+   * 버튼에는 붐힐 로비 카드('협공배틀'·'일반모드')의 캐릭터 그림이 기울어 튀어나온다(사용자가 시안 B를 고름).
    * UI 키트가 없는 예전 에셋이면 같은 배치에 보통 버튼으로
    */
   private renderChallenge(): void {
@@ -622,12 +623,21 @@ export class MatchView {
     const { foe, tile } = f.challenge!;
     const fp = f.players[foe];
     const odds = Math.round(battleOdds(f, this.seat, foe) * 100);
-    const big = (cls: string, card: ItemId, label: string, sub: string, kit: string, fight: boolean) => {
+    const big = (cls: string, card: ItemId, pic: string, label: string, sub: (string | HTMLElement)[], kit: string, fight: boolean) => {
       const up = uiPic(kit);
+      // 붐힐 로비 카드의 캐릭터 그림이 버튼 왼쪽에서 위로 튀어나온다. 없거나 못 받으면 카드 아이콘
+      const src = uiPic(pic);
+      const icon = cardIcon(card, 30);
+      let art: HTMLElement = icon;
+      if (src) {
+        const im = el('img', { class: 'chal-pic', src, alt: '', draggable: 'false' });
+        im.onerror = () => { b.classList.remove('has-pic'); im.replaceWith(icon); };
+        art = im;
+      }
       const b = el('button', {
-        type: 'button', class: `btn chal-btn ${cls}${up ? ' kit' : ''}`,
+        type: 'button', class: `btn chal-btn ${cls}${up ? ' kit' : ''}${src ? ' has-pic' : ''}`,
         style: up ? `--up:url("${up}");--dn:url("${uiPic(`${kit}_down`)}")` : '',
-      }, cardIcon(card, 30), el('span', {}, el('b', {}, label), el('small', {}, sub)));
+      }, art, el('span', {}, el('b', {}, label), el('small', {}, ...sub)));
       b.addEventListener('click', () => this.sendAct({ t: 'act', a: { t: 'challenge', fight } }));
       return b;
     };
@@ -639,8 +649,9 @@ export class MatchView {
         el('span', {}, `체력 ${fp.hp}/${fp.maxHp}`),
         el('em', { class: odds >= 50 ? 'good' : 'bad' }, `이길 확률 ${odds}%`)),
       el('div', { class: 'chal-row' },
-        big('primary go', 'balloon', '덤비기!', `이기면 체력 -${teamPower(f.players[this.seat])}↑`, 'btn_start', true),
-        big('pass', 'shoe', '지나가기', `남은 ${f.move?.steps ?? ''}칸 계속`, 'btn_sky', false)));
+        // 좁은 화면이면 '체력'을 빼고 한 줄로(.opt)
+        big('primary go', 'balloon', 'pick_fight', '덤비기!', ['이기면 ', el('span', { class: 'opt' }, '체력 '), `-${teamPower(f.players[this.seat])}↑`], 'btn_start', true),
+        big('pass', 'shoe', 'pick_pass', '지나가기', [`남은 ${f.move?.steps ?? ''}칸 계속`], 'btn_sky', false)));
     this.prompt.classList.add('chal');
     this.scene?.highlight([tile]);
     this.scene?.danger({ tile, seat: foe });
