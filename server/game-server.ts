@@ -43,7 +43,7 @@ import {
 } from '../src/shared/report.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
-  CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs,
+  CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs, startDelayMs,
   RANKING_MAX, WATCH_MAX,
   type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
@@ -884,7 +884,7 @@ export class GameServer {
       this.active.set(r.profileId!, m);
     });
     this.log(`match ${m.id} start (${mode}, ${boardId}): ${seats.map((r) => r.name).join(', ')}${practice ? ' (practice)' : ''}`);
-    this.schedule(m, 0);
+    this.schedule(m, startDelayMs(state));
     for (const r of seats) if (r.session) this.sendStart(r.session, m);
   }
 

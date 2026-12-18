@@ -2,10 +2,10 @@
  * 보드 위에 뜨는 DOM 연출: 이동 주사위, 판정 주사위(운명·탈출), 결투 시작, 전투 장면.
  * 시간(ms)은 서버가 기다려 주는 시간(protocol.ts animMs)에 맞춘다.
  */
-import { CHARACTERS, ITEMS } from '../shared/data.ts';
+import { CHARACTERS, ITEMS, SIDE_NAMES } from '../shared/data.ts';
 import type { DecoId } from '../shared/deco.ts';
 import type { SeatInfo } from '../shared/protocol.ts';
-import type { BattleSide, GameEvent } from '../shared/rules.ts';
+import { SECOND_HEAD, firstFaces, type BattleSide, type GameEvent } from '../shared/rules.ts';
 import { sfx } from '../audio/sound.ts';
 import { el } from './dom.ts';
 import { DieView } from './dice.ts';
@@ -62,6 +62,44 @@ export async function showMoveDice(host: HTMLElement, e: Extract<GameEvent, { e:
   if (e.bonus) parts.push(`+${e.bonus}`);
   label.textContent = parts.length > 1 ? `${parts.join(' + ').replace('+ +', '+ ')} = ${e.total}칸` : `${e.total}칸`;
   await wait(ms * 0.45);
+  await fadeOut(box, ms * 0.1);
+}
+
+/**
+ * 팀전 선공 주사위(판 시작): 면마다 빨강·파랑으로 칠한 주사위(rules.ts FIRST_DIE)가 색을 바꿔 가며 구르다
+ * 멈춘 면의 색 편이 먼저 굴린다. mySide: 내 편(관전이면 null). ms 는 서버가 기다려 주는 시간(protocol.ts FIRST_ROLL_MS)
+ */
+export async function showFirstDie(host: HTMLElement, roll: { face: number; side: number }, mySide: number | null, ms: number): Promise<void> {
+  const box = el('div', { class: 'dice-pop first-pop', style: `--c:${SEAT_CSS[0]}` }, el('div', { class: 'dice-who' }, '선공 주사위'));
+  const legend = el('div', { class: 'first-legend' },
+    ...[0, 1].map((side) => el('span', { style: `--c:${SEAT_CSS[side]}` }, `${firstFaces(side).join('·')} ${SIDE_NAMES[side]}`)));
+  const slot = el('div', { class: 'die-slot rolling' });
+  const label = el('div', { class: 'dice-total' });
+  const sub = el('div', { class: 'first-sub' });
+  box.append(legend, el('div', { class: 'dice-row' }, slot), label, sub);
+  host.append(box);
+  const die = new DieView('first');
+  slot.replaceChildren(die.el);
+  const paint = (side: number) => {
+    die.el.classList.toggle('s1', side === 1);
+    box.style.setProperty('--c', SEAT_CSS[side]);
+  };
+  sfx('dice');
+  const until = Date.now() + ms * 0.4;
+  for (let step = 0; Date.now() < until; step++) {
+    die.roll(step);
+    paint(step % 2);
+    await wait(90);
+  }
+  slot.classList.remove('rolling');
+  die.show(roll.face);
+  paint(roll.side);
+  sfx('diceStop');
+  label.textContent = `${SIDE_NAMES[roll.side]} 먼저!`;
+  label.style.color = SEAT_CSS[roll.side];
+  if (mySide !== null) sub.textContent = mySide === roll.side ? '우리 편이 먼저 굴린다' : `상대 편이 먼저 · 우리 편은 ${SECOND_HEAD}칸 앞에서 출발`;
+  sfx(mySide === null || mySide === roll.side ? 'good' : 'turn');
+  await wait(ms * 0.5);
   await fadeOut(box, ms * 0.1);
 }
 

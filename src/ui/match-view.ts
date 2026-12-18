@@ -14,7 +14,7 @@ import { battleOdds } from '../shared/ai.ts';
 import { BOARDS, CHARACTERS, ELEMENT_NAMES, ITEMS, MODES, POSITIONS, SIDE_NAMES, TILE_NAMES, charStats, type ItemId } from '../shared/data.ts';
 import { KO_COINS, PLACE_COINS, TEAM_COINS, WIN_COINS } from '../shared/progression.ts';
 import { tierOf } from '../shared/ranking.ts';
-import { EMOTES, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
+import { EMOTES, FIRST_BANNER_MS, FIRST_DIE_MS, QUICK_BATTLE_MS, QUICK_CLASH_MS, TURN_SECONDS, quickBattle, type ChatLine, type ClientMsg, type EmoteId, type SeatInfo, type ServerMsg } from '../shared/protocol.ts';
 import type { FriendRel } from '../shared/friends.ts';
 import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
@@ -30,7 +30,7 @@ import { showModal, toast, type ModalAction } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
-import { showBattle, showClash, showJudge, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
+import { showBattle, showClash, showFirstDie, showJudge, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
@@ -52,7 +52,8 @@ export interface MatchHost {
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
 type EventsMsg = Extract<ServerMsg, { t: 'events' }>;
 type ResultMsg = Extract<ServerMsg, { t: 'result' }>;
-type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg } | { t: 'watchEnd'; ranking: number[] };
+type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg } | { t: 'watchEnd'; ranking: number[] }
+  | { t: 'first'; roll: { face: number; side: number } };
 
 const PUSH_TEXT = { banana: '바나나에 미끄러졌다!', lose: '밀려났다!', fate: '운명에 밀려났다!' } as const;
 const FATE_TEXT = { lucky: '같은 수! 카드 2장', back3: '3칸 뒤로…', back6: '6칸 뒤로…', start: '출발점으로!' } as const;
@@ -723,6 +724,7 @@ export class MatchView {
       const job = this.queue.shift()!;
       if (job.t === 'result') { await this.showResult(job.msg); continue; }
       if (job.t === 'watchEnd') { await this.showWatchEnd(job.ranking); continue; }
+      if (job.t === 'first') { await this.playFirstDie(job.roll); continue; }
       // 뒤처졌거나 화면이 꺼져 있으면 연출을 건너뛴다
       const skip = document.hidden || this.queue.filter((j) => j.t === 'events').length >= 2;
       const speed = this.queue.length ? 1.6 : 1;
@@ -1254,9 +1256,23 @@ export class MatchView {
     }
     // 아무도 움직이지 않은 첫 차례에만(골이 있는 판은 자리마다 조금 앞에서 출발한다: headStart)
     const ring = !!BOARDS[f.board].ring;
-    if (f.round > 1 || f.turn !== 0 || f.players.some((p) => p.trail.length !== headStart(f, p.seat) + 1 || (ring && p.tile !== startOf(f, p.seat)))) return;
-    const mode = MODES[f.mode];
+    if (f.round > 1 || f.turn !== (f.first ?? 0) || f.players.some((p) => p.trail.length !== headStart(f, p.seat) + 1 || (ring && p.tile !== startOf(f, p.seat)))) return;
+    // 팀전: 판 이름을 띄운 뒤 선공 주사위를 굴린다. 보드를 다 불러온 뒤 첫 이벤트보다 먼저 보이게 연출 줄 맨 앞에 넣는다
+    if (f.firstRoll) { this.queue.unshift({ t: 'first', roll: f.firstRoll }); return; }
+    setTimeout(() => { if (!this.destroyed) this.banner(this.introText(), 2000, 'word_start'); }, 400);
+  }
+
+  private introText(): string {
+    const f = this.final;
     const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';
-    setTimeout(() => { if (!this.destroyed) this.banner(`${BOARDS[f.board].name} · ${mode.name}${side}`, 2000, 'word_start'); }, 400);
+    return `${BOARDS[f.board].name} · ${MODES[f.mode].name}${side}`;
+  }
+
+  /** 팀전 시작: 판 이름 → 선공 주사위(빨강·파랑 면). 서버는 그만큼 기다린 뒤 첫 행동을 받는다(protocol.ts FIRST_ROLL_MS) */
+  private async playFirstDie(roll: { face: number; side: number }): Promise<void> {
+    this.banner(this.introText(), FIRST_BANNER_MS + 200, 'word_start');
+    await wait(FIRST_BANNER_MS);
+    this.log(`선공 주사위: ${roll.face} → ${SIDE_NAMES[roll.side]} 먼저 굴린다`);
+    await showFirstDie(this.fx, roll, this.watching ? null : this.final.players[this.seat].side, FIRST_DIE_MS);
   }
 }

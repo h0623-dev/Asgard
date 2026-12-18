@@ -7,7 +7,7 @@
  * 팀은 무작위 3명을 '맞는 자리'에 놓는다(공격: 공격 주사위·공격력, 수비: 방어 주사위, 작전: 작전 보너스).
  * 고치기 전에 숫자를 시험해 보려면(파일은 그대로):
  *   BALANCE_TRY='{"bazzi":{"skill":{"cost":50}},"marid":{"hp":11}}' npm run balance -- chars
- *   BALANCE_BLUE=2 npm run balance -- teams    (팀전 파랑 편 출발 칸 시험, '{"village":2}' 처럼 판마다도)
+ *   BALANCE_SECOND=2 npm run balance -- teams    (팀전 나중에 굴리는 편 출발 칸 시험, '{"village":2}' 처럼 판마다도)
  */
 import { availableParallelism } from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -25,17 +25,19 @@ for (const [id, patch] of Object.entries(TRY)) {
   for (const [k, v] of Object.entries(patch)) c[k] = v && typeof v === 'object' ? { ...(c[k] as object), ...v } : v;
 }
 
-// 시험 출발 칸: 팀전 파랑 편이 더 앞에서 출발하는 칸 수(Board.blueHead). 숫자 하나면 모든 판, {"village":2} 처럼 판마다
-const BLUE = JSON.parse(process.env.BALANCE_BLUE ?? 'null') as number | Record<string, number> | null;
-if (BLUE !== null) for (const b of Object.values(BOARDS)) {
-  const n = typeof BLUE === 'number' ? BLUE : BLUE[b.id];
-  if (n !== undefined) b.blueHead = n;
+// 시험 출발 칸: 팀전에서 나중에 굴리는 편이 더 앞에서 출발하는 칸 수(Board.secondHead). 숫자 하나면 모든 판, {"village":2} 처럼 판마다
+const SECOND = JSON.parse(process.env.BALANCE_SECOND ?? 'null') as number | Record<string, number> | null;
+if (SECOND !== null) for (const b of Object.values(BOARDS)) {
+  const n = typeof SECOND === 'number' ? SECOND : SECOND[b.id];
+  if (n !== undefined) b.secondHead = n;
 }
 
 type Team = TeamMember[];
 interface Job { board: string; mode: ModeId; teams: Team[]; seed: number; noBonds?: boolean }
 interface Result {
   ranking: number[]; winner: number; side: number; reason: string; rounds: number;
+  /** 팀전: 선공 주사위로 먼저 굴린 편 */
+  first: number;
   battles: number; outs: number; challenges: number; skills: number; items: number;
   /** 팀전 밀어주기 횟수 */
   helps: number;
@@ -67,7 +69,7 @@ function play(job: Job): Result {
     if (++guard > 6000) throw new Error('판이 끝나지 않음');
   }
   return {
-    ranking: s.ranking!, winner: s.winner!, side: s.players[s.winner!].side, reason: end?.reason ?? '?',
+    ranking: s.ranking!, winner: s.winner!, side: s.players[s.winner!].side, reason: end?.reason ?? '?', first: s.firstRoll?.side ?? 0,
     rounds: s.round, battles, outs, challenges, skills, items, helps,
   };
 }
@@ -162,7 +164,7 @@ async function seats(games: number): Promise<void> {
 
 // ── 3) 팀전 편 승률: 무작위 팀, 판마다 ──
 async function teams(games: number): Promise<void> {
-  console.log(`\n■ 팀전 편 승률(빨강 = 먼저 굴리는 편) — 무작위 팀, 판마다 ${games}판. 고르게면 50%`);
+  console.log(`\n■ 팀전 편 승률 — 무작위 팀, 판마다 ${games}판. 먼저 굴릴 편은 선공 주사위로 정한다. 고르게면 둘 다 50%`);
   for (const mode of ['duo', 'trio'] as const) {
     for (const board of boardsFor(mode)) {
       const rnd = rngOf(31);
@@ -172,7 +174,9 @@ async function teams(games: number): Promise<void> {
       }));
       const rs = await runAll(jobs);
       const red = rs.filter((r) => r.side === 0).length;
-      console.log(`${mode === 'duo' ? '2:2' : '3:3'} ${BOARDS[board].name.padEnd(8)} 빨강 ${pad(pct(red, games), 6)}  | ${summary(rs)}`);
+      const firstWins = rs.filter((r) => r.side === r.first).length;
+      const redFirst = rs.filter((r) => r.first === 0).length;
+      console.log(`${mode === 'duo' ? '2:2' : '3:3'} ${BOARDS[board].name.padEnd(8)} 빨강 ${pad(pct(red, games), 6)} · 먼저 굴린 편 ${pad(pct(firstWins, games), 6)} (빨강 선공 ${pct(redFirst, games)})  | ${summary(rs)}`);
     }
   }
 }

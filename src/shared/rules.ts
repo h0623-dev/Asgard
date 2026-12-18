@@ -14,7 +14,9 @@
  * 팀전: 자리 번호가 번갈아 두 편(짝수·홀수)으로 나뉜다. 같은 편끼리는 싸우지 않고 함정에도 걸리지 않으며,
  *   카드(바나나·거북)는 상대 편에게만 쓴다. 우리 편 한 명이 골에 닿거나 상대 편이 모두 탈락하면 우리 편이 이긴다.
  *   밀어주기: 움직이다 우리 편이 선 칸을 지나치면 그 편이 내 남은 칸의 반(내림)만큼 먼저 가고, 나는 남은 칸을 그대로 간다.
- *   밀린 편은 주사위를 던진 사람과 같은 규칙으로 간다(함정·멈춘 칸·골). 다만 갈림길은 무작위, 지나치는 상대와는 무조건 전투(passBy, 2026-12-18).
+ *   밀린 편은 주사위를 던진 사람과 같은 규칙으로 간다(함정·멈춘 칸·골). 다만 갈림길은 무작위, 지나치는 상대와는 무조건 전투,
+ *   다른 우리 편은 밀지 않는다(passBy, 2026-12-18).
+ *   먼저 굴릴 편은 빨강·파랑으로 칠한 주사위를 던져 나온 면의 색으로 정한다(createGame, FIRST_DIE, 2026-12-18).
  * 1:1 대결: 골 없는 둥근 판을 둘이 맞은편에서 출발해 서로 반대 방향으로 돈다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고(상대 것이면 빼앗고),
  *   내 깃발에 멈추면 체력을 조금 회복한다. 깃발 4개를 모두 차지하거나 상대를 탈락시키면 승리.
  *   DUEL_ROUNDS 라운드가 지나면 깃발이 많은 쪽, 같으면 남은 체력 비율이 높은 쪽이 이긴다.
@@ -46,6 +48,12 @@ export const WEATHER_BONUS = 2;
 export const KO_TO_WIN = 2;
 export const HEAL_GINSENG = 10;
 export const BANANA_STEPS = 3;
+/** 팀전 선공 주사위의 면(1~6)마다 칠한 편: 홀수 면 빨강(0), 짝수 면 파랑(1) */
+export const FIRST_DIE: readonly number[] = [0, 1, 0, 1, 0, 1];
+/** 선공 주사위에서 그 편 색을 칠한 면 */
+export const firstFaces = (side: number): number[] => FIRST_DIE.flatMap((s, i) => (s === side ? [i + 1] : []));
+/** 팀전에서 나중에 굴리는 편이 더 앞에서 출발하는 칸(모든 판 같음, headStart). 1·2·3칸을 재어 먼저 굴린 편 승률 평균 50.5%(1칸 51.5, 3칸 48.9)인 2칸(docs/02 6장) */
+export const SECOND_HEAD = 2;
 /** 1:1 대결 라운드 수 */
 export const DUEL_ROUNDS = 20;
 /** 내 깃발 칸에 멈추면 회복하는 체력 */
@@ -139,6 +147,10 @@ export interface GameState {
    * recheck: 지금 선 칸을 다시 지나가는 칸으로 본다(밀어 준 뒤 이어 갈 때, 같은 칸의 다른 우리 편·상대)
    */
   move: { seat?: number; steps: number; choice?: number; recheck?: boolean } | null;
+  /** 먼저 굴리는 자리(차례는 여기서부터 자리 번호 순, 이 자리 차례가 오면 라운드가 바뀐다). 개인전·1:1 대결은 0 */
+  first?: number;
+  /** 팀전 선공 주사위: 빨강·파랑으로 칠한 면 가운데 나온 면(1~6)과 그 색의 편(FIRST_DIE) */
+  firstRoll?: { face: number; side: number };
   /** 밀어주기로 잠깐 멈춘 이동들(밀린 편의 이동이 끝나면 맨 뒤 것부터 이어 간다) */
   resume?: { seat: number; steps: number }[];
   /** 이번 턴에 이미 밀어 준 자리(한 턴에 한 번) */
@@ -279,11 +291,18 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
     };
   });
   const s: GameState = {
-    v: 3, board, mode, rng: seed >>> 0, round: 1, turn: 0, phase: 'act', usedItem: false, usedSkill: false,
+    v: 3, board, mode, rng: seed >>> 0, round: 1, turn: 0, first: 0, phase: 'act', usedItem: false, usedSkill: false,
     turnDice: 0, turnSteps: 0, boosted: false, move: null, resume: [], helped: [], pending: null, challenge: null, battle: null,
     battleSeq: 0, weather: null, traps: [], flags: b.tiles.filter((t) => t.type === 'flag').map((t) => ({ tile: t.id, el: t.el ?? 'water', side: null })),
     players, outs: [], winner: null, ranking: null,
   };
+  if (isTeamMode(s)) {
+    // 선공 주사위: 나온 면의 색 편이 먼저 굴린다(그 편의 맨 앞자리부터, 차례는 두 편이 번갈아)
+    const face = 1 + randomInt(s, 6);
+    const side = FIRST_DIE[face - 1];
+    s.firstRoll = { face, side };
+    s.first = s.turn = players.find((p) => p.side === side)!.seat;
+  }
   for (const p of players) {
     // 늦게 굴리는 자리 보정(headStart)
     for (let i = 0; i < headStart(s, p.seat); i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
@@ -293,16 +312,18 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
 }
 
 /**
- * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정). 개인전은 HEAD_START, 팀전은 자리 번호만큼에 나중에 굴리는
- * 파랑 편이 판마다 정한 칸(Board.blueHead, 기본 1)만큼 더. 밀어주기를 '나는 남은 칸 그대로, 우리 편은 반'으로 바꾼 뒤(2026-12-18)
- * 먼저 굴리는 빨강 편이 51.5% 로 앞서서 판마다 다시 맞춤: 붐힐마을·포레스트·해적선 +2, 베거이 사막·아이스리온 랜드 +3, 팩토리 +4칸
- * → 봇끼리 판마다 2만 판 빨강 편 49.0~51.2%(평균 50.0%). `BALANCE_BLUE` 로 시험(scripts/balance.ts). 둥근 판은 맞은편에서 출발하니 0
+ * 출발할 때 앞서 있는 칸 수(늦게 굴리는 자리 보정). 개인전은 HEAD_START, 팀전은 굴리는 순서(선공 자리부터 0, 1, 2…)만큼에
+ * 나중에 굴리는 편이 SECOND_HEAD 칸(판 정보 secondHead 로 바꿀 수 있지만 지금은 모든 판이 같다)만큼 더. 둥근 판은 맞은편에서 출발하니 0.
+ * 2026-12-18: 먼저 굴릴 편을 주사위 색으로 정하게 되면서 '빨강 편이 늘 먼저'가 없어졌고, 판마다 다르게 맞추던 칸(2~4칸)은 되돌렸다(6장).
  */
-export function headStart(s: { board: string; mode?: ModeId }, seat: number): number {
+export function headStart(s: { board: string; mode?: ModeId; first?: number }, seat: number): number {
   const b = BOARDS[s.board];
   if (b.ring) return 0;
+  const mode = s.mode ?? 'solo';
   if (!isTeamMode(s)) return HEAD_START[seat];
-  return seat + (sideOf(s.mode ?? 'solo', seat) === 1 ? b.blueHead ?? 1 : 0);
+  const n = MODES[mode].seats;
+  const first = s.first ?? 0;
+  return (seat - first + n) % n + (sideOf(mode, seat) !== sideOf(mode, first) ? b.secondHead ?? SECOND_HEAD : 0);
 }
 
 /** 이 판의 마지막 라운드 */
@@ -593,7 +614,8 @@ function advance(s: GameState, ev: GameEvent[]): void {
  * 남은 칸이 있는 채로 tile 을 지나갈 때. 멈추면(밀어주기·덤빌지 고르기·전투) true.
  * 팀전 밀어주기: 그 칸의 우리 편을 내 남은 칸의 반(내림)만큼 먼저 보낸다. 나는 남은 칸을 그대로 갖고 기다렸다가,
  * 밀린 편의 이동(전투·함정·멈춘 칸 효과까지)이 끝나면 이 칸부터 이어 간다(s.resume, endTurn).
- * 물풍선에 갇혔거나 감옥에 있는 편, 이번 턴에 이미 밀린 편, 지금 움직이는 중인 사람은 밀지 않는다. 남은 칸이 1칸이면 밀지 않는다.
+ * 미는 것은 주사위를 던진 사람뿐(밀린 편은 밀지 않는다). 물풍선에 갇혔거나 감옥에 있는 편, 이번 턴에 이미 밀린 편은 밀지 않고,
+ * 남은 칸이 1칸이면 밀지 않는다.
  */
 function passBy(s: GameState, p: PlayerState, tile: number, ev: GameEvent[], flush: () => void): boolean {
   const mv = s.move!;
@@ -620,7 +642,8 @@ function passBy(s: GameState, p: PlayerState, tile: number, ev: GameEvent[], flu
 }
 
 function pushTarget(s: GameState, p: PlayerState, tile: number): PlayerState | null {
-  if (!isTeamMode(s) || boardOf(s).ring || !s.move || s.move.steps < 2) return null;
+  // 주사위를 던진 사람만 민다(밀린 편은 다른 우리 편을 밀지 않는다, 사용자 2026-12-18)
+  if (!isTeamMode(s) || boardOf(s).ring || !s.move || s.move.steps < 2 || p.seat !== s.turn) return null;
   const busy = new Set([s.turn, ...(s.resume ?? []).map((r) => r.seat), ...(s.helped ?? [])]);
   return s.players.find((a) => a.seat !== p.seat && !areFoes(s, p.seat, a.seat) && a.tile === tile && alive(a)
     && a.skip === 0 && a.jail === 0 && !busy.has(a.seat)) ?? null;
@@ -873,7 +896,7 @@ function endTurn(s: GameState, ev: GameEvent[]): void {
   const n = s.players.length;
   for (let guard = 0; guard < n * 8; guard++) {
     s.turn = (s.turn + 1) % n;
-    if (s.turn === 0) {
+    if (s.turn === (s.first ?? 0)) {
       s.round++;
       if (s.round > roundsOf(s)) { endGame(s, 'rounds', null, ev); return; }
     }

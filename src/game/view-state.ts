@@ -171,7 +171,7 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     }
     case 'end':
       // 라운드가 다 차서 끝나면 서버는 다음 라운드 첫 자리로 넘긴 뒤 끝낸다
-      if (e.reason === 'rounds') { v.turn = 0; v.round = roundsOf(v) + 1; }
+      if (e.reason === 'rounds') { v.turn = v.first ?? 0; v.round = roundsOf(v) + 1; }
       v.phase = 'ended';
       v.ranking = [...e.ranking];
       v.winner = e.winner;

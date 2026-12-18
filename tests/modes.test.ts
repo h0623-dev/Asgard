@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { BOARDS, BOARD_IDS, CHAR_IDS, MODES, MODE_IDS, sideOf, type ItemId, type ModeId, type TileType } from '../src/shared/data.ts';
 import { matchCoins, TEAM_COINS } from '../src/shared/progression.ts';
 import {
-  act, createGame, GAUGE_PER_STEP, GAUGE_TILE, leaderFoe, resultPlace, standings, type GameEvent, type GameState,
+  act, createGame, FIRST_DIE, GAUGE_PER_STEP, GAUGE_TILE, leaderFoe, SECOND_HEAD, waitingSeats, resultPlace, standings, type GameEvent, type GameState,
 } from '../src/shared/rules.ts';
 import { randomInt } from '../src/shared/rng.ts';
+import { botAction } from '../src/shared/ai.ts';
+import { FIRST_ROLL_MS, startDelayMs } from '../src/shared/protocol.ts';
 import { playBotGame, setups, team } from './helpers/sim.ts';
 
 const find = <K extends GameEvent['e']>(ev: GameEvent[], e: K) => ev.find((x) => x.e === e) as Extract<GameEvent, { e: K }> | undefined;
@@ -13,6 +15,8 @@ const teams = (n: number) => Array.from({ length: n }, (_, i) => team([0, 1, 2].
 const game = (mode: ModeId, board = MODES[mode].ring ? 'stadium' : 'village') => {
   const s = createGame(setups(teams(MODES[mode].seats)), 5, board, mode);
   for (const p of s.players) p.hand = [];
+  // 규칙 시험은 자리 0(빨강)부터 굴린다(선공 주사위는 따로 시험)
+  s.first = s.turn = 0;
   return s;
 };
 const board = BOARDS.village;
@@ -89,11 +93,55 @@ describe('team modes', () => {
       s.players.forEach((p) => expect(p.side).toBe(sideOf(mode, p.seat)));
     }
     expect(game('trio').players.map((p) => p.side)).toEqual([0, 1, 0, 1, 0, 1]);
-    // 6명: 자리 번호만큼 앞에서 출발하고, 나중에 굴리는 파랑 편(홀수 자리)은 판마다 정한 칸만큼 더
-    for (const [id, blue] of [['village', 2], ['forest', 2], ['pirate', 2], ['desert', 3], ['ice', 3], ['factory', 4]] as const) {
-      expect(BOARDS[id].blueHead).toBe(blue);
-      expect(game('trio', id).players.map((p) => p.trail.length - 1)).toEqual([0, 1 + blue, 2, 3 + blue, 4, 5 + blue]);
+    // 6명: 굴리는 순서(선공 자리부터)만큼 앞에서 출발하고, 나중에 굴리는 편은 SECOND_HEAD 칸 더(모든 판 같음)
+    const H = SECOND_HEAD;
+    for (const id of ['village', 'forest', 'pirate', 'factory', 'desert', 'ice']) {
+      for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+        const s = createGame(setups(teams(6)), seed, id, 'trio');
+        const red = s.firstRoll!.side === 0;
+        expect(s.first).toBe(s.firstRoll!.side);
+        expect(s.turn).toBe(s.first);
+        expect(s.players.map((p) => p.trail.length - 1)).toEqual(red ? [0, 1 + H, 2, 3 + H, 4, 5 + H] : [5 + H, 0, 1 + H, 2, 3 + H, 4]);
+      }
     }
+  });
+
+  it('rolls the colored first die: the side of the face goes first, turns alternate and rounds start from it', () => {
+    const seen = new Set<number>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = createGame(setups(teams(4)), seed, 'village', 'duo');
+      const { face, side } = s.firstRoll!;
+      expect(face).toBeGreaterThanOrEqual(1);
+      expect(face).toBeLessThanOrEqual(6);
+      expect(side).toBe(FIRST_DIE[face - 1]);
+      expect(s.players[s.first!].side).toBe(side);
+      seen.add(side);
+    }
+    expect([...seen].sort()).toEqual([0, 1]);
+    // 개인전·1:1 대결은 주사위 없이 자리 0부터
+    expect(createGame(setups(teams(4)), 3, 'village', 'solo')).toMatchObject({ first: 0, turn: 0 });
+    expect(createGame(setups(teams(4)), 3, 'village', 'solo').firstRoll).toBeUndefined();
+    // 서버·연습판은 선공 주사위 연출만큼 기다린 뒤 첫 행동을 받는다(팀전만)
+    expect(startDelayMs(createGame(setups(teams(4)), 3, 'village', 'duo'))).toBe(FIRST_ROLL_MS);
+    expect(startDelayMs(createGame(setups(teams(4)), 3, 'village', 'solo'))).toBe(0);
+
+    // 파랑 선공: 차례는 1 → 2 → 3 → 0, 라운드는 자리 1 차례가 다시 올 때 바뀐다
+    let seed = 1;
+    while (createGame(setups(teams(4)), seed, 'village', 'duo').firstRoll!.side !== 1) seed++;
+    const s = createGame(setups(teams(4)), seed, 'village', 'duo');
+    const turns: [number, number][] = [];
+    for (let k = 0; k < 400 && s.phase !== 'ended' && turns.length < 9; k++) {
+      const seat = waitingSeats(s)[0];
+      const r = act(s, seat, botAction(s, seat));
+      if (!r.ok) throw new Error(r.error);
+      for (const e of r.events) if (e.e === 'turn') turns.push([e.seat, e.round]);
+    }
+    const order = turns.map(([seat]) => seat);
+    for (let i = 1; i < order.length; i++) {
+      if (s.players[order[i - 1]].skip === 0) expect(order[i]).not.toBe(order[i - 1]);
+    }
+    for (const [seat, round] of turns) if (seat === 1) expect(round).toBeGreaterThan(1);
+    expect(turns.find(([seat]) => seat === 0)?.[1]).toBe(1);
   });
 
   it('never fights an ally: passing or landing on an ally just goes on', () => {
@@ -169,7 +217,7 @@ describe('team modes', () => {
     }
   });
 
-  it('sends every ally on the tile, and a pushed ally pushes the allies it passes (3:3)', () => {
+  it('sends every ally on the tile, but a pushed ally pushes no one (3:3)', () => {
     // 같은 칸의 우리 편 둘: 둘 다 남은 4칸의 반(2칸)씩, 나는 4칸
     const s = game('trio');
     clearOthers(s, [0, 2, 4]);
@@ -181,7 +229,7 @@ describe('team modes', () => {
     expect(ev.filter((e) => e.e === 'help')).toMatchObject([{ seat: 0, ally: 2, left: 4, steps: 2 }, { seat: 0, ally: 4, left: 4, steps: 2 }]);
     expect([s.players[2].tile, s.players[4].tile]).toEqual([13, 13]);
 
-    // 밀린 편이 또 우리 편을 지나치면 그 편도 민다: 남은 6칸 → 자리 2가 3칸, 그 길의 자리 4를 남은 2칸의 반(1칸)
+    // 밀린 편은 다른 우리 편을 밀지 않는다(미는 것은 주사위를 던진 사람만): 자리 2가 3칸 가며 12칸의 자리 4를 지나쳐도 그대로
     const c = game('trio');
     clearOthers(c, [0, 2, 4]);
     place(c, 0, T(10).id);
@@ -190,8 +238,8 @@ describe('team modes', () => {
     c.turnSteps = 4;
     rigMove(c, 3);
     const ev2 = ok(act(c, 0, { t: 'roll' }));
-    expect(ev2.filter((e) => e.e === 'help')).toMatchObject([{ seat: 0, ally: 2, left: 6, steps: 3 }, { seat: 2, ally: 4, left: 2, steps: 1 }]);
-    expect(c.players[4].tile).toBe(13);
+    // 던진 사람(자리 0)은 12칸에서 자리 4를 밀어 준다: 남은 5칸의 반
+    expect(ev2.filter((e) => e.e === 'help')).toMatchObject([{ seat: 0, ally: 2, left: 6, steps: 3 }, { seat: 0, ally: 4, left: 5, steps: 2 }]);
   });
 
   it('does not push an ally it lands on, or in solo games', () => {

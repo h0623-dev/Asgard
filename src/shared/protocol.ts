@@ -224,6 +224,16 @@ export const QUEUE_SECONDS = 6;
 export function quickBattle(bots: readonly boolean[], a: number, b: number): boolean {
   return !!bots[a] && !!bots[b];
 }
+/**
+ * 팀전 판 시작 연출(ms): 판 이름 띄우기(FIRST_BANNER_MS) 뒤 선공 주사위 굴리기(FIRST_DIE_MS, ui/overlays.ts showFirstDie).
+ * 서버는 판을 연 뒤 이만큼(startDelayMs) 기다렸다가 첫 행동을 받는다 → 주사위 색을 본 뒤에 첫 차례가 온다
+ */
+export const FIRST_BANNER_MS = 900;
+export const FIRST_DIE_MS = 2200;
+export const FIRST_ROLL_MS = FIRST_BANNER_MS + FIRST_DIE_MS;
+export function startDelayMs(s: { firstRoll?: unknown }): number {
+  return s.firstRoll ? FIRST_ROLL_MS : 0;
+}
 /** 짧은 전투를 보여 주는 시간(ms): 맞붙음, 결과 */
 export const QUICK_CLASH_MS = 500;
 export const QUICK_BATTLE_MS = 2000;

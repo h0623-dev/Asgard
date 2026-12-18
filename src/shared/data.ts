@@ -242,8 +242,8 @@ export interface Board {
   ring?: boolean;
   starts?: number[];
   dirs?: number[];
-  /** 팀전에서 나중에 굴리는 파랑 편이 더 앞에서 출발하는 칸 수(판마다 봇끼리 재어 맞춘 값, 없으면 1). rules.ts headStart */
-  blueHead?: number;
+  /** 팀전에서 나중에 굴리는 편이 더 앞에서 출발하는 칸 수(없으면 rules.ts SECOND_HEAD, 지금은 모든 판이 같은 값). rules.ts headStart */
+  secondHead?: number;
   /** 칸별 출발점에서 그 칸까지의 길(출발점 포함). 순간이동한 뒤 '지나온 길'로 쓴다 */
   route: number[][];
 }
@@ -275,8 +275,8 @@ interface BoardDef {
   /** 본길 번호별 발판(나머지는 평범한 길) */
   special: Record<number, Spec>;
   branches: BranchDef[];
-  /** Board.blueHead */
-  blueHead?: number;
+  /** Board.secondHead */
+  secondHead?: number;
 }
 
 /** 갈림길 고리: 본길은 '앞으로 3칸 → 위로 2칸', 다른 길은 '위로 2칸 → 앞으로 2칸'(길이가 같다) */
@@ -340,7 +340,7 @@ function buildBoard(d: BoardDef): Board {
       if (!route[n].length) { route[n] = [...route[c], n]; q2.push(n); }
     }
   }
-  return { id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start, goal, dist, route, ...(d.blueHead ? { blueHead: d.blueHead } : {}) };
+  return { id: d.id, name: d.name, desc: d.desc, cols: d.cols, rows: d.rows, tiles, start, goal, dist, route, ...(d.secondHead ? { secondHead: d.secondHead } : {}) };
 }
 
 /**
@@ -351,7 +351,6 @@ function buildBoard(d: BoardDef): Board {
  */
 const VILLAGE: BoardDef = {
   id: 'village', name: '붐힐마을', desc: '항구에서 운하와 분수 광장을 지나 크레이지파크 앞 정원까지',
-  blueHead: 2, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 11, rows: 30, start: [1, 27],
   moves: 'RRRRURURUULLLLLUUURRUURR' + RING_R + 'UULLLLLLUURURUU' + RING_R + 'UULLLLLLUUURRRRRRRU',
   special: {
@@ -380,7 +379,6 @@ const VILLAGE: BoardDef = {
  */
 const FOREST: BoardDef = {
   id: 'forest', name: '포레스트', desc: '계곡을 건너 두 갈래 오솔길 중 하나를 골라 깊은 숲으로',
-  blueHead: 2, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 11, rows: 30, start: [9, 28],
   moves: 'LLLLLLLL' + 'UUU' + 'RRRR' + 'UUUUU' + 'RRRR' + 'UUUUUU' + 'LLLL' + 'UU' + 'RRR' + 'UU' + 'LLLLLL' + 'UU' + RING_R + 'RRR' + 'UUU' + 'LLLLL' + 'U',
   special: {
@@ -409,7 +407,6 @@ const FOREST: BoardDef = {
  */
 const PIRATE: BoardDef = {
   id: 'pirate', name: '해적선', desc: '왼쪽 배를 올라 널빤지 다리를 건너 오른쪽 배로. 지름길 널다리는 위험하다',
-  blueHead: 2, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 13, rows: 30, start: [2, 27],
   moves: 'UUUU' + 'RR' + 'UUUU' + 'LL' + 'UUUU' + 'RR' + 'UUUU' + 'LL' + 'UUUU' + 'RR' + 'UUU' + 'RRRR' + 'DDD'
     + 'RR' + 'DDDD' + 'LL' + 'DDDD' + 'RR' + 'DDDD' + 'LL' + 'DDDD' + 'RR' + 'DDDD',
@@ -435,7 +432,6 @@ const PIRATE: BoardDef = {
  */
 const FACTORY: BoardDef = {
   id: 'factory', name: '팩토리', desc: '오르락내리락 컨베이어를 타고 물풍선 공장을 지나간다',
-  blueHead: 4, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 12, rows: 30, start: [1, 27],
   moves: 'UUUU' + 'RR' + 'DDDD' + 'RR' + 'UUUU' + 'RR' + 'DDDD' + 'RR' + 'UUUUUUU'
     + 'LLLLLL' + 'UUUU' + 'RRR' + RING_R + 'UU' + 'LLLLLL' + 'UUUU' + 'RRR' + 'UUU',
@@ -459,7 +455,6 @@ const FACTORY: BoardDef = {
  */
 const DESERT: BoardDef = {
   id: 'desert', name: '베거이 사막', desc: '모래 언덕을 비스듬히 넘어 오아시스 마을로. 갈림길 없이 비밀 통로가 둘',
-  blueHead: 3, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 11, rows: 30, start: [0, 28],
   moves: 'RRU'.repeat(5) + 'UU' + 'LLU'.repeat(5) + 'UU' + 'RRU'.repeat(5) + 'UU' + 'LLU'.repeat(4) + 'L',
   special: {
@@ -479,7 +474,6 @@ const DESERT: BoardDef = {
  */
 const ICE: BoardDef = {
   id: 'ice', name: '아이스리온 랜드', desc: '얼음판을 길게 미끄러지는 짧은 길. 굽이마다 갈림길',
-  blueHead: 3, // 팀전 파랑 편 출발(rules.ts headStart, 2026-12-18 밀어주기 바꾼 뒤 봇 2만 판으로 맞춤)
   cols: 12, rows: 30, start: [1, 27],
   moves: 'RRRRRR' + RING_R + 'UUUUU' + 'LLLLLL' + RING_L + 'UUUUU' + 'RRRRRR' + RING_R + 'UUUUU' + 'LLLLLL' + 'UUU' + 'RRR',
   special: {

@@ -358,6 +358,19 @@ a.btn { color: #fff; }
 @keyframes toss { 50% { transform: translateY(-9px); } }
 @keyframes wobble { from { transform: rotate(-14deg) scale(.95); } to { transform: rotate(14deg) scale(1.05); } }
 .die.judge .die-n { border-color: #6a3fb0; color: #5a2ea0; }
+/* 팀전 선공 주사위: 붐힐 빨간 주사위 그림에 색만 돌려 파랑 면을 만든다 */
+.first-pop { transition: border-color .08s; }
+.first-pop .dice-total { font-size: 22px; }
+.first-legend { display: flex; gap: 10px; font-size: 12px; font-weight: 800; }
+.first-legend span { color: var(--c); }
+.first-sub { font-size: 13px; color: #dfe7f5; }
+.first-sub:empty { display: none; }
+.die.first.s1 img { filter: hue-rotate(218deg) saturate(1.15) drop-shadow(0 4px 3px rgba(0,0,0,.5)); }
+.die.first .die-n { border-color: #c23a3a; color: #c23a3a; }
+.die.first.s1 .die-n { border-color: #2f62c9; color: #2f62c9; }
+.die.first.plain { background: #ff5d5d; }
+.die.first.plain.s1 { background: #4f8cff; }
+.die.first.plain .die-n { color: #fff; }
 .die-slot.sm .die { width: 36px; height: 36px; }
 .die-slot.sm .die img { filter: drop-shadow(0 2px 2px rgba(0,0,0,.5)); }
 .die-slot.sm .die-n { right: -6px; bottom: -4px; min-width: 18px; height: 18px; padding: 0 3px; border-radius: 9px; border-width: 1.5px; font-size: 12px; line-height: 15px; }

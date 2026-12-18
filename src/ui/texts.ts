@@ -1,5 +1,5 @@
 /** 화면 문구(게임 방법, 칸 설명, 이모트)와 칸 모양 */
-import { BANANA_STEPS, DUEL_ROUNDS, FLAG_HEAL, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, WEATHER_BONUS } from '../shared/rules.ts';
+import { BANANA_STEPS, DUEL_ROUNDS, FLAG_HEAL, GAUGE_PER_STEP, GAUGE_TILE, JAIL_TURNS, KO_TO_WIN, MAX_PUSH, MAX_ROUNDS, PEACE_TURNS, SECOND_HEAD, WEATHER_BONUS, firstFaces } from '../shared/rules.ts';
 import { ELEMENT_NAMES, ELEMENT_RIVAL, HAND_MAX, HAND_START, POSITIONS, WEATHER_NAMES, type Element, type TileType } from '../shared/data.ts';
 import type { EmoteId } from '../shared/protocol.ts';
 
@@ -25,8 +25,8 @@ export const TILE_HELP: Record<TileType, string> = {
 
 export const HOW_TO_PLAY: string[] = [
   '2~4팀이 차례로 주사위를 굴려 길을 따라가고, 골에 가장 먼저 닿으면 승리합니다. 판은 붐힐마을·포레스트·해적선·팩토리·베거이 사막·아이스리온 랜드 여섯 곳입니다.',
-  '팀전(2:2, 3:3)은 빨강 편과 파랑 편이 번갈아 굴립니다. 우리 편 하나라도 골에 닿으면 우리 편 승리이고, 우리 편끼리는 싸우지 않으며 우리 편 물풍선 함정에도 걸리지 않습니다.',
-  '밀어주기(팀전): 움직이다 우리 편이 선 칸을 지나치면 그 편이 내 남은 칸의 반(내림)만큼 먼저 가고, 나는 남은 칸을 그대로 다 갑니다. 남은 4칸이면 우리 편 2칸·나 4칸, 3칸이면 우리 편 1칸·나 3칸, 1칸이면 밀지 않습니다. 밀린 우리 편은 주사위를 던진 것처럼 움직여서 함정에 걸리고, 멈춘 칸의 효과를 받고, 골에 닿으면 골인! 다만 갈림길은 무작위로 고르고, 지나치는 상대와는 고를 것 없이 꼭 싸웁니다. 밀린 우리 편도 지나치는 우리 편을 밀어 줍니다. 한 턴에 같은 편은 한 번만 밀리고, 갇혀 있는 우리 편은 밀 수 없습니다.',
+  `팀전(2:2, 3:3)은 빨강 편과 파랑 편이 번갈아 굴립니다. 판을 시작할 때 면마다 빨강·파랑을 칠한 선공 주사위(${firstFaces(0).join('·')} 빨강, ${firstFaces(1).join('·')} 파랑)를 던져 나온 색의 편이 먼저 굴리고, 나중에 굴리는 편은 ${SECOND_HEAD}칸 앞에서 출발합니다. 우리 편 하나라도 골에 닿으면 우리 편 승리이고, 우리 편끼리는 싸우지 않으며 우리 편 물풍선 함정에도 걸리지 않습니다.`,
+  '밀어주기(팀전): 움직이다 우리 편이 선 칸을 지나치면 그 편이 내 남은 칸의 반(내림)만큼 먼저 가고, 나는 남은 칸을 그대로 다 갑니다. 남은 4칸이면 우리 편 2칸·나 4칸, 3칸이면 우리 편 1칸·나 3칸, 1칸이면 밀지 않습니다. 밀린 우리 편은 주사위를 던진 것처럼 움직여서 함정에 걸리고, 멈춘 칸의 효과를 받고, 골에 닿으면 골인! 다만 갈림길은 무작위로 고르고, 지나치는 상대와는 고를 것 없이 꼭 싸웁니다. 밀린 우리 편은 다른 우리 편을 밀지 않습니다(밀어 주는 것은 주사위를 던진 사람만). 한 턴에 같은 편은 한 번만 밀리고, 갇혀 있는 우리 편은 밀 수 없습니다.',
   `1:1 대결은 골 없는 둥근 경기장(버블돔 스타디움)에서 둘이 맞은편부터 돕니다. 속성 깃발 칸에 멈추면 그 깃발을 차지하고 4개를 모두 차지하거나 상대를 탈락시키면 승리, ${DUEL_ROUNDS}라운드가 지나면 깃발이 많은 쪽이 이깁니다.`,
   `팀은 3명입니다. ${POSITIONS[0]} 자리는 덤빌 때 굴리는 공격 주사위 수와 공격력, ${POSITIONS[1]} 자리는 막을 때 굴리는 방어 주사위 수, ${POSITIONS[2]} 자리는 전투 합계에 더하는 작전 보너스를 맡습니다.`,
   '인연이 있는 캐릭터끼리 한 팀이면 판 내내 체력·공격력·전투 값 같은 작은 보너스가 붙습니다(캐릭터 탭 → 도감 → 인연).',
