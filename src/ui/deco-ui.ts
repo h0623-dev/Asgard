@@ -15,6 +15,7 @@ import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { decoIcon, hasArt, icon, plateName, portrait } from './pics.ts';
 import { gemIcon, priceTag } from './wallet-ui.ts';
+import { isWide, toRight } from './panes.ts';
 
 export interface DecoHost {
   readonly profile: Profile | null;
@@ -166,21 +167,25 @@ export class DecoEditor {
       });
       grid.append(b);
     }
-    // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기
+    // 한 카드에: 미리 보기(목록을 내려도 위에 붙어 있다) → 입은 것 → 고르기.
+    // 넓은 화면에서는 미리 보기 카드(왼쪽)와 고르기 카드(오른쪽) 두 장으로 나눈다
     const card = el('section', { class: 'card deco-top' },
       el('div', { class: 'row' }, el('h3', {}, '꾸미기'), el('div', { class: 'grow' }), el('div', { class: 'l-coins' }, icon('coin', '₩', 16), el('b', {}, String(p.coins))), this.gemPill(p.gems)),
       el('p', { class: 'muted' }, '머리·등·손 장식과 물풍선·주사위는 캐릭터마다 따로 사서 그 캐릭터만 써요. 이름표는 계정에 하나예요. 판·전투·광장에서 모두에게 보여요.'),
       chars,
       el('div', { class: 'deco-pin' }, stage, trybar),
-      parts, seg,
+      parts);
+    const pick = isWide() ? toRight(el('section', { class: 'card deco-pick' })) : card;
+    pick.append(seg,
       el('p', { class: 'muted deco-hint' }, isPart(kind)
         ? `${CHARACTERS[char].name}의 ${KIND_NAMES[kind]} 장식이에요. 가진 것은 누르면 입고(입은 것을 다시 누르면 벗어요), 안 가진 것은 누르면 먼저 입어 볼 수 있어요.`
         : kind === 'bomb' ? `${CHARACTERS[char].name}의 물풍선이에요. 전투에서 던지는 물풍선이 바뀌고, 대표 캐릭터(팀 첫 자리)면 판에 놓는 물풍선도 바뀌어요. 안 가진 것은 누르면 먼저 볼 수 있어요.`
           : kind === 'dice' ? `${CHARACTERS[char].name}의 주사위예요. 전투에서 굴리는 주사위가 바뀌고, 대표 캐릭터(팀 첫 자리)면 판에서 굴리는 주사위(이동·운명·탈출)도 바뀌어요. 같은 이름의 물풍선 무늬예요. 안 가진 것은 누르면 먼저 볼 수 있어요.`
             : '광장·방·판에서 이름 뒤에 깔려요. 안 가진 것은 누르면 먼저 볼 수 있어요.'),
       grid);
-    if (!online) card.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
+    if (!online) pick.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 사고 입을 수 있습니다'));
     box.append(card);
+    if (pick !== card) box.append(pick);
     return box;
   }
 

@@ -45,6 +45,7 @@ import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pi
 import { standingChar } from './canvas-art.ts';
 import { SummonStage, playSummonFx } from './summon-fx.ts';
 import { sparkIcon, sparkShopBody } from './spark-shop.ts';
+import { onWideChange, toRight, twoPane } from './panes.ts';
 import { SPARK_SHARD, SPARK_SUMMON } from '../shared/sparks.ts';
 import { leadOf } from '../shared/deco.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
@@ -227,6 +228,8 @@ export class Lobby {
       openChar: (id) => { this.selected = id; this.charView = 'chars'; this.body.scrollTop = 0; this.render(); },
     });
     ({ mode: this.mode, board: this.board } = loadPrefs());
+    // 접고 펴기·화면 돌리기로 넓은 화면 ↔ 좁은 화면이 바뀌면 두 칸 / 한 칸으로 다시 놓는다
+    onWideChange(() => this.render());
     this.head = el('header', { class: 'l-head' });
     this.body = el('main', { class: 'l-body' });
     this.nav = el('nav', { class: 'l-tabs' });
@@ -298,7 +301,7 @@ export class Lobby {
       : this.tab === 'rank' ? this.rankTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.classList.toggle('home', this.tab === 'play' && !(this.online && this.host.state.room));
     this.body.classList.toggle('summon', this.tab === 'summon');
-    this.body.replaceChildren(content);
+    this.body.replaceChildren(twoPane(content));
     this.body.scrollTop = scroll;
     for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
     if (keep?.node.isConnected) {
@@ -676,7 +679,7 @@ export class Lobby {
     } else go = el('div', { class: 'room-wait disp' }, '방장이 시작해요');
     return el('div', { class: 'tab-room' }, head,
       el('section', { class: 'card room' }, list, call),
-      el('section', { class: 'card room-chat' }, this.roomBox.el),
+      toRight(el('section', { class: 'card room-chat' }, this.roomBox.el)),
       el('div', { class: 'room-actions' }, leave, go));
   }
 
@@ -727,7 +730,7 @@ export class Lobby {
       const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
       retry.addEventListener('click', () => this.host.reconnect());
       box.append(el('section', { class: 'card' }, el('p', { class: 'notice' }, '광장은 서버에 연결되어 있을 때 열립니다.'), el('div', { class: 'row' }, retry)),
-        el('section', { class: 'card plaza-chat' }, this.plazaBox.el));
+        toRight(el('section', { class: 'card plaza-chat' }, this.plazaBox.el)));
       return box;
     }
     this.plazaBox.setEnabled(true);
@@ -748,10 +751,10 @@ export class Lobby {
         cardHead(`접속 중 ${this.onlineCount}명`, el('small', { class: 'muted' }, inRoom ? '눌러서 방으로 부르기' : '눌러서 친구 신청')),
         this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
       this.liveCard(),
-      el('section', { class: 'card plaza-chat' }, cardHead('광장 채팅', helpButton('광장 채팅', () => paras(
+      toRight(el('section', { class: 'card plaza-chat' }, cardHead('광장 채팅', helpButton('광장 채팅', () => paras(
         '판 밖에 있는 모든 사람에게 보입니다.',
         '욕설·주소·전화번호는 가려지고, 채팅은 저장되지 않습니다.',
-        '이름을 누르면 친구 신청·차단·신고를 할 수 있어요.'))), this.plazaBox.el));
+        '이름을 누르면 친구 신청·차단·신고를 할 수 있어요.'))), this.plazaBox.el)));
   }
 
   /** 광장: 지금 하는 판(랭크전·친선전). '관전'을 누르면 그 판을 본다 */
@@ -914,14 +917,14 @@ export class Lobby {
       const act = this.friendAction(f);
       list.append(this.friendRow(f, where, act ? [act] : []));
     }
-    box.append(el('section', { class: 'card' },
+    box.append(toRight(el('section', { class: 'card' },
       el('div', { class: 'row' }, el('h3', {}, `친구 ${friends.length}/${FRIEND_MAX}`), el('div', { class: 'grow' }), friends.length ? el('small', { class: 'muted' }, `접속 중 ${on}명`) : el('span')),
-      friends.length ? list : el('p', { class: 'muted' }, '아직 친구가 없어요')));
+      friends.length ? list : el('p', { class: 'muted' }, '아직 친구가 없어요'))));
 
     if (sent.length) {
       const sl = el('div', { class: 'friend-list' });
       for (const f of sent) sl.append(this.friendRow(f, '답을 기다리는 중', [['취소', '', () => this.host.send({ t: 'friendRemove', uid: f.uid })]]));
-      box.append(el('section', { class: 'card' }, el('h3', {}, `보낸 신청 ${sent.length}`), sl));
+      box.append(toRight(el('section', { class: 'card' }, el('h3', {}, `보낸 신청 ${sent.length}`), sl)));
     }
     return box;
   }
@@ -1001,7 +1004,7 @@ export class Lobby {
       tiers));
 
     // 순위표
-    const rank = el('section', { class: 'card rank-card' });
+    const rank = toRight(el('section', { class: 'card rank-card' }));
     const rk = this.ranking?.season === season ? this.ranking : null;
     if (!this.online) {
       rank.append(el('h3', {}, '랭킹'), el('p', { class: 'muted' }, '랭킹은 서버에 연결되어 있을 때 볼 수 있습니다.'));
@@ -1100,7 +1103,7 @@ export class Lobby {
       b.addEventListener('click', () => { this.selected = id; this.render(); });
       grid.append(b);
     }
-    box.append(el('section', { class: 'card' }, grid), this.charDetail(this.selected));
+    box.append(el('section', { class: 'card' }, grid), toRight(this.charDetail(this.selected)));
     return box;
   }
 
@@ -1232,8 +1235,8 @@ export class Lobby {
           el('span', {}, '물풍선이 터지면 블록에 숨은 캐릭터가 나와요'),
           el('b', {}, `가진 캐릭터 ${owned} / ${CHAR_IDS.length}`)),
         go, this.online ? el('span') : el('p', { class: 'notice' }, '서버에 연결된 뒤에 뽑을 수 있어요')),
-      p ? this.sparkShop(p) : '',
-      el('section', { class: 'card summon-rates' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
+      p ? toRight(this.sparkShop(p)) : '',
+      toRight(el('section', { class: 'card summon-rates' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table)));
   }
 
   /** 반짝 조각 상점 카드: 가진 반짝 조각, 설명, 물건 칸들 */
@@ -1328,13 +1331,13 @@ export class Lobby {
         '틀린 코드를 여러 번 넣으면 잠시 넣을 수 없어요.'))),
         giftCodeForm({ get online() { return host.state.net === 'online'; }, send: (msg) => host.send(msg) })),
       this.blockedCard(),
-      el('section', { class: 'card' }, cardHead('소리', helpButton('소리', () => paras('배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.'))), soundToggles()),
-      el('section', { class: 'card' }, cardHead('게임 안내'), guide),
-      el('section', { class: 'card legal' },
+      toRight(el('section', { class: 'card' }, cardHead('소리', helpButton('소리', () => paras('배경음과 효과음은 이 게임을 위해 새로 만든 소리입니다. 붐힐 공식 사운드가 나오면 바꿀 예정입니다.'))), soundToggles())),
+      toRight(el('section', { class: 'card' }, cardHead('게임 안내'), guide)),
+      toRight(el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
         el('p', { class: 'muted' }, '글꼴: 넥슨 배찌체, 넥슨 Lv.1 고딕 (넥슨코리아 무료 서체)'),
-        el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`)));
+        el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`))));
   }
 
   /** 정보 화면의 튜토리얼 단추(끝냈으면 '다시 하기') */

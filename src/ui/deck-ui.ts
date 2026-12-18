@@ -10,6 +10,7 @@ import type { ClientMsg } from '../shared/protocol.ts';
 import { el } from './dom.ts';
 import { showModal, toast } from './modal.ts';
 import { cardIcon } from './pics.ts';
+import { toRight } from './panes.ts';
 
 export interface DeckHost {
   readonly profile: Profile | null;
@@ -133,7 +134,7 @@ export class DeckEditor {
       list,
       el('div', { class: 'row deck-btns' }, reset, revert, save));
     if (!online) edit.append(el('p', { class: 'notice' }, '서버에 연결된 뒤에 저장할 수 있습니다'));
-    box.append(edit);
+    box.append(toRight(edit));
 
     // 판에 가져갈 덱
     if (slot !== p.deckSlot) {

@@ -64,7 +64,8 @@ p { margin: 6px 0; font-size: 14px; line-height: 1.5; }
 .grow { flex: 1; }
 .row { display: flex; align-items: center; gap: 8px; }
 
-#app { height: 100vh; height: 100dvh; max-width: 560px; margin: 0 auto; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+/* 화면 폭을 모두 쓴다(폰·태블릿·폴더블을 편 화면·가로 화면). 넓은 화면의 배치는 맨 아래 '넓은 화면' */
+#app { height: 100vh; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .screen { height: 100%; display: flex; flex-direction: column; }
 
 /* 버튼: 윤곽선 + 윗면 빛 + 아래 두께(누르면 내려간다) */
@@ -447,7 +448,7 @@ a.btn { color: #fff; }
 .summon-fx { position: fixed; inset: 0; z-index: 110; background: #130c36; touch-action: none; user-select: none; -webkit-user-select: none; animation: sfx-in .2s ease-out; }
 @keyframes sfx-in { from { opacity: 0; } }
 .summon-fx canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.summon-fx .sfx-ok { position: absolute; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); min-width: 200px; opacity: 0; pointer-events: none; transition: opacity .25s; }
+.summon-fx .sfx-ok { position: absolute; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); min-width: 200px; max-width: 420px; opacity: 0; pointer-events: none; transition: opacity .25s; }
 .summon-fx .sfx-ok.show { opacity: 1; pointer-events: auto; }
 .modal { width: min(360px, 100%); max-height: 86vh; overflow-y: auto; background: linear-gradient(var(--hl), rgba(255,255,255,0) 40px), var(--panel); border: 3px solid var(--edge); border-radius: 22px; padding: 16px; text-align: center; box-shadow: inset 0 0 0 2px var(--hl), 0 6px 0 var(--edge), 0 18px 40px rgba(0,0,0,.45); animation: popin .18s ease-out; }
 .modal-title { font-size: 22px; margin-bottom: 10px; color: #fff; text-shadow: var(--outline); }
@@ -1190,4 +1191,22 @@ a.btn { color: #fff; }
   .l-head .l-wallet { gap: 3px; }
   .l-head .l-wallet .l-coins .pic { --s: 18px; }
   .l-head .l-gems .gem-plus { width: 18px; height: 18px; font-size: 14px; }
+}
+
+/* ── 넓은 화면(폭 720px 이상: 태블릿·폴더블을 편 화면·가로 화면) ──
+   머리줄·탭 줄·홈 마당·판은 화면 끝까지, 탭 내용은 왼쪽·오른쪽 두 칸(panes.ts), 버튼은 알맞은 폭으로 가운데 */
+.panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dex .pane, .deck-view .pane { gap: 10px; }
+.deco-view .pane > .card { margin-bottom: 0; }
+@media (min-width: 720px) {
+  .l-body { padding: 14px 18px; }
+  .l-body.home { padding: 0; }
+  .l-body > div:not(.tab-home) { width: 100%; max-width: 1180px; margin: 0 auto; }
+  .l-tabs { justify-content: center; gap: 8px; }
+  .l-tab { max-width: 168px; }
+  .home-dock { align-items: center; }
+  .home-dock > * { width: 100%; max-width: 620px; }
+  /* 판 화면 위에 뜨는 창(고르기·카드 설명·연결 끊김·소식 줄)은 알맞은 폭으로 가운데 */
+  .m-prompt, .card-pop, .m-net, .m-log { max-width: 560px; margin-inline: auto; }
 }

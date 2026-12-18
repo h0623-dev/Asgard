@@ -11,6 +11,7 @@ import type { ClientMsg } from '../shared/protocol.ts';
 import { el } from './dom.ts';
 import { toast } from './modal.ts';
 import { portrait } from './pics.ts';
+import { toRight } from './panes.ts';
 import { ELEMENT_COLOR, hex } from './texts.ts';
 
 export interface DexHost {
@@ -106,8 +107,9 @@ export class DexBook {
       seg.append(b);
     }
     box.append(sum, seg);
-    if (this.page === 'bonds') for (const b of BOND_IDS) box.append(this.bondCard(b));
-    else box.append(this.charGrid(), this.charCard(this.sel));
+    // 넓은 화면이면 인연 카드는 번갈아 오른쪽 칸에, 캐릭터는 목록 왼쪽 · 자세히 오른쪽
+    if (this.page === 'bonds') BOND_IDS.forEach((b, i) => box.append(i % 2 ? toRight(this.bondCard(b)) : this.bondCard(b)));
+    else box.append(this.charGrid(), toRight(this.charCard(this.sel)));
     return box;
   }
 
