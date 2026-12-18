@@ -389,15 +389,15 @@ export class GameServer {
         if (!Array.isArray(msg.team) || !msg.team.every(isCharId)) return;
         this.applyProfile(s, setTeam(s.profile, msg.team));
         return;
-      case 'levelUp': {
+      case 'levelUp':
         if (!isCharId(msg.id)) return;
-        const r = levelUp(s.profile, msg.id);
-        this.applyProfile(s, r.ok ? { ...r, profile: track(r.profile, 'level', 1, Date.now()) } : r);
+        this.applyProfile(s, levelUp(s.profile, msg.id));
+        return;
+      case 'summon': {
+        const r = summon(s.profile, randomInt(0, 1_000_000) / 1_000_000);
+        this.applyProfile(s, r.ok ? { ...r, profile: track(r.profile, 'summon', 1, Date.now()) } : r);
         return;
       }
-      case 'summon':
-        this.applyProfile(s, summon(s.profile, randomInt(0, 1_000_000) / 1_000_000));
-        return;
       case 'setDeck': this.applyProfile(s, setDeck(s.profile, msg.slot, msg.cards, msg.name)); return;
       case 'useDeck': this.applyProfile(s, useDeck(s.profile, msg.slot)); return;
       case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char, msg.pay ?? 'coins')); return;

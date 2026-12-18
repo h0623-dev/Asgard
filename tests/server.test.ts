@@ -96,8 +96,7 @@ describe('game server', () => {
     a.send({ t: 'rename', name: '배찌짱' });
     expect((await a.wait('profile')).profile.name).toBe('배찌짱');
     a.send({ t: 'levelUp', id: 'dao' });
-    const lv = await a.wait('profile');
-    expect(lv.profile.chars.dao).toBe(2);
+    expect((await a.wait('error')).message).toBe('조각이 부족합니다'); // 레벨업은 조각으로
     a.send({ t: 'summon' });
     const s = await a.wait('profile', (m) => !!m.summoned);
     expect(s.summoned!.id).toBeTruthy();

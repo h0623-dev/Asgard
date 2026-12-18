@@ -9,7 +9,7 @@ import {
   addMail, attend, claimMail, claimMission, claimableMissions, dailyUpdate, dayEnd, dayOf, giveEvents, mailCount, missionText,
   pickMissions, pruneMail, rollDaily, track, trackMatch, type Mission,
 } from '../src/shared/daily.ts';
-import { levelCost, newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
+import { SUMMON_COST, newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
 import { Client as WsClient } from './helpers/ws-client.ts';
 
 /** 2026-12-16 0시(대한민국 시간) */
@@ -75,7 +75,7 @@ describe('daily missions', () => {
   });
 
   it('pays a finished mission once, and the bonus after all of them', () => {
-    let p: Profile = { ...fresh(), coins: 0, daily: { day: '2026-12-16', missions: [m('play', 3), m('chat', 1), m('level', 0)], bonus: false } };
+    let p: Profile = { ...fresh(), coins: 0, daily: { day: '2026-12-16', missions: [m('play', 3), m('chat', 1), m('summon', 0)], bonus: false } };
     expect(claimableMissions(p, D16)).toBe(2);
     const r = claimMission(p, 0, D16);
     if (!r.ok) throw new Error(r.error);
@@ -87,11 +87,11 @@ describe('daily missions', () => {
     expect(claimMission(p, 7, D16)).toEqual({ ok: false, error: '없는 미션입니다' });
     expect(claimMission(p, 'bonus', D16).ok).toBe(false);
     p = (claimMission(p, 1, D16) as { profile: Profile }).profile;
-    p = (claimMission(track(p, 'level', 1, D16), 2, D16) as { profile: Profile }).profile;
+    p = (claimMission(track(p, 'summon', 1, D16), 2, D16) as { profile: Profile }).profile;
     expect(claimableMissions(p, D16)).toBe(1);
     const b = claimMission(p, 'bonus', D16);
     if (!b.ok) throw new Error(b.error);
-    expect(b.profile.coins).toBe(MISSIONS.play.reward + MISSIONS.chat.reward + MISSIONS.level.reward + DAILY_BONUS);
+    expect(b.profile.coins).toBe(MISSIONS.play.reward + MISSIONS.chat.reward + MISSIONS.summon.reward + DAILY_BONUS);
     expect(claimMission(b.profile, 'bonus', D16)).toEqual({ ok: false, error: '이미 받은 보너스예요' });
     expect(claimableMissions(b.profile, D16)).toBe(0);
     // 지난날 미션은 받을 수 없다
@@ -243,10 +243,10 @@ describe('daily server', () => {
     b.close();
   });
 
-  it('plaza chat and level-ups move their missions, and rewards and the bonus are paid', async () => {
+  it('plaza chat and summons move their missions, and rewards and the bonus are paid', async () => {
     const [token, p] = store.create(Date.now());
     const day = dayOf(Date.now());
-    store.save({ ...p, coins: 500, daily: { day, missions: [m('play', 3), m('chat', 0), m('level', 0)], bonus: false } });
+    store.save({ ...p, coins: 500, daily: { day, missions: [m('play', 3), m('chat', 0), m('summon', 0)], bonus: false } });
     const a = new Client();
     const w = await a.hello(token);
     await a.wait('attend');
@@ -258,14 +258,14 @@ describe('daily server', () => {
     expect(c.note).toBeUndefined();
     a.send({ t: 'missionClaim', idx: 1 });
     await a.wait('profile', (x) => x.profile.daily.missions[1].claimed);
-    a.send({ t: 'levelUp', id: 'dao' });
-    const lv = await a.wait('profile', (x) => x.profile.daily.missions[2].progress === 1);
-    expect(lv.profile.chars.dao).toBe(2);
+    a.send({ t: 'summon' });
+    const sm = await a.wait('profile', (x) => x.profile.daily.missions[2].progress === 1);
+    expect(sm.summoned).toBeTruthy();
     a.send({ t: 'missionClaim', idx: 2 });
     await a.wait('profile', (x) => x.profile.daily.missions[2].claimed);
     a.send({ t: 'missionClaim', idx: 'bonus' });
     const bonus = await a.wait('profile', (x) => x.profile.daily.bonus);
-    expect(bonus.profile.coins).toBe(w.profile.coins + MISSIONS.play.reward + MISSIONS.chat.reward - levelCost(1) + MISSIONS.level.reward + DAILY_BONUS);
+    expect(bonus.profile.coins).toBe(w.profile.coins + MISSIONS.play.reward + MISSIONS.chat.reward - SUMMON_COST + MISSIONS.summon.reward + DAILY_BONUS);
     a.send({ t: 'missionClaim', idx: 'bonus' });
     expect((await a.wait('error')).message).toBe('이미 받은 보너스예요');
     a.close();

@@ -211,6 +211,16 @@ a.btn { color: #fff; }
 .char-cell.locked { opacity: .45; }
 .char-cell.inteam { background: #1c2d4f; }
 .char-cell.sel { border-color: var(--accent); }
+.char-cell { position: relative; }
+/* 조각이 모여 레벨업할 수 있는 캐릭터 */
+.up-badge { position: absolute; top: -4px; right: -3px; padding: 0 5px; border-radius: 8px; background: var(--ok); color: #073b17; font-size: 12px; font-style: normal; font-weight: 900; line-height: 17px; box-shadow: 0 2px 0 rgba(0,0,0,.25); }
+/* 조각 막대(가진 조각 / 다음 레벨) */
+.shard-bar { position: relative; height: 24px; border-radius: 12px; background: rgba(0,0,0,.28); border: 2px solid var(--edge); overflow: hidden; margin-top: 4px; align-self: stretch; }
+.shard-bar > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #8f7bff, #c79bff); border-radius: 10px; }
+.shard-bar.full > i { background: linear-gradient(90deg, #3fcf6a, #9cf06a); }
+.shard-bar > span { position: relative; display: block; text-align: center; font-size: 14px; line-height: 20px; font-weight: 900; color: #fff; text-shadow: 0 1px 0 var(--ink), 0 -1px 0 var(--ink), 1px 0 0 var(--ink), -1px 0 0 var(--ink); }
+.muted.small { font-size: 12px; margin: 4px 0 0; }
+.ok-text { color: var(--ok); font-weight: 900; }
 .cd-title { display: flex; flex-direction: column; gap: 3px; }
 .cd-title b { font-size: 18px; }
 .cd-title small { color: var(--muted); }

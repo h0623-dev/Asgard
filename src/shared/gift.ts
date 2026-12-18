@@ -6,12 +6,12 @@
  * - 묶음(grp): 한 계정은 한 묶음에서 하나만 받는다.
  *   · 같이 쓰는 코드: 코드 하나를 여러 사람이 쓴다(묶음 = 코드). 쓸 수 있는 사람 수(maxUses)를 정할 수 있다(0 이면 제한 없음).
  *   · 한 번만 쓰는 코드: 같은 묶음에 코드를 여러 개 만들고, 코드마다 한 사람만 쓴다(maxUses 1).
- * - 이미 가진 캐릭터·꾸미기는 코인으로 바꿔 준다(뽑기에서 겹친 캐릭터와 같은 DUPLICATE_REFUND).
+ * - 이미 가진 캐릭터는 뽑기처럼 그 캐릭터 조각으로(DUPLICATE_SHARDS), 이미 가진 꾸미기는 DUPLICATE_REFUND 코인으로 바꿔 준다.
  * - 장식·물풍선·주사위는 캐릭터마다 따로 가지므로 대표 캐릭터(팀 첫 자리)가 받는다(사용자 2026-12-18). 이름표는 계정에.
  */
 import { CHARACTERS, CHAR_IDS, type CharId } from './data.ts';
 import { DECOS, isCharKind, leadOf, type DecoId } from './deco.ts';
-import { DUPLICATE_REFUND, type Profile } from './progression.ts';
+import { DUPLICATE_REFUND, addDuplicate, type Profile } from './progression.ts';
 
 /** 만드는 코드에 쓰는 글자(헷갈리는 0·O·1·I·L 은 뺌) */
 export const GIFT_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -75,15 +75,16 @@ export function giftText(r: GiftReward): string {
   return bits.join(', ');
 }
 
-/** 보상 주기: 이미 가진 캐릭터·꾸미기는 DUPLICATE_REFUND 코인으로. got 은 받은 것을 한 줄씩 */
+/** 보상 주기: 이미 가진 캐릭터는 조각으로, 꾸미기는 DUPLICATE_REFUND 코인으로. got 은 받은 것을 한 줄씩 */
 export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: string[] } {
   let coins = r.coins;
   const got: string[] = [];
   if (r.coins) got.push(`${r.coins}코인`);
   if (r.gems) got.push(`다이아 ${r.gems}개`);
   const chars = { ...p.chars };
+  let shards = p.shards;
   for (const c of r.chars) {
-    if (chars[c]) { coins += DUPLICATE_REFUND; got.push(`${CHARACTERS[c].name}(이미 있어서 ${DUPLICATE_REFUND}코인)`); }
+    if (chars[c]) { const d = addDuplicate({ shards }, c); shards = d.shards; got.push(`${CHARACTERS[c].name}(이미 있어서 조각 ${d.got}개)`); }
     else { chars[c] = 1; got.push(`캐릭터 ${CHARACTERS[c].name}`); }
   }
   const decos = [...p.decos];
@@ -104,5 +105,5 @@ export function giveGift(p: Profile, r: GiftReward): { profile: Profile; got: st
     if (list.includes(d)) { coins += DUPLICATE_REFUND; got.push(`${name}(${who}에게 이미 있어서 ${DUPLICATE_REFUND}코인)`); }
     else { charDecos[lead] = [...list, d]; got.push(`${name}(${who}에게)`); }
   }
-  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, decos, charDecos }, got };
+  return { profile: { ...p, coins: p.coins + coins, gems: p.gems + (r.gems ?? 0), chars, shards, decos, charDecos }, got };
 }

@@ -9,7 +9,7 @@ import { SqliteStore } from '../server/sqlite.ts';
 import {
   GIFT_CODE_CHARS, GIFT_CODE_LEN, GIFT_TRY_MAX, cleanGiftReward, formatGiftCode, giftText, giveGift, normalizeGiftCode,
 } from '../src/shared/gift.ts';
-import { DUPLICATE_REFUND, newProfile } from '../src/shared/progression.ts';
+import { DUPLICATE_REFUND, DUPLICATE_SHARDS, newProfile } from '../src/shared/progression.ts';
 import { Client as WsClient } from './helpers/ws-client.ts';
 
 describe('gift code rules', () => {
@@ -40,7 +40,7 @@ describe('gift code rules', () => {
     expect(giftText({ coins: 300, chars: ['uni'], decos: ['crown'] })).toBe('300코인, 우니, 왕관');
   });
 
-  it('gives coins, new characters and decos; things you have become coins', () => {
+  it('gives coins, new characters and decos; characters you have become shards, decos coins', () => {
     const p = { ...newProfile('x', '손님', 1), coins: 100 };
     const { profile, got } = giveGift(p, { coins: 300, chars: ['uni', 'dao'], decos: ['crown'] });
     expect(profile.chars.uni).toBe(1);
@@ -48,8 +48,9 @@ describe('gift code rules', () => {
     // 장식·물풍선·주사위는 대표 캐릭터(팀 첫 자리 디지니)가, 이름표는 계정이 받는다
     expect(profile.charDecos).toEqual({ dizni: ['crown'] });
     expect(profile.decos).toEqual([]);
-    expect(profile.coins).toBe(100 + 300 + DUPLICATE_REFUND);
-    expect(got).toEqual(['300코인', '캐릭터 우니', `다오(이미 있어서 ${DUPLICATE_REFUND}코인)`, '왕관(디지니에게)']);
+    expect(profile.coins).toBe(100 + 300);
+    expect(profile.shards).toEqual({ dao: DUPLICATE_SHARDS.common }); // 이미 있던 캐릭터는 뽑기처럼 조각으로
+    expect(got).toEqual(['300코인', '캐릭터 우니', `다오(이미 있어서 조각 ${DUPLICATE_SHARDS.common}개)`, '왕관(디지니에게)']);
     const again = giveGift(profile, { coins: 0, chars: [], decos: ['crown', 'plate_gold'] });
     expect(again.profile.coins).toBe(profile.coins + DUPLICATE_REFUND);
     expect(again.got).toEqual([`왕관(디지니에게 이미 있어서 ${DUPLICATE_REFUND}코인)`, '황금 반짝이']);

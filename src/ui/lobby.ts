@@ -14,8 +14,8 @@ import {
   charStats, isBoardId, isModeId, levelGain, type CharId, type ModeId, type TileType,
 } from '../shared/data.ts';
 import {
-  DUPLICATE_REFUND, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, RECENT_MAX, SUMMON_COST, TEAM_COINS, WIN_COINS, levelCost, rollSeason, summonRates, validName,
-  type MatchRecord, type Profile,
+  DUPLICATE_SHARDS, KO_COINS, PLACE_COINS, RARITY_NAMES, RARITY_RATES, RECENT_MAX, SUMMON_COST, TEAM_COINS, WIN_COINS, levelShards, shardsToMax, rollSeason, summonRates, validName,
+  type MatchRecord, type Profile, type Summoned,
 } from '../shared/progression.ts';
 import { KIND_NAMES, RANK_PLACE, RANK_START, RANK_TEAM, TIERS, seasonEnd, seasonName, seasonOf, tierOf } from '../shared/ranking.ts';
 import { TUTORIAL_COINS } from '../shared/tutorial.ts';
@@ -128,6 +128,14 @@ const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queu
 type Person = { uid: string; name: string } & Partial<OnlineUser>;
 const TILE_ORDER: TileType[] = ['item', 'bless', 'curse', 'boost', 'jail', 'warp', 'fate', 'gauge', 'lucky', 'unlucky', 'weather', 'arena', 'joker', 'goal', 'flag'];
 const pct = (r: number) => `${(r * 100).toFixed(r * 100 < 10 ? 1 : 0)}%`;
+
+/** 조각 막대: 가진 조각 / 다음 레벨에 드는 조각 */
+function shardBar(have: number, cost: number): HTMLElement {
+  const full = have >= cost;
+  return el('div', { class: `shard-bar${full ? ' full' : ''}` },
+    el('i', { style: `width:${Math.min(100, Math.round((have / Math.max(1, cost)) * 100))}%` }),
+    el('span', {}, `조각 ${have} / ${cost}`));
+}
 const two = (n: number) => String(n).padStart(2, '0');
 /** 12/16 21:05 */
 const when = (at: number) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -1075,8 +1083,12 @@ export class Lobby {
     const grid = el('div', { class: 'char-grid' });
     for (const id of CHAR_IDS) {
       const lv = p?.chars[id];
+      // 조각이 모여 레벨업할 수 있으면 UP 표시
+      const canUp = !!lv && lv < MAX_LEVEL && (p?.shards[id] ?? 0) >= levelShards(lv);
+      const up = el('i', { class: 'up-badge' }, 'UP');
+      up.hidden = !canUp;
       const b = el('button', { type: 'button', class: `char-cell${lv ? '' : ' locked'}${this.selected === id ? ' sel' : ''}${p?.team.includes(id) ? ' inteam' : ''}` },
-        portrait(id, 44), el('span', {}, CHARACTERS[id].name), el('small', {}, lv ? `Lv.${lv}` : '미보유'));
+        portrait(id, 44), el('span', {}, CHARACTERS[id].name), el('small', {}, lv ? `Lv.${lv}` : '미보유'), up);
       b.addEventListener('click', () => { this.selected = id; this.render(); });
       grid.append(b);
     }
@@ -1127,19 +1139,28 @@ export class Lobby {
     const dress = el('button', { type: 'button', class: 'btn small' }, '꾸미기');
     dress.addEventListener('click', () => { this.decos.open(id); this.charView = 'deco'; this.body.scrollTop = 0; this.render(); });
     box.append(el('div', { class: 'row' }, el('h4', { class: 'grow' }, '팀 자리'), dress), slotRow);
-    // 레벨업
+    // 레벨업: 그 캐릭터 조각으로(겹친 캐릭터가 나오면 생긴다)
+    const have = p.shards[id] ?? 0;
+    box.append(el('div', { class: 'row' }, el('h4', { class: 'grow' }, `${def.name} 조각`),
+      helpButton('캐릭터 조각', () => paras(
+        `뽑기나 선물에서 이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개).`,
+        `조각을 모아 그 캐릭터의 레벨을 올립니다. Lv.1 에서 최고 레벨(Lv.${MAX_LEVEL})까지 조각 ${shardsToMax(1)}개가 듭니다.`,
+        '최고 레벨이 된 뒤에 받은 조각도 버리지 않고 보관해 둡니다.'))));
     if (lv < MAX_LEVEL) {
-      const cost = levelCost(lv);
+      const cost = levelShards(lv);
       const next = lv + 1;
-      const gain = levelGain(next);
-      const up = el('button', { type: 'button', class: 'btn primary' }, `레벨업 Lv.${next}`, el('small', {}, `${cost} 코인 · ${gain}`));
-      if (p.coins < cost) up.disabled = true;
+      box.append(shardBar(have, cost));
+      const up = el('button', { type: 'button', class: 'btn primary' }, `레벨업 Lv.${next}`, el('small', {}, `조각 ${cost}개 · ${levelGain(next)}`));
+      if (have < cost) up.disabled = true;
       up.addEventListener('click', () => {
         if (!this.online) { toast('서버에 연결된 뒤에 할 수 있습니다'); return; }
         this.host.send({ t: 'levelUp', id });
       });
       box.append(up);
-    } else box.append(el('p', { class: 'notice' }, '최고 레벨입니다'));
+      if (have < cost) box.append(el('p', { class: 'muted small' }, `뽑기에서 ${def.name}이(가) 또 나오면 조각 ${DUPLICATE_SHARDS[def.rarity]}개를 받아요`));
+    } else {
+      box.append(el('p', { class: 'notice' }, have ? `최고 레벨입니다 · 보관 중인 조각 ${have}개` : '최고 레벨입니다'));
+    }
     return box;
   }
 
@@ -1169,20 +1190,30 @@ export class Lobby {
       el('section', { class: 'card summon-card' },
         cardHead('캐릭터 뽑기', helpButton('캐릭터 뽑기', () => paras(
           `한 번에 ${SUMMON_COST} 코인으로 캐릭터 하나를 뽑습니다.`,
-          `이미 가진 캐릭터가 나오면 ${DUPLICATE_REFUND} 코인을 돌려받습니다.`,
+          `이미 가진 캐릭터가 나오면 그 캐릭터 조각을 받습니다(일반 ${DUPLICATE_SHARDS.common}개 · 희귀 ${DUPLICATE_SHARDS.rare}개 · 전설 ${DUPLICATE_SHARDS.legend}개). 조각으로 레벨을 올려요.`,
           '코인은 판을 마치면 얻습니다(유료 판매 없음). 아래에 캐릭터마다 나올 확률이 있어요.'))),
         hero ? el('img', { class: 'summon-hero', src: hero, alt: '' }) : '',
         go, this.online ? el('span') : el('p', { class: 'notice' }, '서버에 연결된 뒤에 뽑을 수 있어요')),
       el('section', { class: 'card' }, cardHead('확률 정보', el('small', { class: 'muted' }, '1회 뽑기')), table));
   }
 
-  showSummon(r: { id: CharId; duplicate: boolean }): void {
+  showSummon(r: Summoned): void {
     this.selected = r.id;
     const def = CHARACTERS[r.id];
     const body = el('div', { class: 'summon-result' }, portrait(r.id, 96),
-      el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]),
-      el('p', {}, r.duplicate ? `이미 있는 캐릭터라 ${DUPLICATE_REFUND} 코인을 돌려받았습니다` : '새 캐릭터를 얻었습니다! 도감에서 처음 만난 선물을 받을 수 있어요.'));
-    showModal(r.duplicate ? '중복' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
+      el('b', {}, def.name), el('span', { class: `rarity r-${def.rarity}` }, RARITY_NAMES[def.rarity]));
+    if (!r.duplicate) body.append(el('p', {}, '새 캐릭터를 얻었습니다! 도감에서 처음 만난 선물을 받을 수 있어요.'));
+    else {
+      const lv = this.p?.chars[r.id] ?? 1;
+      const have = this.p?.shards[r.id] ?? 0;
+      body.append(el('p', {}, `이미 있는 캐릭터라 조각 ${r.shards ?? DUPLICATE_SHARDS[def.rarity]}개를 받았습니다`));
+      if (lv < MAX_LEVEL) {
+        const cost = levelShards(lv);
+        body.append(shardBar(have, cost));
+        if (have >= cost) body.append(el('p', { class: 'ok-text' }, '레벨을 올릴 수 있어요! 캐릭터 화면에서 올려 보세요.'));
+      } else body.append(el('p', { class: 'muted' }, `최고 레벨이라 조각을 보관해 둡니다(${have}개)`));
+    }
+    showModal(r.duplicate ? '조각 획득!' : '획득!', body, [{ label: '확인', primary: true, back: true }]);
     this.render();
   }
 

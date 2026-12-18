@@ -8,7 +8,7 @@
 import type { MatchKind, Profile, ProfileResult } from './progression.ts';
 import { KST } from './ranking.ts';
 
-export type MissionId = 'play' | 'rank' | 'friendly' | 'battle' | 'ko' | 'first' | 'chat' | 'level';
+export type MissionId = 'play' | 'rank' | 'friendly' | 'battle' | 'ko' | 'first' | 'chat' | 'summon';
 export interface MissionDef { text: string; target: number; reward: number }
 /** text 의 {n} 은 목표 수 */
 export const MISSIONS: Record<MissionId, MissionDef> = {
@@ -19,7 +19,8 @@ export const MISSIONS: Record<MissionId, MissionDef> = {
   ko: { text: '상대를 {n}번 탈락시키기', target: 1, reward: 80 },
   first: { text: '1등(팀전은 승리) {n}번 하기', target: 1, reward: 100 },
   chat: { text: '광장에서 {n}번 이야기하기', target: 1, reward: 30 },
-  level: { text: '캐릭터 레벨 {n}번 올리기', target: 1, reward: 50 },
+  // 레벨업이 조각으로 바뀌어(조각이 없으면 깰 수 없다) '레벨 올리기' 대신 뽑기(사용자 2026-12-18)
+  summon: { text: '캐릭터 뽑기 {n}번 하기', target: 1, reward: 50 },
 };
 export const MISSION_IDS = Object.keys(MISSIONS) as MissionId[];
 /** 하루 미션 수 */

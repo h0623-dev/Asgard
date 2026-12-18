@@ -1,5 +1,6 @@
 /**
  * 판 밖 성장: 캐릭터 모으기(뽑기)·레벨업·판 보상. 서버가 이 규칙으로 프로필을 바꾼다(클라이언트는 요청만).
+ * 레벨업은 그 캐릭터의 조각으로 한다(사용자 2026-12-18). 조각은 뽑기·선물에서 이미 가진 캐릭터가 겹쳐 나오면 생긴다.
  * 결제는 아직 없다. 넣게 되면 Google Play 결제만 쓴다(Lab Track 규정, 인게임 광고 금지).
  */
 import { BOARD_IDS, CHARACTERS, CHAR_IDS, MAX_LEVEL, MODE_IDS, type BoardId, type CharId, type ModeId, type Rarity } from './data.ts';
@@ -29,6 +30,8 @@ export interface Profile extends DecoState {
   gems: number;
   /** 가진 캐릭터와 레벨 */
   chars: Partial<Record<CharId, number>>;
+  /** 캐릭터 조각(겹친 캐릭터에서 생긴다, 레벨업에 쓴다). 최고 레벨이 된 뒤에 생긴 조각도 쌓아 둔다 */
+  shards: Partial<Record<CharId, number>>;
   /** 출전 팀 3명: [공격, 수비, 작전] 자리 */
   team: CharId[];
   stats: { games: number; firsts: number; modes: Partial<Record<ModeId, ModeStats>> };
@@ -65,7 +68,12 @@ export const SEASONS_MAX = 12;
 export const STARTER_TEAM: CharId[] = ['dizni', 'dao', 'bazzi'];
 export const STARTING_COINS = 300;
 export const SUMMON_COST = 200;
+/** 선물로 받은 꾸미기가 이미 있을 때 대신 주는 코인(src/shared/gift.ts) */
 export const DUPLICATE_REFUND = 100;
+/** 이미 가진 캐릭터가 겹쳐 나오면 주는 그 캐릭터 조각(드물수록 많이: 만렙까지 일반 8번 · 희귀 4번 · 전설 2번) */
+export const DUPLICATE_SHARDS: Record<Rarity, number> = { common: 5, rare: 10, legend: 20 };
+/** 레벨업에 드는 그 캐릭터 조각: [i] 는 Lv.(i+1) → Lv.(i+2). 최고 레벨까지 모두 40개 */
+export const LEVEL_SHARDS = [1, 2, 3, 3, 4, 5, 6, 7, 9];
 export const RARITY_RATES: Record<Rarity, number> = { common: 0.6, rare: 0.32, legend: 0.08 };
 export const RARITY_NAMES: Record<Rarity, string> = { common: '일반', rare: '희귀', legend: '전설' };
 /** 개인전 순위별 코인(1~4등) */
@@ -80,7 +88,7 @@ export const KO_COINS = 10;
 export function newProfile(id: string, name: string, now: number): Profile {
   return {
     id, name, coins: STARTING_COINS, gems: 0,
-    chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])),
+    chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])), shards: {},
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
     ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, tutorial: false, mutedUntil: 0, dex: [], ...emptyDecoState(),
@@ -100,6 +108,11 @@ export function repairProfile(p: Profile): Profile {
     if (typeof lv === 'number' && lv >= 1) chars[id] = Math.min(MAX_LEVEL, Math.floor(lv));
   }
   for (const id of STARTER_TEAM) chars[id] ??= 1;
+  const shards: Partial<Record<CharId, number>> = {};
+  for (const id of CHAR_IDS) {
+    const n = num(p.shards?.[id]);
+    if (n > 0) shards[id] = n;
+  }
   let team = (p.team ?? []).filter((id, i, a) => chars[id] && a.indexOf(id) === i);
   for (const id of STARTER_TEAM) if (team.length < 3 && !team.includes(id)) team.push(id);
   team = team.slice(0, 3);
@@ -120,7 +133,7 @@ export function repairProfile(p: Profile): Profile {
   const seasons = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && typeof x.season === 'string').slice(0, SEASONS_MAX)
     .map((x): SeasonRecord => ({ season: x.season, points: num(x.points), tier: tierOf(num(x.points)).id, games: num(x.games), wins: num(x.wins), reward: num(x.reward) }));
   return {
-    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, team,
+    id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, shards, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
     rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, mutedUntil: Math.max(0, num(p.mutedUntil)), dex: repairDex(p.dex), ...repairDecoState({ ...p, chars }),
   };
@@ -161,11 +174,25 @@ export function validName(name: string): boolean {
   return /^[가-힣A-Za-z0-9_]{2,10}$/.test(name);
 }
 
-export function levelCost(level: number): number {
-  return Math.round(80 * Math.pow(1.5, level - 1));
+/** level 에서 다음 레벨로 올리는 데 드는 조각(최고 레벨이면 0) */
+export function levelShards(level: number): number {
+  return LEVEL_SHARDS[level - 1] ?? 0;
 }
 
-export type ProfileResult = { ok: true; profile: Profile; note?: string; summoned?: { id: CharId; duplicate: boolean } } | { ok: false; error: string };
+/** 지금 레벨에서 최고 레벨까지 더 드는 조각 */
+export function shardsToMax(level: number): number {
+  return LEVEL_SHARDS.slice(Math.max(0, level - 1)).reduce((a, b) => a + b, 0);
+}
+
+/** 겹친 캐릭터 하나를 조각으로 바꿔 넣는다. 받은 조각 수도 돌려준다 */
+export function addDuplicate(p: Pick<Profile, 'shards'>, id: CharId): { shards: Partial<Record<CharId, number>>; got: number } {
+  const got = DUPLICATE_SHARDS[CHARACTERS[id].rarity];
+  return { shards: { ...p.shards, [id]: (p.shards[id] ?? 0) + got }, got };
+}
+
+/** 뽑기 결과: duplicate 면 shards 만큼 그 캐릭터 조각을 받았다 */
+export interface Summoned { id: CharId; duplicate: boolean; shards?: number }
+export type ProfileResult = { ok: true; profile: Profile; note?: string; summoned?: Summoned } | { ok: false; error: string };
 
 export function setTeam(p: Profile, team: CharId[]): ProfileResult {
   if (team.length !== 3 || new Set(team).size !== 3) return { ok: false, error: '서로 다른 캐릭터 3명을 골라 주세요' };
@@ -177,9 +204,12 @@ export function levelUp(p: Profile, id: CharId): ProfileResult {
   const lv = p.chars[id];
   if (!lv) return { ok: false, error: '가지고 있지 않은 캐릭터입니다' };
   if (lv >= MAX_LEVEL) return { ok: false, error: '최고 레벨입니다' };
-  const cost = levelCost(lv);
-  if (p.coins < cost) return { ok: false, error: '코인이 부족합니다' };
-  return { ok: true, profile: { ...p, coins: p.coins - cost, chars: { ...p.chars, [id]: lv + 1 } } };
+  const cost = levelShards(lv);
+  const have = p.shards[id] ?? 0;
+  if (have < cost) return { ok: false, error: '조각이 부족합니다' };
+  const shards = { ...p.shards, [id]: have - cost };
+  if (!shards[id]) delete shards[id];
+  return { ok: true, profile: { ...p, shards, chars: { ...p.chars, [id]: lv + 1 } } };
 }
 
 /** 캐릭터별 뽑기 확률(공개용) */
@@ -197,10 +227,10 @@ export function summon(p: Profile, rand: number): ProfileResult {
   let r = rand;
   let id: CharId = CHAR_IDS[0];
   for (const x of summonRates()) { r -= x.rate; id = x.id; if (r < 0) break; }
-  const duplicate = !!p.chars[id];
-  const coins = p.coins - SUMMON_COST + (duplicate ? DUPLICATE_REFUND : 0);
-  const chars = duplicate ? p.chars : { ...p.chars, [id]: 1 };
-  return { ok: true, profile: { ...p, coins, chars }, summoned: { id, duplicate } };
+  const coins = p.coins - SUMMON_COST;
+  if (!p.chars[id]) return { ok: true, profile: { ...p, coins, chars: { ...p.chars, [id]: 1 } }, summoned: { id, duplicate: false } };
+  const { shards, got } = addDuplicate(p, id);
+  return { ok: true, profile: { ...p, coins, shards }, summoned: { id, duplicate: true, shards: got } };
 }
 
 /**

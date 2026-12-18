@@ -5,7 +5,7 @@
 import type { BoardId, CharId, DeckCards, ModeId } from './data.ts';
 import type { CharWear, DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
-import type { MatchKind, Profile, SeasonRecord } from './progression.ts';
+import type { MatchKind, Profile, SeasonRecord, Summoned } from './progression.ts';
 import type { ReportReason } from './report.ts';
 import type { PayWith } from './wallet.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
@@ -167,7 +167,7 @@ export type ServerMsg =
    * failed: 확인하지 못함(auto 로그인이면 앱은 조용히 넘긴다)
    */
   | { t: 'google'; state: 'linked' } | { t: 'google'; state: 'other'; other: RecordSummary } | { t: 'google'; state: 'failed'; message: string }
-  | { t: 'profile'; profile: Profile; note?: string; summoned?: { id: CharId; duplicate: boolean } }
+  | { t: 'profile'; profile: Profile; note?: string; summoned?: Summoned }
   | { t: 'error'; message: string }
   | { t: 'queue'; mode: ModeId; waiting: number; need: number; seconds: number }
   | { t: 'room'; code: string; host: boolean; mode: ModeId; board: BoardPick; members: RoomMember[]; me: number }

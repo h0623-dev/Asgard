@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CHAR_IDS } from '../src/shared/data.ts';
 import {
-  DUPLICATE_REFUND, PLACE_COINS, SUMMON_COST, STARTING_COINS, applyMatch, levelCost, levelUp, matchCoins,
-  newProfile, repairProfile, setTeam, summon, summonRates, teamOf, validName,
+  DUPLICATE_SHARDS, LEVEL_SHARDS, PLACE_COINS, SUMMON_COST, STARTING_COINS, applyMatch, levelShards, levelUp, matchCoins,
+  newProfile, shardsToMax, repairProfile, setTeam, summon, summonRates, teamOf, validName, type Profile,
 } from '../src/shared/progression.ts';
 import { createRng } from '../src/shared/rng.ts';
 
@@ -20,7 +20,7 @@ describe('progression', () => {
     expect(rates.reduce((a, r) => a + r.rate, 0)).toBeCloseTo(1, 10);
   });
 
-  it('summons follow the published rates and refund duplicates', () => {
+  it('summons follow the published rates and turn duplicates into shards', () => {
     const rnd = createRng(5);
     const counts: Record<string, number> = {};
     const N = 40000;
@@ -31,23 +31,51 @@ describe('progression', () => {
     }
     for (const { id, rate } of summonRates()) expect(Math.abs(counts[id] / N - rate)).toBeLessThan(0.01);
     const owned = summon({ ...newProfile('a', 'x1', 0), coins: SUMMON_COST }, 0);
-    expect(owned.ok && owned.summoned).toEqual({ id: 'dao', duplicate: true });
-    expect(owned.ok && owned.profile.coins).toBe(DUPLICATE_REFUND);
+    expect(owned.ok && owned.summoned).toEqual({ id: 'dao', duplicate: true, shards: DUPLICATE_SHARDS.common });
+    expect(owned.ok && owned.profile.coins).toBe(0); // 코인은 돌려주지 않는다
+    expect(owned.ok && owned.profile.shards).toEqual({ dao: DUPLICATE_SHARDS.common });
+    expect(owned.ok && owned.profile.chars.dao).toBe(1); // 레벨은 그대로(조각으로 올린다)
+    // 새 캐릭터는 조각 없이 Lv.1 로
+    const fresh = summon({ ...newProfile('a', 'x1', 0), coins: SUMMON_COST }, 0.999999);
+    expect(fresh.ok && fresh.summoned).toEqual({ id: 'lodumani', duplicate: false });
+    expect(fresh.ok && fresh.profile.chars.lodumani).toBe(1);
+    expect(fresh.ok && fresh.profile.shards).toEqual({});
     expect(summon({ ...newProfile('a', 'x1', 0), coins: 10 }, 0.5).ok).toBe(false);
   });
 
-  it('levels up with growing cost up to the cap', () => {
-    let p = { ...newProfile('a', 'x1', 0), coins: 100000 };
-    let spent = 0;
+  it('levels up with the character shards, growing cost up to the cap', () => {
+    expect(LEVEL_SHARDS).toHaveLength(9);
+    expect(shardsToMax(1)).toBe(40);
+    expect(shardsToMax(10)).toBe(0);
+    // 만렙까지: 일반 8번 · 희귀 4번 · 전설 2번 겹치면 된다
+    expect(Math.ceil(40 / DUPLICATE_SHARDS.common)).toBe(8);
+    expect(Math.ceil(40 / DUPLICATE_SHARDS.rare)).toBe(4);
+    expect(Math.ceil(40 / DUPLICATE_SHARDS.legend)).toBe(2);
+    const none = levelUp(newProfile('a', 'x1', 0), 'dao');
+    expect(!none.ok && none.error).toBe('조각이 부족합니다');
+    let p: Profile = { ...newProfile('a', 'x1', 0), coins: 777, shards: { dao: 45, bazzi: 3 } };
     for (let lv = 1; lv < 10; lv++) {
+      const before = p.shards.dao ?? 0;
       const r = levelUp(p, 'dao');
       expect(r.ok).toBe(true);
-      if (r.ok) { spent += levelCost(lv); p = r.profile; }
+      if (r.ok) { expect(before - (r.profile.shards.dao ?? 0)).toBe(levelShards(lv)); p = r.profile; }
     }
     expect(p.chars.dao).toBe(10);
-    expect(p.coins).toBe(100000 - spent);
+    expect(p.shards).toEqual({ dao: 5, bazzi: 3 }); // 남은 조각은 그대로 쌓아 둔다
+    expect(p.coins).toBe(777); // 코인은 쓰지 않는다
     expect(levelUp(p, 'dao').ok).toBe(false);
-    expect(levelUp(p, 'ethi').ok).toBe(false);
+    expect(levelUp({ ...p, shards: { ethi: 50 } }, 'ethi').ok).toBe(false); // 없는 캐릭터
+    // 다 쓴 조각은 목록에서 빠진다
+    const b = levelUp({ ...p, shards: { bazzi: 1 } }, 'bazzi');
+    expect(b.ok && b.profile.shards).toEqual({});
+  });
+
+  it('repairs stored shards', () => {
+    const p = repairProfile({ ...newProfile('a', 'x1', 0), shards: { dao: 7.9, bazzi: -3, nope: 5, uni: 0 } } as never);
+    expect(p.shards).toEqual({ dao: 7 });
+    const old = { ...newProfile('a', 'x1', 0) } as Partial<ReturnType<typeof newProfile>>;
+    delete old.shards;
+    expect(repairProfile(old as never).shards).toEqual({});
   });
 
   it('validates teams and names', () => {
