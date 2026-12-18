@@ -19,7 +19,8 @@ export type { Profile };
  *    관전 watch·unwatch·watchEnd·watchers, start 의 watch, plaza 의 matches, 상태 'watch',
  *    하루 미션·출석·우편 daily·missionClaim·mailClaim·attend, 카드 덱 setDeck·useDeck, 보기의 deck·pile,
  *    꾸미기 buyDeco·wearDeco, 자리 정보의 look(주사위 dice 포함), 광장·방의 plate, 방 자리의 wear, 선물 코드 redeem·gift, 튜토리얼 보상 tutorialDone, 신고 report·자리 정보의 uid, 도감 선물 dexClaim,
- *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay, 반짝 조각 상점 sparkBuy·summoned 의 spark 를 더했다.
+ *    다이아 충전 purchase·purchases·welcome 의 pay, buyDeco 의 pay, 반짝 조각 상점 sparkBuy·summoned 의 spark,
+ *    채팅 귓속말 friend(chat 의 to, 줄의 to·toName)·길드 채팅 guild, 길드 guild·guildList·guildCreate·guildJoin·guildLeave·guildKick·guildMaster·guildNotice 를 더했다.
  *    모르는 메시지는 서로 무시하므로 버전은 그대로)
  * 올리면 예전 앱은 접속할 수 없다. 올릴 때는 업데이트 묶음을 먼저 내보내고 서버를 바꾼다(docs/04)
  */
@@ -32,14 +33,17 @@ export type EmoteId = (typeof EMOTES)[number];
 export interface SeatInfo { seat: number; name: string; bot: boolean; connected: boolean; team: { id: CharId; level: number }[]; look?: Look; uid?: string }
 /** 방에서 고르는 판: 판 id 또는 무작위 */
 export type BoardPick = BoardId | 'random';
-/** 채팅하는 곳: 광장(판 밖의 모두) / 방 / 판(모두) / 판(우리 편만, 팀전) */
-export type ChatChannel = 'plaza' | 'room' | 'match' | 'side';
-export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 'side'];
+/**
+ * 채팅하는 곳: 광장(판 밖의 모두) / 방 / 판(모두) / 판(우리 편만, 팀전) / 친구 한 명에게(귓속말) / 길드.
+ * 앱의 채팅 칸 전체·팀·친구·길드(src/ui/chat-hub.ts): 전체 = 광장(판 안에서는 판 모두), 팀 = 방(판 안에서는 우리 편)
+ */
+export type ChatChannel = 'plaza' | 'room' | 'match' | 'side' | 'friend' | 'guild';
+export const CHAT_CHANNELS: readonly ChatChannel[] = ['plaza', 'room', 'match', 'side', 'friend', 'guild'];
 /**
  * 채팅 한 줄. uid 는 보낸 사람의 공개 번호(계정 번호에서 만든 것, 차단에 쓴다). sys 는 서버 알림(들어옴·나감).
- * seat 은 판 채팅에서 보낸 자리
+ * seat 은 판 채팅에서 보낸 자리. to·toName 은 귓속말(friend)을 받는 친구
  */
-export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean }
+export interface ChatLine { ch: ChatChannel; id: number; uid: string; name: string; text: string; at: number; seat?: number; sys?: boolean; to?: string; toName?: string }
 /** 접속한 사람의 지금 상태(watch: 다른 판 관전 중) */
 export type UserState = 'lobby' | 'room' | 'queue' | 'match' | 'watch';
 /** 관전할 수 있는 지금 하는 판(광장 목록). 연습 판은 넣지 않는다 */
@@ -62,6 +66,13 @@ export const PLAZA_HISTORY = 40;
  * (신청만 한 사이에는 접속 여부를 알리지 않는다). room: 친구가 방에 있으면 그 방 코드(같이 하기). at: 친구가 된·신청한 때
  */
 export interface Friend { uid: string; name: string; lead: CharId; rel: FriendRel; state: UserState | 'off'; games: number; firsts: number; at: number; room?: string; points?: number }
+
+/** 길드원 한 줄. state: 접속해 있으면 지금 상태, 아니면 'off'. at: 들어온 때 */
+export interface GuildMember { uid: string; name: string; lead: CharId; master: boolean; state: UserState | 'off'; at: number; games: number; points?: number }
+/** 내 길드(src/shared/guild.ts). members 는 길드장, 들어온 차례 */
+export interface GuildInfo { id: string; name: string; notice: string; max: number; at: number; members: GuildMember[] }
+/** 길드 목록 한 줄(들어갈 길드 고르기) */
+export interface GuildRow { id: string; name: string; notice: string; members: number; max: number; master: string }
 
 /** 방 안의 사람: side 는 팀전에서 고른 편(0 빨강, 1 파랑) */
 /** wear: 대표 캐릭터(team[0])가 입은 장식(방 자리에 입은 모습으로 세운다) */
@@ -99,8 +110,8 @@ export type ClientMsg =
   | { t: 'google'; idToken: string; auto?: boolean }
   /** google other 를 받은 뒤 "그 기록으로 바꾸기" */
   | { t: 'googleSwitch' }
-  /** 채팅 보내기(src/shared/chat.ts 로 다듬어 같은 곳에 있는 사람에게 보낸다) */
-  | { t: 'chat'; ch: ChatChannel; text: string }
+  /** 채팅 보내기(src/shared/chat.ts 로 다듬어 같은 곳에 있는 사람에게 보낸다). to: 귓속말(friend)을 받을 친구의 공개 번호 */
+  | { t: 'chat'; ch: ChatChannel; text: string; to?: string }
   /** 광장 화면을 열었다/닫았다: 연 동안 접속자 목록을 받는다(열 때 지난 글도) */
   | { t: 'plaza'; open: boolean }
   /** 내가 있는 방으로 그 사람을 부른다 */
@@ -150,7 +161,19 @@ export type ClientMsg =
   /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */
   | { t: 'tutorialDone' }
   /** 다른 이용자 신고(uid: 공개 번호, text: 적은 글 100자까지). 서버가 notice 로 받았다고 알린다 */
-  | { t: 'report'; uid: string; reason: ReportReason; text?: string };
+  | { t: 'report'; uid: string; reason: ReportReason; text?: string }
+  /** 내 길드 정보와 길드 채팅 지난 글 받기(길드 화면을 열 때) */
+  | { t: 'guild' }
+  /** 들어갈 길드 목록(q: 이름 찾기). guildList 로 답한다 */
+  | { t: 'guildList'; q?: string }
+  /** 길드 만들기(코인 GUILD_COST) / 들어가기 / 나가기 */
+  | { t: 'guildCreate'; name: string }
+  | { t: 'guildJoin'; id: string }
+  | { t: 'guildLeave' }
+  /** 길드장: 내보내기 / 길드장 넘기기(uid: 길드원 공개 번호) / 공지 쓰기 */
+  | { t: 'guildKick'; uid: string }
+  | { t: 'guildMaster'; uid: string }
+  | { t: 'guildNotice'; text: string };
 
 /**
  * 충전 확인 결과. granted: 지금 다이아를 넣었다 / done: 전에 이 계정에 넣었다(둘 다 앱이 consume) /
@@ -214,6 +237,10 @@ export type ServerMsg =
   | { t: 'watchEnd'; ranking: number[] }
   /** 판을 관전하는 사람 수가 바뀌었다(판 사람과 관전하는 사람 모두에게) */
   | { t: 'watchers'; n: number }
+  /** 내 길드(없으면 null). 접속할 때, 길드가 바뀌었을 때, guild 를 물었을 때(그때는 길드 채팅 지난 글 history 도) */
+  | { t: 'guild'; guild: GuildInfo | null; history?: ChatLine[] }
+  /** 들어갈 길드 목록(인원이 많은 차례) */
+  | { t: 'guildList'; list: GuildRow[] }
   /** 새 버전이 나왔다: 앱은 "업데이트가 필요합니다"를 띄우고 끝낸다(다음에 켤 때 자동 업데이트). 서버는 바로 연결을 끊는다 */
   | { t: 'update' };
 

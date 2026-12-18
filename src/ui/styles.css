@@ -1210,3 +1210,32 @@ a.btn { color: #fff; }
   /* 판 화면 위에 뜨는 창(고르기·카드 설명·연결 끊김·소식 줄)은 알맞은 폭으로 가운데 */
   .m-prompt, .card-pop, .m-net, .m-log { max-width: 560px; margin-inline: auto; }
 }
+
+/* 채팅 칸 4개(chat-hub.ts): 전체·팀·친구·길드 */
+.chat-hub { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hub-tabs { display: flex; gap: 4px; }
+.hub-tab { position: relative; flex: 1; min-height: 36px; padding: 0 4px; border: 2px solid var(--edge); border-radius: 10px; background: var(--card2); color: var(--muted); font-family: var(--disp); font-size: 14px; }
+.hub-tab.on { background: var(--sel); border-color: var(--sel); color: #10213a; }
+.hub-tab .tab-badge { top: -7px; right: -4px; }
+.hub-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hub-guild { font-size: 13px; align-items: center; }
+.whisper-to { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.whisper-to > small { flex: none; }
+.whisper-chips { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
+.whisper-chips .btn { flex: none; }
+.whisper-chips .btn:not(.on) { --a: var(--card2); --b: var(--card2); color: var(--muted); --o: var(--edge); }
+.cl.whisper .cl-text { color: #f5c6ff; }
+.cl-to { font-size: 12px; font-weight: 800; color: #f5c6ff; margin-right: 6px; }
+.m-chat .chat-log { height: clamp(100px, 22vh, 240px); }
+.m-chat .hub-tab { min-height: 32px; }
+
+/* 길드 화면(guild-ui.ts) */
+.guild-input { flex: 1; }
+.guild-list { display: flex; flex-direction: column; }
+.guild-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.guild-row:last-child { border-bottom: 0; }
+.guild-row > .grow { min-width: 0; }
+.guild-notice-line { margin: 2px 0 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guild-notice { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 2px solid var(--edge); font-size: 14px; overflow-wrap: anywhere; }
+.guild-acts { gap: 6px; }
+.friend-row.master .fr-info b { color: var(--gold); }

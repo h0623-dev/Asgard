@@ -160,7 +160,7 @@ button{padding:5px 10px;border:1px solid #9aa6bd;border-radius:6px;background:#f
 <script>
 const $=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=String(x);return e};
 const kst=(at)=>{const d=new Date(at+9*3600e3);const p=(n)=>String(n).padStart(2,'0');return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+p(d.getUTCHours())+':'+p(d.getUTCMinutes())};
-const CH={plaza:'광장',room:'방',match:'판',side:'우리 편'};
+const CH={plaza:'광장',room:'방',match:'판',side:'우리 편',friend:'귓속말',guild:'길드'};
 let key=sessionStorage.getItem('k')||'';
 const msg=(t)=>{document.getElementById('msg').textContent=t};
 async function call(path,init){const r=await fetch(path,{...init,headers:{...(init&&init.headers),Authorization:'Bearer '+key}});const j=await r.json().catch(()=>({error:'응답을 읽지 못했어요'}));if(!r.ok)throw new Error(j.error||r.status);return j}

@@ -20,6 +20,7 @@ import type { BoardPick, ClientMsg, RecordSummary, ServerMsg } from './shared/pr
 import { Lobby, type LobbyHost, type LobbyState } from './ui/lobby.ts';
 import { el } from './ui/dom.ts';
 import { MatchView, type MatchHost } from './ui/match-view.ts';
+import { SharedChats } from './ui/chat-hub.ts';
 import { modalBack, showModal, toast } from './ui/modal.ts';
 import { showUpdateRequired } from './ui/update-ui.ts';
 import { giftFailed, showGift } from './ui/gift-ui.ts';
@@ -38,6 +39,8 @@ function loadCachedProfile(): Profile | null {
 
 export class App implements LobbyHost, MatchHost {
   readonly state: LobbyState;
+  /** 친구(귓속말)·길드 채팅 창: 로비와 판 화면이 같이 쓴다 */
+  readonly chats: SharedChats;
   private readonly conn: Connection;
   private readonly lobby: Lobby;
   private readonly matchRoot: HTMLElement;
@@ -62,8 +65,19 @@ export class App implements LobbyHost, MatchHost {
     this.matchRoot = matchRoot;
     this.state = {
       profile: loadCachedProfile(), net: 'offline', queue: null, room: null, google: { available: false, linked: false, busy: false }, uid: '', friends: [], friendCode: '',
+      guild: null, guilds: null,
       pay: { server: false, support: 'web', prices: {}, history: null, busy: false },
     };
+    this.chats = new SharedChats({
+      send: (msg) => this.send(msg),
+      myUid: () => this.state.uid,
+      mutedUntil: () => this.mutedUntil(),
+      online: () => this.state.net === 'online',
+      friends: () => this.state.friends,
+      guild: () => this.state.guild,
+      onName: (l) => { if (this.match) this.match.nameMenu(l); else this.lobby.personFromLine(l); },
+      openGuild: () => { if (!this.match) this.lobby.openGuild(); },
+    });
     this.conn = new Connection(serverUrl(), () => storage.load(STORAGE_KEYS.token));
     this.conn.onMessage = (m) => this.onServer(m, false);
     this.conn.onStatus = (s) => {
@@ -342,6 +356,7 @@ export class App implements LobbyHost, MatchHost {
     switch (m.t) {
       case 'welcome': {
         const switched = this.googleAsk !== null && this.state.profile?.id !== m.profile.id;
+        if (this.state.profile && this.state.profile.id !== m.profile.id) { this.chats.reset(); this.state.guild = null; this.state.guilds = null; }
         storage.save(STORAGE_KEYS.token, m.token);
         this.setProfile(m.profile);
         this.state.google.linked = m.google === true;
@@ -375,6 +390,7 @@ export class App implements LobbyHost, MatchHost {
       case 'profile':
         this.setProfile(m.profile);
         this.match?.syncMute();
+        this.chats.syncMute();
         if (m.summoned) this.lobby.showSummon(m.summoned);
         else { if (m.note) toast(m.note); this.lobby.render(); }
         break;
@@ -427,9 +443,26 @@ export class App implements LobbyHost, MatchHost {
       case 'emote':
         this.match?.onEmote(m.seat, m.id);
         break;
-      case 'chat':
-        if (m.line.ch === 'match' || m.line.ch === 'side') this.match?.onChat(m.line);
-        else this.lobby.onChat(m.line);
+      case 'chat': {
+        const ch = m.line.ch;
+        if (ch === 'match' || ch === 'side') this.match?.onChat(m.line);
+        else if (ch === 'friend' || ch === 'guild') {
+          // 귓속말·길드 글은 로비와 판이 같이 쓰는 창에 넣고 두 화면에 알린다(안 읽은 숫자)
+          const shown = this.chats.add(m.line);
+          this.lobby.onChat(m.line, shown);
+          if (shown) this.match?.onChat(m.line);
+        } else this.lobby.onChat(m.line);
+        break;
+      }
+      case 'guild':
+        this.state.guild = m.guild;
+        if (m.history) this.chats.guildBox.setLines(m.history);
+        this.lobby.onGuild();
+        this.match?.refreshChat();
+        break;
+      case 'guildList':
+        this.state.guilds = m.list;
+        this.lobby.onGuildList();
         break;
       case 'plaza':
         this.lobby.onPlaza(m);
@@ -441,6 +474,7 @@ export class App implements LobbyHost, MatchHost {
         this.state.friends = m.list;
         this.state.friendCode = m.code;
         this.lobby.onFriends();
+        this.match?.refreshChat();
         break;
       case 'friendNote':
         this.lobby.onFriendNote(m);
@@ -477,6 +511,9 @@ export class App implements LobbyHost, MatchHost {
         this.state.google.linked = false;
         this.state.friends = [];
         this.state.friendCode = '';
+        this.state.guild = null;
+        this.state.guilds = null;
+        this.chats.reset();
         void googleSignOut(); // 다음에 켤 때 저절로 Google 로그인해서 새 계정에 다시 연결하지 않게
         this.kicked = true;
         this.conn.stop();

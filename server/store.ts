@@ -35,6 +35,11 @@ export interface PurchaseRow { token: string; profile: string; product: string; 
 /** 결제 기록 보관 기간(일) */
 export const PURCHASE_KEEP_DAYS = 5 * 365 + 2;
 
+/** 길드 한 줄(src/shared/guild.ts). master: 길드장 계정 번호, at: 만든 때 */
+export interface GuildRec { id: string; name: string; notice: string; master: string; at: number }
+/** 길드원 한 줄(계정 번호, 들어온 때) */
+export interface GuildMemberRec { profile: string; at: number }
+
 export interface ProfileStore {
   byToken(token: string): Profile | null;
   byId(id: string): Profile | null;
@@ -109,6 +114,24 @@ export interface ProfileStore {
   purchasesOf(profile: string, limit: number): PurchaseRow[];
   /** before 이전 결제 기록을 지우고 지운 수를 돌려준다(보관 기간) */
   purgePurchases(before: number): number;
+  /** 이 계정이 든 길드(없으면 null) */
+  guildOf(profileId: string): GuildRec | null;
+  guild(id: string): GuildRec | null;
+  /** 길드원(들어온 차례) */
+  guildMembers(id: string): GuildMemberRec[];
+  /** 길드 만들기: 만든 사람이 길드장으로 든다. 같은 이름(대소문자 무시)이 있거나 그 사람이 이미 길드에 있으면 null */
+  createGuild(name: string, master: string, now: number): GuildRec | null;
+  /** 길드에 넣기(이미 길드에 있거나 길드가 없으면 false) */
+  joinGuild(id: string, profileId: string, now: number): boolean;
+  /**
+   * 길드에서 빼기. 길드장이 나가면 가장 먼저 들어온 길드원이 길드장이 되고, 마지막 한 명이면 길드를 지운다.
+   * 든 길드가 없었으면 null, 아니면 그 길드 id 와 남은 길드(없어졌으면 rec null)
+   */
+  leaveGuild(profileId: string): { id: string; rec: GuildRec | null } | null;
+  /** 길드장·공지 바꾸기 */
+  updateGuild(id: string, change: { master?: string; notice?: string }): void;
+  /** 길드 목록: 이름에 q 가 든 것(대소문자 무시, q 가 비면 모두), 인원이 많은 차례 */
+  guildList(q: string, limit: number): (GuildRec & { members: number })[];
   close(): void;
 }
 
@@ -142,6 +165,10 @@ export class MemoryStore implements ProfileStore {
   /** `${grp}\n${profileId}` → 받은 코드 */
   private giftUses = new Map<string, { code: string; at: number }>();
   private buys = new Map<string, PurchaseRow>();
+  private guildRows = new Map<string, GuildRec>();
+  /** 계정 → 든 길드 */
+  private guildIn = new Map<string, { guild: string; at: number; seq: number }>();
+  private guildSeq = 0;
   byToken(token: string): Profile | null {
     const id = this.byHash.get(hashToken(token));
     const p = id ? this.profiles.get(id) : undefined;
@@ -184,6 +211,7 @@ export class MemoryStore implements ProfileStore {
     this.links.delete(id);
     this.reportRows = this.reportRows.filter((r) => r.reporter !== id && r.target !== id);
     for (const k of this.giftUses.keys()) if (k.endsWith(`\n${id}`)) this.giftUses.delete(k);
+    this.leaveGuild(id);
   }
   purge(before: number): number {
     const old = [...this.used].filter(([, t]) => t < before).map(([id]) => id);
@@ -301,6 +329,55 @@ export class MemoryStore implements ProfileStore {
     return old.length;
   }
   close(): void {}
+  guildOf(profileId: string): GuildRec | null {
+    const m = this.guildIn.get(profileId);
+    return m ? this.guild(m.guild) : null;
+  }
+  guild(id: string): GuildRec | null {
+    const g = this.guildRows.get(id);
+    return g ? { ...g } : null;
+  }
+  guildMembers(id: string): GuildMemberRec[] {
+    return [...this.guildIn].filter(([, m]) => m.guild === id).sort((a, b) => a[1].at - b[1].at || a[1].seq - b[1].seq)
+      .map(([profile, m]) => ({ profile, at: m.at }));
+  }
+  createGuild(name: string, master: string, now: number): GuildRec | null {
+    const low = name.toLowerCase();
+    if (this.guildIn.has(master) || [...this.guildRows.values()].some((g) => g.name.toLowerCase() === low)) return null;
+    const g: GuildRec = { id: newId(), name, notice: '', master, at: now };
+    this.guildRows.set(g.id, g);
+    this.guildIn.set(master, { guild: g.id, at: now, seq: ++this.guildSeq });
+    return { ...g };
+  }
+  joinGuild(id: string, profileId: string, now: number): boolean {
+    if (this.guildIn.has(profileId) || !this.guildRows.has(id)) return false;
+    this.guildIn.set(profileId, { guild: id, at: now, seq: ++this.guildSeq });
+    return true;
+  }
+  leaveGuild(profileId: string): { id: string; rec: GuildRec | null } | null {
+    const m = this.guildIn.get(profileId);
+    if (!m) return null;
+    this.guildIn.delete(profileId);
+    const left = this.guildMembers(m.guild);
+    const g = this.guildRows.get(m.guild);
+    if (!left.length || !g) { this.guildRows.delete(m.guild); return { id: m.guild, rec: null }; }
+    if (g.master === profileId) g.master = left[0].profile;
+    return { id: m.guild, rec: { ...g } };
+  }
+  updateGuild(id: string, change: { master?: string; notice?: string }): void {
+    const g = this.guildRows.get(id);
+    if (!g) return;
+    if (change.master !== undefined && this.guildIn.get(change.master)?.guild === id) g.master = change.master;
+    if (change.notice !== undefined) g.notice = change.notice;
+  }
+  guildList(q: string, limit: number): (GuildRec & { members: number })[] {
+    const low = q.toLowerCase();
+    const count = new Map<string, number>();
+    for (const m of this.guildIn.values()) count.set(m.guild, (count.get(m.guild) ?? 0) + 1);
+    return [...this.guildRows.values()].filter((g) => !low || g.name.toLowerCase().includes(low))
+      .map((g) => ({ ...g, members: count.get(g.id) ?? 0 }))
+      .sort((a, b) => b.members - a.members || a.at - b.at).slice(0, limit);
+  }
 }
 
 export type SqlValue = string | number | null;
@@ -410,6 +487,20 @@ export class SqlStore implements ProfileStore {
       at INTEGER NOT NULL
     )`);
     db.run('CREATE INDEX IF NOT EXISTS purchases_profile ON purchases(profile, at)');
+    // 길드(src/shared/guild.ts)와 길드원(한 계정은 한 길드에만)
+    db.run(`CREATE TABLE IF NOT EXISTS guilds (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      notice TEXT NOT NULL DEFAULT '',
+      master TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS guild_members (
+      profile TEXT PRIMARY KEY,
+      guild TEXT NOT NULL,
+      joined_at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS guild_members_guild ON guild_members(guild, joined_at)');
   }
   private parse(row: { data: string } | undefined): Profile | null {
     if (!row) return null;
@@ -458,6 +549,7 @@ export class SqlStore implements ProfileStore {
     this.db.run('DELETE FROM friends WHERE owner = ? OR other = ?', id, id);
     this.db.run('DELETE FROM reports WHERE reporter = ? OR target = ?', id, id);
     this.db.run('DELETE FROM gift_uses WHERE profile_id = ?', id);
+    this.leaveGuild(id);
     this.db.run('DELETE FROM profiles WHERE id = ?', id);
   }
   purge(before: number): number {
@@ -466,6 +558,9 @@ export class SqlStore implements ProfileStore {
     this.db.run('DELETE FROM friends WHERE owner NOT IN (SELECT id FROM profiles) OR other NOT IN (SELECT id FROM profiles)');
     this.db.run('DELETE FROM reports WHERE reporter NOT IN (SELECT id FROM profiles) OR target NOT IN (SELECT id FROM profiles)');
     this.db.run('DELETE FROM gift_uses WHERE profile_id NOT IN (SELECT id FROM profiles)');
+    // 지운 계정이 든 길드: 길드원에서 빼고 길드장을 넘기거나 빈 길드를 지운다
+    const gone = this.db.all<{ guild: string }>('DELETE FROM guild_members WHERE profile NOT IN (SELECT id FROM profiles) RETURNING guild');
+    for (const g of new Set(gone.map((r) => r.guild))) this.settleGuild(g);
     return n;
   }
   friendCode(id: string): string {
@@ -572,6 +667,51 @@ export class SqlStore implements ProfileStore {
   }
   purgePurchases(before: number): number {
     return this.db.all('DELETE FROM purchases WHERE at < ? RETURNING token', before).length;
+  }
+  guildOf(profileId: string): GuildRec | null {
+    const r = this.db.get<{ guild: string }>('SELECT guild FROM guild_members WHERE profile = ?', profileId);
+    return r ? this.guild(r.guild) : null;
+  }
+  guild(id: string): GuildRec | null {
+    const r = this.db.get<{ id: string; name: string; notice: string; master: string; created_at: number }>('SELECT * FROM guilds WHERE id = ?', id);
+    return r ? { id: r.id, name: r.name, notice: r.notice, master: r.master, at: r.created_at } : null;
+  }
+  guildMembers(id: string): GuildMemberRec[] {
+    return this.db.all<{ profile: string; joined_at: number }>('SELECT profile, joined_at FROM guild_members WHERE guild = ? ORDER BY joined_at, rowid', id)
+      .map((r) => ({ profile: r.profile, at: r.joined_at }));
+  }
+  createGuild(name: string, master: string, now: number): GuildRec | null {
+    if (this.db.get('SELECT 1 AS x FROM guild_members WHERE profile = ?', master)) return null;
+    const g: GuildRec = { id: newId(), name, notice: '', master, at: now };
+    if (!this.db.all('INSERT INTO guilds (id, name, notice, master, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id', g.id, name, '', master, now).length) return null;
+    this.db.run('INSERT INTO guild_members (profile, guild, joined_at) VALUES (?, ?, ?)', master, g.id, now);
+    return g;
+  }
+  joinGuild(id: string, profileId: string, now: number): boolean {
+    if (!this.db.get('SELECT 1 AS x FROM guilds WHERE id = ?', id)) return false;
+    return this.db.all('INSERT INTO guild_members (profile, guild, joined_at) VALUES (?, ?, ?) ON CONFLICT(profile) DO NOTHING RETURNING profile', profileId, id, now).length > 0;
+  }
+  leaveGuild(profileId: string): { id: string; rec: GuildRec | null } | null {
+    const r = this.db.all<{ guild: string }>('DELETE FROM guild_members WHERE profile = ? RETURNING guild', profileId)[0];
+    return r ? { id: r.guild, rec: this.settleGuild(r.guild) } : null;
+  }
+  /** 길드원이 빠진 뒤: 아무도 없으면 길드를 지우고, 길드장이 없으면 가장 먼저 들어온 길드원에게 넘긴다 */
+  private settleGuild(id: string): GuildRec | null {
+    const first = this.db.get<{ profile: string }>('SELECT profile FROM guild_members WHERE guild = ? ORDER BY joined_at, rowid LIMIT 1', id);
+    if (!first) { this.db.run('DELETE FROM guilds WHERE id = ?', id); return null; }
+    this.db.run('UPDATE guilds SET master = ? WHERE id = ? AND master NOT IN (SELECT profile FROM guild_members WHERE guild = ?)', first.profile, id, id);
+    return this.guild(id);
+  }
+  updateGuild(id: string, change: { master?: string; notice?: string }): void {
+    if (change.master !== undefined) this.db.run('UPDATE guilds SET master = ? WHERE id = ? AND EXISTS (SELECT 1 FROM guild_members WHERE profile = ? AND guild = ?)', change.master, id, change.master, id);
+    if (change.notice !== undefined) this.db.run('UPDATE guilds SET notice = ? WHERE id = ?', change.notice, id);
+  }
+  guildList(q: string, limit: number): (GuildRec & { members: number })[] {
+    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    return this.db.all<{ id: string; name: string; notice: string; master: string; created_at: number; members: number }>(`SELECT g.*, COUNT(m.profile) AS members
+      FROM guilds g LEFT JOIN guild_members m ON m.guild = g.id WHERE g.name LIKE ? ESCAPE '\\'
+      GROUP BY g.id ORDER BY members DESC, g.created_at LIMIT ?`, like, limit)
+      .map((r) => ({ id: r.id, name: r.name, notice: r.notice, master: r.master, at: r.created_at, members: r.members }));
   }
   close(): void { this.db.close(); }
 }

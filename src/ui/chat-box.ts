@@ -1,5 +1,5 @@
 /**
- * 채팅 창 하나(글 목록 + 입력 칸): 로비의 광장·방, 판 화면이 같이 쓴다.
+ * 채팅 창 하나(글 목록 + 입력 칸): 채팅 칸 4개(chat-hub.ts 전체·팀·친구·길드)가 칸마다 하나씩 쓴다.
  * 한 번 만들어 계속 쓴다(로비를 다시 그려도 쓰던 글과 입력 중인 글이 남는다).
  * 차단한 사람(blocks.ts)의 글은 보이지 않는다. 신고가 쌓여 채팅이 막힌 동안(mutedUntil)은 입력 칸을 막고 까닭을 보인다.
  */
@@ -45,6 +45,7 @@ export class ChatBox {
   private readonly input: HTMLInputElement;
   private readonly sendBtn: HTMLButtonElement;
   private readonly note: HTMLElement;
+  private readonly bar: HTMLElement;
   private lines: ChatLine[] = [];
   private ch: ChatChannel;
   private chBtns: HTMLButtonElement[] = [];
@@ -89,6 +90,7 @@ export class ChatBox {
       bar.append(seg);
     }
     bar.append(this.input, this.sendBtn);
+    this.bar = bar;
     this.el = el('div', { class: 'chat-box' }, this.log, this.note, bar);
     this.paint();
     this.apply();
@@ -143,11 +145,15 @@ export class ChatBox {
     const note = !this.enabled ? this.offNote : muted ? muteText(until) : '';
     this.note.hidden = !note;
     this.note.textContent = note;
+    // 쓸 수 없는 칸(방 밖·길드 없음 등)은 입력 줄 대신 안내 글만 둔다
+    this.bar.hidden = !this.enabled;
     if (this.muteTimer) { clearTimeout(this.muteTimer); this.muteTimer = 0; }
     if (muted) this.muteTimer = window.setTimeout(() => { this.muteTimer = 0; this.apply(); }, Math.min(until - Date.now() + 500, 2 ** 31 - 1));
   }
 
   focus(): void { this.input.focus(); }
+  /** 입력 칸 안내 글 바꾸기(귓속말: 받는 친구 이름) */
+  setPlaceholder(text: string): void { this.input.placeholder = text; }
   /** 맨 아래로 */
   scrollDown(): void {
     this.stuck = true;
@@ -190,9 +196,12 @@ export class ChatBox {
     const color = this.opts.colorOf?.(l);
     if (color) name.style.color = color;
     if (this.opts.onName) name.addEventListener('click', () => this.opts.onName!(l));
-    return el('div', { class: `cl${mine ? ' mine' : ''}${l.ch === 'side' ? ' side' : ''}` },
+    // 귓속말: 내가 보낸 것은 받는 친구 이름을 붙인다
+    // (보낸 사람 → 받는 사람 순서로 읽히게 이름 뒤에 둔다)
+    const side = l.ch === 'side' ? el('span', { class: 'cl-tag' }, '우리 편') : '';
+    const to = l.ch === 'friend' && mine && l.toName ? el('span', { class: 'cl-to' }, `→ ${l.toName}`) : '';
+    return el('div', { class: `cl${mine ? ' mine' : ''}${l.ch === 'side' ? ' side' : ''}${l.ch === 'friend' ? ' whisper' : ''}` },
       el('span', { class: 'cl-time' }, hhmm(l.at)),
-      l.ch === 'side' ? el('span', { class: 'cl-tag' }, '우리 편') : '',
-      name, el('span', { class: 'cl-text' }, l.text));
+      side, name, to, el('span', { class: 'cl-text' }, l.text));
   }
 }

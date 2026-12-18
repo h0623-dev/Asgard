@@ -19,6 +19,7 @@ import type { FriendRel } from '../shared/friends.ts';
 import type { DecoId } from '../shared/deco.ts';
 import { block } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
+import { ChatHub, type SharedChats } from './chat-hub.ts';
 import { bondChip } from './dex-ui.ts';
 import { Coach, type CoachLink } from './coach.ts';
 import {
@@ -48,6 +49,8 @@ export interface MatchHost {
   friendRel(uid: string): FriendRel | null;
   /** 채팅이 막힌 때까지(신고 누적) */
   mutedUntil?(): number;
+  /** 친구(귓속말)·길드 채팅 창(로비와 같이 쓴다) */
+  readonly chats: SharedChats;
 }
 
 type StartMsg = Extract<ServerMsg, { t: 'start' }>;
@@ -128,7 +131,10 @@ export class MatchView {
   /** 열린 팝업: 카드 칸 번호 또는 기술(팀 자리) */
   private popKey: string | null = null;
   /** 판 채팅(다른 사람이 있는 온라인 판에서만) */
-  private chat: ChatBox | null = null;
+  /** 채팅 칸 4개: 전체(판 모두)·팀(우리 편)·친구·길드 */
+  private hub: ChatHub | null = null;
+  private matchBox: ChatBox | null = null;
+  private sideBox: ChatBox | null = null;
   private chatPanel: HTMLElement | null = null;
   private chatBtn: HTMLButtonElement | null = null;
   private chatUnread = 0;
@@ -253,13 +259,24 @@ export class MatchView {
   }
 
   /** 판 채팅 한 줄: 채팅 창에 넣고, 창이 닫혀 있으면 보낸 사람 칸 아래 말풍선과 채팅 단추의 숫자 */
+  /** 친구·길드 글은 앱이 먼저 같이 쓰는 창에 넣었다(여기서는 숫자만) */
   onChat(line: ChatLine): void {
-    if (!this.chat || !this.chat.add(line)) return;
-    if (line.seat !== undefined) this.bubble(line.seat, [el('span', {}, line.ch === 'side' ? `(우리 편) ${line.text}` : line.text)], true);
-    if (this.chatPanel?.hidden && line.uid !== this.host.myUid()) {
+    if (!this.hub) return;
+    if (line.ch === 'match' || line.ch === 'side') {
+      const box = line.ch === 'side' ? this.sideBox : this.matchBox;
+      if (!box || !box.add(line)) return;
+      if (line.seat !== undefined) this.bubble(line.seat, [el('span', {}, line.ch === 'side' ? `(우리 편) ${line.text}` : line.text)], true);
+    } else if (line.ch !== 'friend' && line.ch !== 'guild') return;
+    this.hub.note(line, this.host.myUid());
+    if (this.chatPanel?.hidden && !line.sys && line.uid !== this.host.myUid()) {
       this.chatUnread++;
       this.paintChatBtn();
     }
+  }
+
+  /** 친구 목록·길드가 바뀌었다: 열려 있는 채팅 칸을 새로 */
+  refreshChat(): void {
+    if (this.hub && this.chatPanel && !this.chatPanel.hidden) this.hub.mount();
   }
 
   private bubble(seat: number, content: Node[], say: boolean): void {
@@ -280,43 +297,58 @@ export class MatchView {
   }
 
   private toggleChat(open = this.chatPanel?.hidden === true): void {
-    if (!this.chatPanel || !this.chat) return;
+    if (!this.chatPanel || !this.hub) return;
     this.chatPanel.hidden = !open;
     this.chatBtn?.classList.toggle('on', open);
     if (open) {
       this.chatUnread = 0;
       this.paintChatBtn();
-      this.chat.scrollDown();
+      this.hub.mount();
+      this.hub.scrollDown();
     }
   }
 
-  /** 판 채팅 창: 이모트 줄 + 채팅(팀전은 모두 / 우리 편) */
+  /** 채팅 이름을 눌렀다: 차단·신고·친구 신청(앱이 친구·길드 창에서도 부른다) */
+  nameMenu(l: ChatLine): void {
+    if (l.uid === this.host.myUid() || !l.uid) return;
+    const rel = this.host.friendRel(l.uid);
+    const actions: ModalAction[] = [
+      { label: '닫기', back: true },
+      { label: '차단', danger: true, onClick: () => { block(l.uid, l.name); this.refreshBoxes(); toast(`${l.name}님을 차단했습니다`); } },
+      { label: '신고', onClick: () => this.report(l, 'chat') },
+    ];
+    if (!rel) actions.push({ label: '친구 신청', primary: true, onClick: () => this.host.send({ t: 'friendAdd', uid: l.uid }) });
+    if (rel === 'got') actions.push({ label: '친구 수락', primary: true, onClick: () => this.host.send({ t: 'friendAccept', uid: l.uid }) });
+    const note = rel === 'friend' ? '친구입니다. ' : rel === 'sent' ? '친구 신청을 보냈어요. ' : '';
+    showModal(l.name, `${note}차단하면 이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 로비 오른쪽 위 정보 버튼에서 풀 수 있습니다.`, actions, { dismissable: true });
+  }
+
+  /** 차단이 바뀌었다: 채팅 창을 모두 다시 */
+  private refreshBoxes(): void {
+    this.matchBox?.refresh();
+    this.sideBox?.refresh();
+    this.host.chats.refresh();
+  }
+
+  /** 채팅 창: 이모트 줄 + 채팅 칸 4개(전체 = 판 모두, 팀 = 우리 편(팀전만), 친구 귓속말, 길드) */
   private buildChat(): HTMLElement {
     const team = this.team;
-    this.chat = new ChatBox({
-      placeholder: '판 사람들에게 이야기하기',
-      channels: team
-        ? [{ id: 'match', label: '모두', placeholder: '모두에게' }, { id: 'side', label: '우리 편', placeholder: '우리 편에게' }]
-        : [{ id: 'match', label: '모두' }],
+    const common = {
       myUid: () => this.host.myUid(),
-      empty: team ? '이 판의 사람들끼리 이야기합니다. 우리 편만 보게 하려면 \'우리 편\'을 고르세요.' : '이 판의 사람들끼리 이야기합니다.',
-      onSend: (text, ch) => this.host.send({ t: 'chat', ch, text }),
-      colorOf: (l) => (l.seat !== undefined ? SEAT_CSS[this.tint[l.seat] ?? l.seat] : undefined),
+      colorOf: (l: ChatLine) => (l.seat !== undefined ? SEAT_CSS[this.tint[l.seat] ?? l.seat] : undefined),
       mutedUntil: () => this.host.mutedUntil?.() ?? 0,
-      onName: (l) => {
-        if (l.uid === this.host.myUid() || !l.uid) return;
-        const rel = this.host.friendRel(l.uid);
-        const actions: ModalAction[] = [
-          { label: '닫기', back: true },
-          { label: '차단', danger: true, onClick: () => { block(l.uid, l.name); this.chat?.refresh(); toast(`${l.name}님을 차단했습니다`); } },
-          { label: '신고', onClick: () => this.report(l, 'chat') },
-        ];
-        if (!rel) actions.push({ label: '친구 신청', primary: true, onClick: () => this.host.send({ t: 'friendAdd', uid: l.uid }) });
-        if (rel === 'got') actions.push({ label: '친구 수락', primary: true, onClick: () => this.host.send({ t: 'friendAccept', uid: l.uid }) });
-        const note = rel === 'friend' ? '친구입니다. ' : rel === 'sent' ? '친구 신청을 보냈어요. ' : '';
-        showModal(l.name, `${note}차단하면 이 사람의 채팅 글과 부르기가 보이지 않습니다. 차단 목록은 이 기기에만 저장되고, 로비 오른쪽 위 정보 버튼에서 풀 수 있습니다.`, actions, { dismissable: true });
-      },
-    });
+      onName: (l: ChatLine) => this.nameMenu(l),
+      onSend: (text: string, ch: ChatLine['ch']) => this.host.send({ t: 'chat', ch, text }),
+    };
+    this.matchBox = new ChatBox({ ...common, placeholder: '이 판의 모두에게', channels: [{ id: 'match', label: '모두' }], empty: '이 판의 사람들끼리 이야기합니다.' });
+    this.sideBox = new ChatBox({ ...common, placeholder: '우리 편에게', channels: [{ id: 'side', label: '우리 편' }], empty: '우리 편끼리만 보이는 채팅이에요.' });
+    const chats = this.host.chats;
+    this.hub = new ChatHub({
+      all: () => ({ box: this.matchBox! }),
+      team: () => ({ box: this.sideBox!, off: () => (team ? '' : '팀전(2:2·3:3)에서 우리 편끼리 이야기할 수 있어요') }),
+      friend: () => chats.friendPane(),
+      guild: () => chats.guildPane(),
+    }, () => !!this.chatPanel && !this.chatPanel.hidden);
     const emotes = el('div', { class: 'm-chat-emotes' });
     for (const id of EMOTES) {
       const b = el('button', { type: 'button', class: 'emote-btn small' }, icon(`emote_${id}`, '', 26), el('span', {}, EMOTE_TEXT[id]));
@@ -325,9 +357,10 @@ export class MatchView {
     }
     const close = el('button', { type: 'button', class: 'btn small ghost' }, '닫기');
     close.addEventListener('click', () => this.toggleChat(false));
-    const panel = el('div', { class: 'm-chat' }, el('div', { class: 'row m-chat-head' }, el('b', {}, '판 채팅'), el('div', { class: 'grow' }), close), emotes, this.chat.el);
+    const panel = el('div', { class: 'm-chat' }, el('div', { class: 'row m-chat-head' }, el('b', {}, '채팅'), el('div', { class: 'grow' }), close), emotes, this.hub.el);
     panel.hidden = true;
     this.chatPanel = panel;
+    this.hub.mount();
     return panel;
   }
 
@@ -338,8 +371,8 @@ export class MatchView {
     r.hidden = false;
     this.roundEl = el('div', { class: 'm-round' });
     this.weatherEl = el('div', { class: 'm-weather' });
-    // 다른 사람이 있는 온라인 판: 채팅 창(이모트 포함). 혼자 하는 연습: 이모트만
-    const chatOn = !this.local && !this.watching && this.seats.some((x) => x.seat !== this.seat && !x.bot);
+    // 온라인 판: 채팅 창(이모트 포함, 친구·길드 채팅도 된다). 기기 안에서 도는 연습·튜토리얼과 관전: 이모트만
+    const chatOn = !this.local && !this.watching;
     const emoteBtn = el('button', { type: 'button', class: 'icon-btn small m-chatbtn', 'aria-label': chatOn ? '채팅' : '이모트' }, icon('emote_hi', chatOn ? '채팅' : '이모트', 22), el('i', { class: 'tab-badge', hidden: '' }));
     if (chatOn) {
       this.chatBtn = emoteBtn;
@@ -1150,11 +1183,11 @@ export class MatchView {
 
   /** 판에서 신고 창 열기 */
   private report(who: { uid: string; name: string }, hint: ReportReason): void {
-    openReport(who, (m) => this.host.send(m), { hint, onBlock: () => { this.chat?.refresh(); toast(`${who.name}님을 차단했습니다`); } });
+    openReport(who, (m) => this.host.send(m), { hint, onBlock: () => { this.refreshBoxes(); toast(`${who.name}님을 차단했습니다`); } });
   }
 
   /** 프로필이 바뀌었을 때(채팅 막힘) */
-  syncMute(): void { this.chat?.syncMute(); }
+  syncMute(): void { this.matchBox?.syncMute(); this.sideBox?.syncMute(); this.host.chats.syncMute(); }
 
   private openEmotes(): void {
     const box = el('div', { class: 'emote-grid' });

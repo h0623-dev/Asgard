@@ -13,6 +13,8 @@
  * - 채팅: 광장(판 밖의 모두) · 방 · 판(모두 / 우리 편). 글은 src/shared/chat.ts 로 다듬고(욕설·주소 가림) 같은 곳의 사람에게만
  *   보낸다. 저장하지 않는다 — 광장의 최근 글 PLAZA_HISTORY 개만 메모리에 두어 새로 들어온 사람에게 보여 준다
  * - 광장 접속자 목록(이름·대표 캐릭터·상태)과 방으로 부르기(초대)
+ * - 귓속말: 접속한 친구 한 명에게만(chat 의 ch 'friend', to). 길드(src/shared/guild.ts): 만들기·들어가기·나가기·내보내기·길드장 넘기기·공지,
+ *   길드 채팅은 접속한 길드원에게. 길드 채팅의 최근 글 GUILD_HISTORY 개만 메모리에 둔다(저장하지 않는다)
  * - 친구(src/shared/friends.ts): 이름(접속한 사람)이나 친구 코드로 신청 → 받은 사람이 수락하면 친구. 친구 목록은 저장소에 두고,
  *   친구의 지금 상태(로비·방·대전 중·접속 안 함)와 방 코드를 plazaMs 마다 바뀌었을 때 보낸다. 친구가 접속하면 알린다
  * - 신고(src/shared/report.ts): 신고를 저장소에 남기고(신고된 사람의 최근 채팅 글을 함께), 채팅·닉네임 신고가 여럿 쌓이면
@@ -29,6 +31,9 @@ import { CHAR_IDS, MODES, boardFits, boardFor, isBoardId, isModeId, type BoardId
 import { cleanChat, hasBadWord } from '../src/shared/chat.ts';
 import { addMail, claimMail, claimMission, dailyUpdate, track, trackMatch } from '../src/shared/daily.ts';
 import { FRIEND_GOT_MAX, FRIEND_MAX, FRIEND_SENT_MAX, normalizeFriendCode, type FriendRel } from '../src/shared/friends.ts';
+import {
+  GUILD_COST, GUILD_GAP_MS, GUILD_HISTORY, GUILD_KICK_MS, GUILD_LIST_MAX, GUILD_MAX, GUILD_NAME_MAX, GUILD_NOTICE_MAX, guildNameError,
+} from '../src/shared/guild.ts';
 import { setDeck, useDeck, deckOf } from '../src/shared/deck.ts';
 import { claimDex } from '../src/shared/dex.ts';
 import { botLook, buyDeco, lookOf, wearDeco, type Look } from '../src/shared/deco.ts';
@@ -46,17 +51,17 @@ import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs, startDelayMs,
   RANKING_MAX, WATCH_MAX,
-  type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
+  type BoardPick, type LiveMatch, type ChatChannel, type ChatLine, type ClientMsg, type Friend, type GuildInfo, type GuildMember, type GuildRow, type OnlineUser, type RankRow, type RecordSummary, type SeatInfo, type ServerMsg, type UserState,
 } from '../src/shared/protocol.ts';
 import {
   act, createGame, eventFor, isTeamMode, isVersus, resultPlace, viewFor, waitingSeats,
   type Action, type GameEvent, type GameState, type TeamMember,
 } from '../src/shared/rules.ts';
-import { gemPack, packGems } from '../src/shared/wallet.ts';
+import { gemPack, packGems, pay } from '../src/shared/wallet.ts';
 import type { GoogleVerifier } from './google.ts';
 import { PLAY_PACKAGE, parsePurchase, type PlayVerifier } from './play-billing.ts';
 import type { AdminAct, AdminGift, AdminGiftCreate, AdminReport } from './admin.ts';
-import { googleKey, guestName, hashToken, publicId, type ProfileStore, type ReportRow } from './store.ts';
+import { googleKey, guestName, hashToken, publicId, type GuildRec, type ProfileStore, type ReportRow } from './store.ts';
 import {
   GIFT_BATCH_MAX, GIFT_CODE_CHARS, GIFT_CODE_LEN, GIFT_TRY_MAX, GIFT_TRY_MS, cleanGiftReward, giftText, giveGift, normalizeGiftCode, type GiftReward,
 } from '../src/shared/gift.ts';
@@ -106,6 +111,12 @@ const pointsOf = (p: Profile, season: string): number | undefined => (p.rank.sea
 /** 친구 관계 하나(접속할 때와 바뀔 때 저장소에서 읽어 둔다). 이름 등은 읽은 때의 것, 접속한 친구는 지금 것을 쓴다 */
 interface FriendRec { id: string; uid: string; rel: FriendRel; at: number; name: string; lead: CharId; games: number; firsts: number; points?: number }
 const countRel = (list: { rel: FriendRel }[], rel: FriendRel) => list.filter((f) => f.rel === rel).length;
+/** 길드 채팅의 지난 글을 메모리에 두는 시간 */
+const GUILD_HISTORY_MS = 24 * 3600_000;
+/** 읽어 둔 길드 정보를 다시 쓰는 시간(길드원의 이름·대표 캐릭터는 접속한 사람이면 바로 바뀐다) */
+const GUILD_CACHE_MS = 60_000;
+/** 읽어 둔 길드원 한 명(접속하지 않은 사람의 이름·대표 캐릭터·판 수) */
+interface GuildCacheMember { id: string; uid: string; at: number; name: string; lead: CharId; games: number; points?: number }
 
 
 /**
@@ -166,6 +177,12 @@ class Session {
   lastFriendAdd = 0;
   /** 이 연결에서 친구 신청을 보낸 계정 → 그때 */
   requested = new Map<string, number>();
+  /** 든 길드 id */
+  guild: string | null = null;
+  /** 마지막으로 보낸 길드 정보(바뀌었을 때만 다시 보낸다) */
+  lastGuild = '';
+  lastGuildAct = 0;
+  lastGuildList = 0;
   /** 관전하는 판 */
   watching: Match | null = null;
   /** 확인 중인 결제 수 */
@@ -240,7 +257,14 @@ export class GameServer {
   /** 프로필 id → 그 사람의 최근 채팅 글(신고에 붙인다. 메모리에만, EVIDENCE_MS 가 지나면 버린다) */
   /** 계정 → 틀린 선물 코드를 넣은 때(GIFT_TRY_MS 안의 것만 센다) */
   private giftFails = new Map<string, number[]>();
-  private recentChat = new Map<string, { at: number; ch: ChatChannel; text: string }[]>();
+  /** to: 귓속말을 받은 계정, g: 길드 채팅의 길드(신고한 사람이 받은 귓속말·같은 길드 글만 증거로 붙인다) */
+  private recentChat = new Map<string, { at: number; ch: ChatChannel; text: string; to?: string; g?: string }[]>();
+  /** 길드 id → 길드 채팅의 최근 글(메모리에만, GUILD_HISTORY_MS 가 지나면 버린다) */
+  private guildChat = new Map<string, ChatLine[]>();
+  /** 길드 id → 저장소에서 읽은 길드와 길드원(GUILD_CACHE_MS 동안 다시 쓴다. 길드가 바뀌면 버린다) */
+  private guildCache = new Map<string, { at: number; rec: GuildRec; members: GuildCacheMember[] }>();
+  /** `${길드}\n${계정}` → 길드장이 내보낸 사람이 다시 들어올 수 있는 때 */
+  private guildBans = new Map<string, number>();
   /** 마지막으로 보낸 접속자 목록(바뀌었을 때만 다시 보낸다) */
   private lastUsers = '';
   /** 읽어 둔 랭킹(RANKING_CACHE_MS 동안 다시 쓴다) */
@@ -437,7 +461,7 @@ export class GameServer {
         });
         return;
       case 'googleSwitch': this.googleSwitch(s); return;
-      case 'chat': this.chat(s, msg.ch, msg.text); return;
+      case 'chat': this.chat(s, msg.ch, msg.text, msg.to); return;
       case 'report': this.report(s, msg.uid, msg.reason, msg.text); return;
       case 'plaza': this.plaza(s, msg.open === true); return;
       case 'invite': this.invite(s, msg.uid); return;
@@ -468,6 +492,14 @@ export class GameServer {
         });
         return;
       case 'purchases': this.sendPurchases(s); return;
+      case 'guild': this.pushGuild(s, true, true); return;
+      case 'guildList': this.guildList(s, msg.q); return;
+      case 'guildCreate': this.guildCreate(s, msg.name); return;
+      case 'guildJoin': this.guildJoin(s, msg.id); return;
+      case 'guildLeave': this.guildLeave(s); return;
+      case 'guildKick': this.guildKick(s, msg.uid); return;
+      case 'guildMaster': this.guildMaster(s, msg.uid); return;
+      case 'guildNotice': this.guildNotice(s, msg.text); return;
       default: return;
     }
   }
@@ -515,6 +547,9 @@ export class GameServer {
     if (day.attended) this.send(s, { t: 'attend', ...day.attended });
     this.pushFriends(s, true);
     this.friendOnline(s);
+    s.guild = this.store.guildOf(profile.id)?.id ?? null;
+    s.lastGuild = '';
+    this.pushGuild(s, true, true);
     const m = this.active.get(profile.id);
     if (m && !m.ended) this.resume(s, m);
   }
@@ -592,6 +627,8 @@ export class GameServer {
     this.leaveRoom(s);
     this.unwatch(s, false);
     const friends = s.friends.map((f) => f.id);
+    if (s.guild) this.dropFromGuild(s.profile!, 'left');
+    s.guild = null;
     this.store.delete(id);
     this.recentChat.delete(id);
     if (this.online.get(id) === s) this.online.delete(id);
@@ -1148,7 +1185,7 @@ export class GameServer {
    * 채팅: 글을 다듬어(cleanChat) 같은 곳의 사람에게 보낸다. 광장은 판 밖의 모두, 방은 방 사람,
    * 판은 그 판의 사람(side 는 같은 편만). 서버 기록(로그)에 글을 남기지 않는다
    */
-  private chat(s: Session, ch: unknown, raw: unknown): void {
+  private chat(s: Session, ch: unknown, raw: unknown, toUid?: unknown): void {
     if (!CHAT_CHANNELS.includes(ch as ChatChannel) || typeof raw !== 'string' || raw.length > 1000) return;
     const text = cleanChat(raw);
     if (!text) return;
@@ -1159,6 +1196,7 @@ export class GameServer {
     if (s.profile!.mutedUntil > now) { err(muteText(s.profile!.mutedUntil)); return; }
     const line = this.chatLine(ch as ChatChannel, text, s);
     let to: Session[];
+    let evidence: { to?: string; g?: string } = {};
     if (ch === 'plaza') {
       if (this.inMatch(s)) { err('판이 끝난 뒤에 광장에서 이야기할 수 있어요'); return; }
       to = [...this.sessions].filter((x) => x.profile && !this.inMatch(x));
@@ -1167,6 +1205,21 @@ export class GameServer {
     } else if (ch === 'room') {
       if (!s.room) { err('방에 있을 때 쓸 수 있어요'); return; }
       to = s.room.members.map((m) => m.s);
+    } else if (ch === 'friend') {
+      // 귓속말: 친구 사이이고 그 친구가 접속해 있을 때만. 받는 사람과 보낸 사람에게만 간다
+      const f = typeof toUid === 'string' ? s.friends.find((x) => x.uid === toUid && x.rel === 'friend') : undefined;
+      if (!f) { err('친구에게만 귓속말을 보낼 수 있어요'); return; }
+      const o = this.online.get(f.id);
+      if (!o?.profile) { err(`${f.name}님이 지금 접속해 있지 않아요`); return; }
+      line.to = f.uid;
+      line.toName = o.profile.name;
+      to = [s, o];
+      evidence = { to: f.id };
+    } else if (ch === 'guild') {
+      if (!s.guild) { err('길드에 들어가면 길드원과 이야기할 수 있어요'); return; }
+      to = this.guildOnline(s.guild);
+      this.keepGuildLine(s.guild, line);
+      evidence = { g: s.guild };
     } else {
       const m = s.match;
       if (!m || m.ended) { err('진행 중인 판이 없습니다'); return; }
@@ -1177,25 +1230,248 @@ export class GameServer {
     }
     s.lastChat = now;
     s.lastChatText = text;
-    this.keepChat(s.profile!.id, ch as ChatChannel, text, now);
+    this.keepChat(s.profile!.id, ch as ChatChannel, text, now, evidence);
     for (const x of to) this.send(x, { t: 'chat', line });
     if (ch === 'plaza') this.quietProfile(s, track(s.profile!, 'chat', 1, now)); // 하루 미션 '광장에서 이야기하기'
   }
 
   /** 신고에 붙일 최근 채팅 글을 메모리에 둔다(EVIDENCE_LINES 줄, EVIDENCE_MS 동안) */
-  private keepChat(id: string, ch: ChatChannel, text: string, now: number): void {
+  private keepChat(id: string, ch: ChatChannel, text: string, now: number, extra: { to?: string; g?: string } = {}): void {
     const lines = (this.recentChat.get(id) ?? []).filter((l) => now - l.at < EVIDENCE_MS);
-    lines.push({ at: now, ch, text });
+    lines.push({ at: now, ch, text, ...extra });
     this.recentChat.set(id, lines.slice(-EVIDENCE_LINES));
   }
 
   /** 오래된 채팅 글 버리기(20초마다) */
   private sweepChat(now: number): void {
+    for (const [id, lines] of this.guildChat) {
+      const keep = lines.filter((l) => now - l.at < GUILD_HISTORY_MS);
+      if (!keep.length) this.guildChat.delete(id);
+      else if (keep.length !== lines.length) this.guildChat.set(id, keep);
+    }
     for (const [id, lines] of this.recentChat) {
       const keep = lines.filter((l) => now - l.at < EVIDENCE_MS);
       if (!keep.length) this.recentChat.delete(id);
       else if (keep.length !== lines.length) this.recentChat.set(id, keep);
     }
+  }
+
+  // ── 길드 ──
+  /** 접속한 길드원 */
+  private guildOnline(id: string): Session[] {
+    return [...this.sessions].filter((x) => x.profile && x.guild === id);
+  }
+
+  private keepGuildLine(id: string, line: ChatLine): void {
+    const list = this.guildChat.get(id) ?? [];
+    list.push(line);
+    if (list.length > GUILD_HISTORY) list.splice(0, list.length - GUILD_HISTORY);
+    this.guildChat.set(id, list);
+  }
+
+  /** 길드 알림 한 줄(들어옴·나감·길드장·공지): 길드 채팅에 남기고 접속한 길드원에게 */
+  private guildNote(id: string, text: string): void {
+    const line = this.chatLine('guild', text);
+    this.keepGuildLine(id, line);
+    for (const o of this.guildOnline(id)) this.send(o, { t: 'chat', line });
+  }
+
+  /** 저장소에서 길드와 길드원을 읽는다(GUILD_CACHE_MS 동안 다시 쓴다). 길드가 없으면 null */
+  private loadGuild(id: string): { rec: GuildRec; members: GuildCacheMember[] } | null {
+    const now = Date.now();
+    const c = this.guildCache.get(id);
+    if (c && now - c.at < GUILD_CACHE_MS) return c;
+    const rec = this.store.guild(id);
+    if (!rec) { this.guildCache.delete(id); return null; }
+    const season = seasonOf(now);
+    const members = this.store.guildMembers(id).flatMap((m): GuildCacheMember[] => {
+      const p = this.online.get(m.profile)?.profile ?? this.store.byId(m.profile);
+      if (!p) return [];
+      const points = pointsOf(p, season);
+      return [{ id: m.profile, uid: publicId(m.profile), at: m.at, name: p.name, lead: p.team[0], games: p.stats.games, ...(points !== undefined ? { points } : {}) }];
+    });
+    const entry = { at: now, rec, members };
+    this.guildCache.set(id, entry);
+    return entry;
+  }
+
+  /** 길드 정보(앱에 보내는 모양): 길드장 먼저, 그다음 들어온 차례. 접속한 길드원은 지금 이름·상태로 */
+  private guildView(id: string): GuildInfo | null {
+    const g = this.loadGuild(id);
+    if (!g) return null;
+    const season = seasonOf(Date.now());
+    const members = g.members.map((m): GuildMember => {
+      const o = this.online.get(m.id);
+      const p = o?.guild === id ? o.profile : null;
+      const points = p ? pointsOf(p, season) : m.points;
+      return {
+        uid: m.uid, name: p?.name ?? m.name, lead: p?.team[0] ?? m.lead, master: m.id === g.rec.master,
+        state: o && p ? this.stateOf(o) : 'off', at: m.at, games: p?.stats.games ?? m.games, ...(points !== undefined ? { points } : {}),
+      };
+    }).sort((a, b) => Number(b.master) - Number(a.master) || a.at - b.at);
+    return { id, name: g.rec.name, notice: g.rec.notice, max: GUILD_MAX, at: g.rec.at, members };
+  }
+
+  /** 내 길드 정보를 보낸다(바뀌었을 때만, force 면 늘). history: 길드 채팅 지난 글도 */
+  private pushGuild(s: Session, force = false, history = false): void {
+    if (!s.profile) return;
+    let guild = s.guild ? this.guildView(s.guild) : null;
+    if (s.guild && !guild) s.guild = null; // 그사이 길드가 없어졌다
+    if (guild && !guild.members.some((m) => m.uid === s.uid)) { s.guild = null; guild = null; }
+    const json = JSON.stringify(guild);
+    if (!force && json === s.lastGuild) return;
+    s.lastGuild = json;
+    this.send(s, { t: 'guild', guild, ...(history ? { history: guild ? this.guildChat.get(guild.id) ?? [] : [] } : {}) });
+  }
+
+  /** 길드가 바뀌었다: 읽어 둔 것을 버리고 접속한 길드원에게 다시 보낸다 */
+  private guildChanged(id: string): void {
+    this.guildCache.delete(id);
+    for (const o of this.guildOnline(id)) this.pushGuild(o);
+  }
+
+  /** plazaMs 마다: 길드원의 상태(접속·방·대전 중)가 바뀌었으면 다시 보낸다(판 도중인 사람은 끝난 뒤에) */
+  private pushAllGuilds(): void {
+    const now = Date.now();
+    for (const [id, c] of this.guildCache) if (now - c.at > GUILD_CACHE_MS) this.guildCache.delete(id);
+    for (const [k, until] of this.guildBans) if (until < now) this.guildBans.delete(k);
+    for (const s of this.sessions) if (s.profile && s.guild && !this.inMatch(s)) this.pushGuild(s);
+  }
+
+  /** 길드 일은 GUILD_GAP_MS 에 한 번 */
+  private guildGap(s: Session): boolean {
+    const now = Date.now();
+    if (now - s.lastGuildAct < GUILD_GAP_MS) { this.send(s, { t: 'error', message: '잠시 뒤에 다시 해 주세요' }); return false; }
+    s.lastGuildAct = now;
+    return true;
+  }
+
+  /** 들어갈 길드 목록(q: 이름 찾기) */
+  private guildList(s: Session, q: unknown): void {
+    const now = Date.now();
+    if (now - s.lastGuildList < 1000) return;
+    s.lastGuildList = now;
+    const query = typeof q === 'string' ? q.trim().slice(0, GUILD_NAME_MAX) : '';
+    const list = this.store.guildList(query, GUILD_LIST_MAX).map((g): GuildRow => ({
+      id: g.id, name: g.name, notice: g.notice, members: g.members, max: GUILD_MAX,
+      master: (this.online.get(g.master)?.profile ?? this.store.byId(g.master))?.name ?? '',
+    }));
+    this.send(s, { t: 'guildList', list });
+  }
+
+  /** 길드 만들기: 코인 GUILD_COST 를 쓰고 길드장이 된다 */
+  private guildCreate(s: Session, raw: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (s.guild) { err('이미 길드에 들어 있어요. 나간 뒤에 만들 수 있어요'); return; }
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    const bad = guildNameError(name);
+    if (bad) { err(bad); return; }
+    if (s.profile!.coins < GUILD_COST) { err(`길드를 만들려면 ${GUILD_COST.toLocaleString('ko-KR')}코인이 있어야 해요`); return; }
+    if (!this.guildGap(s)) return;
+    const paid = pay(s.profile!, GUILD_COST, 'coins');
+    if (!paid) return;
+    const rec = this.store.createGuild(name, s.profile!.id, Date.now());
+    if (!rec) { err('같은 이름의 길드가 있어요. 다른 이름을 지어 주세요'); return; }
+    this.applyProfile(s, { ok: true, profile: paid, note: `'${name}' 길드를 만들었어요` });
+    s.guild = rec.id;
+    this.log('guild created');
+    this.guildNote(rec.id, `${s.profile!.name}님이 길드를 만들었어요`);
+    this.pushGuild(s, true, true);
+  }
+
+  /** 길드 들어가기(목록에서 골라 바로) */
+  private guildJoin(s: Session, id: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (typeof id !== 'string' || id.length > 40) return;
+    if (s.guild) { err('이미 길드에 들어 있어요. 나간 뒤에 들어갈 수 있어요'); return; }
+    const rec = this.store.guild(id);
+    if (!rec) { err('그 길드를 찾을 수 없어요(없어졌을 수 있어요)'); return; }
+    const ban = this.guildBans.get(`${id}\n${s.profile!.id}`) ?? 0;
+    if (ban > Date.now()) { err(`이 길드에는 ${kstTime(ban)}부터 다시 들어갈 수 있어요`); return; }
+    if (this.store.guildMembers(id).length >= GUILD_MAX) { err('길드 인원이 다 찼어요'); return; }
+    if (!this.guildGap(s)) return;
+    if (!this.store.joinGuild(id, s.profile!.id, Date.now())) { err('길드에 들어가지 못했어요'); return; }
+    s.guild = id;
+    this.guildChanged(id);
+    this.guildNote(id, `${s.profile!.name}님이 길드에 들어왔어요`);
+    this.pushGuild(s, true, true);
+    this.send(s, { t: 'notice', message: `'${rec.name}' 길드에 들어왔어요` });
+  }
+
+  /** 길드 나가기. 길드장이 나가면 가장 먼저 들어온 길드원이 길드장, 마지막 한 명이면 길드가 없어진다 */
+  private guildLeave(s: Session): void {
+    if (!s.guild || !this.guildGap(s)) return;
+    this.dropFromGuild(s.profile!, 'left');
+    s.guild = null;
+    this.pushGuild(s, true, true);
+  }
+
+  /** 길드원 한 명을 뺀다(나가기·내보내기·계정 지우기)와 남은 길드원에게 알리기 */
+  private dropFromGuild(p: Profile, why: 'left' | 'kicked'): void {
+    const before = this.loadGuild(this.online.get(p.id)?.guild ?? this.store.guildOf(p.id)?.id ?? '');
+    const r = this.store.leaveGuild(p.id);
+    if (!r) return;
+    if (!r.rec) { this.guildCache.delete(r.id); this.guildChat.delete(r.id); return; }
+    this.guildChanged(r.id);
+    this.guildNote(r.id, why === 'kicked' ? `길드장이 ${p.name}님을 내보냈어요` : `${p.name}님이 길드를 나갔어요`);
+    if (before?.rec.master === p.id && r.rec.master !== p.id) {
+      const next = this.online.get(r.rec.master)?.profile?.name ?? before.members.find((m) => m.id === r.rec!.master)?.name ?? '';
+      if (next) this.guildNote(r.id, `이제 ${next}님이 길드장이에요`);
+    }
+  }
+
+  /** 길드장만: 그 길드원(uid)을 찾는다 */
+  private guildTarget(s: Session, uid: unknown): { rec: GuildRec; target: GuildCacheMember } | null {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (!s.guild || typeof uid !== 'string') return null;
+    const g = this.loadGuild(s.guild);
+    if (!g) return null;
+    if (g.rec.master !== s.profile!.id) { err('길드장만 할 수 있어요'); return null; }
+    const target = g.members.find((m) => m.uid === uid);
+    if (!target) { err('그 길드원을 찾을 수 없어요'); return null; }
+    if (target.id === s.profile!.id) return null;
+    return { rec: g.rec, target };
+  }
+
+  /** 길드장: 길드원 내보내기(내보낸 사람은 GUILD_KICK_MS 동안 다시 못 들어온다) */
+  private guildKick(s: Session, uid: unknown): void {
+    const t = this.guildTarget(s, uid);
+    if (!t || !this.guildGap(s)) return;
+    const o = this.online.get(t.target.id);
+    const p = o?.profile ?? this.store.byId(t.target.id);
+    if (!p) return;
+    this.guildBans.set(`${t.rec.id}\n${t.target.id}`, Date.now() + GUILD_KICK_MS);
+    this.dropFromGuild(p, 'kicked');
+    if (o) {
+      o.guild = null;
+      this.pushGuild(o, true, true);
+      this.send(o, { t: 'notice', message: `'${t.rec.name}' 길드에서 나가게 되었어요` });
+    }
+  }
+
+  /** 길드장: 길드장 넘기기 */
+  private guildMaster(s: Session, uid: unknown): void {
+    const t = this.guildTarget(s, uid);
+    if (!t || !this.guildGap(s)) return;
+    this.store.updateGuild(t.rec.id, { master: t.target.id });
+    this.guildChanged(t.rec.id);
+    const name = this.online.get(t.target.id)?.profile?.name ?? t.target.name;
+    this.guildNote(t.rec.id, `이제 ${name}님이 길드장이에요`);
+  }
+
+  /** 길드장: 공지 한 줄(채팅처럼 다듬는다. 빈 글이면 지운다) */
+  private guildNotice(s: Session, raw: unknown): void {
+    const err = (message: string) => this.send(s, { t: 'error', message });
+    if (!s.guild || typeof raw !== 'string' || raw.length > 200) return;
+    const g = this.loadGuild(s.guild);
+    if (!g) return;
+    if (g.rec.master !== s.profile!.id) { err('길드장만 할 수 있어요'); return; }
+    if (s.profile!.mutedUntil > Date.now()) { err(muteText(s.profile!.mutedUntil)); return; }
+    const notice = raw.trim() ? cleanChat(raw).slice(0, GUILD_NOTICE_MAX) : '';
+    if (notice === g.rec.notice || !this.guildGap(s)) return;
+    this.store.updateGuild(g.rec.id, { notice });
+    this.guildChanged(g.rec.id);
+    this.guildNote(g.rec.id, notice ? `공지: ${notice}` : '공지를 지웠어요');
   }
 
   // ── 신고 ──
@@ -1216,7 +1492,10 @@ export class GameServer {
     if (mine.some((r) => r.target === target.id)) { err('이 사람은 오늘 이미 신고했어요. 운영자가 확인할게요'); return; }
     if (mine.length >= REPORTS_PER_DAY) { err(`신고는 하루에 ${REPORTS_PER_DAY}번까지 할 수 있어요`); return; }
     s.lastReport = now;
-    const chat = (this.recentChat.get(target.id) ?? []).filter((l) => now - l.at < EVIDENCE_MS).slice(-EVIDENCE_LINES);
+    // 다른 사람에게 보낸 귓속말·다른 길드의 글은 붙이지 않는다
+    const chat = (this.recentChat.get(target.id) ?? [])
+      .filter((l) => now - l.at < EVIDENCE_MS && (l.ch !== 'friend' || l.to === me.id) && (l.ch !== 'guild' || l.g === s.guild))
+      .slice(-EVIDENCE_LINES).map(({ at, ch, text }) => ({ at, ch, text }));
     const context = JSON.stringify({ where: this.reportWhere(s, target.id), name: target.name, chat });
     this.store.addReport({
       at: now, reporter: me.id, target: target.id, reason, text: cleanReportText(raw), context, counted: me.stats.games >= REPORTER_MIN_GAMES,
@@ -1233,6 +1512,7 @@ export class GameServer {
     const m = s.match ?? s.watching;
     if (m && m.seats.some((r) => r.profileId === targetId)) return `판(${MODES[m.state.mode].name}, ${m.kind === 'rank' ? '랭크전' : m.kind === 'room' ? '친선전' : '연습'})`;
     if (s.room && s.room.members.some((x) => x.s.profile?.id === targetId)) return '방';
+    if (s.guild && this.online.get(targetId)?.guild === s.guild) return '길드';
     return '광장·친구';
   }
 
@@ -1569,6 +1849,7 @@ export class GameServer {
   /** plazaMs 마다: 친구 상태가 바뀐 사람에게 목록을 다시 보낸다(판 도중인 사람은 끝난 뒤에) */
   private pushAllFriends(): void {
     for (const s of this.sessions) if (s.profile && s.friends.length && !this.inMatch(s)) this.pushFriends(s);
+    this.pushAllGuilds();
     const old = Date.now() - ONLINE_NOTE_MS;
     for (const [id, at] of this.lastSeen) if (at < old) this.lastSeen.delete(id);
   }

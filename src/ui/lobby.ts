@@ -1,6 +1,7 @@
 /**
  * 로비 아래 탭 5개: 홈(마당·랭크전·친선전 방·연습, 스크롤 없는 한 화면) / 캐릭터(팀·레벨업·덱·꾸미기) / 뽑기(확률 공개) /
- * 랭킹(시즌 등급·순위·전적) / 친구(위쪽에서 광장(접속자·채팅)·친구(신청·목록·같이 하기)를 오감).
+ * 랭킹(시즌 등급·순위·전적) / 친구(위쪽에서 광장(접속자·지금 하는 판)·친구(신청·목록·같이 하기)·길드(guild-ui.ts)를 오감).
+ * 채팅은 칸 4개(chat-hub.ts 전체·팀·친구·길드)로 광장·방·길드 화면에 붙는다.
  * 정보(게임 안내·소리·계정·필수 표기)는 머리줄 오른쪽 사람 버튼.
  * 프로필은 서버가 바꾸고(요청만 보낸다), 받은 프로필로 다시 그린다.
  */
@@ -22,13 +23,15 @@ import { TUTORIAL_COINS } from '../shared/tutorial.ts';
 import { hasBadWord } from '../shared/chat.ts';
 import { FRIEND_MAX, formatFriendCode, normalizeFriendCode } from '../shared/friends.ts';
 import {
-  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type LiveMatch, type OnlineUser, type PurchaseLog, type RankRow, type RoomMember, type ServerMsg, type UserState,
+  QUEUE_SECONDS, RANKING_MAX, type BoardPick, type ChatLine, type ClientMsg, type Friend, type GuildInfo, type GuildMember, type GuildRow, type LiveMatch, type OnlineUser, type PurchaseLog, type RankRow, type RoomMember, type ServerMsg, type UserState,
 } from '../shared/protocol.ts';
 import { STORAGE_KEYS } from '../config.ts';
 import { localSaveStorage as storage } from '../platform/storage.ts';
 import { sfx } from '../audio/sound.ts';
 import { block, blockedList, isBlocked, unblock } from './blocks.ts';
 import { ChatBox } from './chat-box.ts';
+import { ChatHub, type HubTab, type SharedChats } from './chat-hub.ts';
+import { GuildPage } from './guild-ui.ts';
 import { DailyUi, sideButton } from './daily-ui.ts';
 import { DeckEditor, deckMix } from './deck-ui.ts';
 import { DecoEditor } from './deco-ui.ts';
@@ -46,6 +49,7 @@ import { standingChar } from './canvas-art.ts';
 import { SummonStage, playSummonFx } from './summon-fx.ts';
 import { sparkIcon, sparkShopBody } from './spark-shop.ts';
 import { onWideChange, toRight, twoPane } from './panes.ts';
+import { STATE_LABEL, cardHead, helpButton, paras } from './card-bits.ts';
 import { SPARK_SHARD, SPARK_SUMMON } from '../shared/sparks.ts';
 import { leadOf } from '../shared/deco.ts';
 import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
@@ -63,6 +67,9 @@ export interface LobbyState {
   /** 친구 목록과 내 친구 코드(서버 friends) */
   friends: Friend[];
   friendCode: string;
+  /** 내 길드(서버 guild)와 들어갈 길드 목록(서버 guildList, 아직 안 받았으면 null) */
+  guild: GuildInfo | null;
+  guilds: GuildRow[] | null;
   /**
    * 다이아 충전. server: 서버가 충전을 받는다(welcome.pay) / support: 이 앱에서 쓸 수 있나(ok, web 브라우저, old 플러그인이 없는 옛 앱) /
    * prices: Google Play 가 알려 준 상품 가격 / history: 충전 기록(창을 열 때 받는다) / busy: 결제 창이 열려 있다
@@ -72,6 +79,8 @@ export interface LobbyState {
 
 export interface LobbyHost {
   readonly state: LobbyState;
+  /** 친구(귓속말)·길드 채팅 창(판 화면과 같이 쓴다) */
+  readonly chats: SharedChats;
   send(msg: ClientMsg): boolean;
   practice(mode: ModeId, board: BoardPick): void;
   /** 튜토리얼(따라 하기 판) */
@@ -106,27 +115,18 @@ const boardIn = (mode: ModeId, b: BoardPick): BoardPick => {
   return list.length === 1 ? list[0] : 'random';
 };
 
-type Tab = 'play' | 'plaza' | 'friends' | 'rank' | 'chars' | 'summon' | 'info';
+type Tab = 'play' | 'plaza' | 'friends' | 'guild' | 'rank' | 'chars' | 'summon' | 'info';
+type Social = 'plaza' | 'friends' | 'guild';
+const isSocial = (t: Tab): t is Social => t === 'plaza' || t === 'friends' || t === 'guild';
 /** 아래 탭 5개. '친구'는 광장·친구 두 화면을 위쪽 버튼으로 오간다. 정보는 머리줄 오른쪽 버튼 */
 type Nav = 'play' | 'chars' | 'summon' | 'rank' | 'social';
 const NAV: [Nav, string][] = [['play', '홈'], ['chars', '캐릭터'], ['summon', '뽑기'], ['rank', '랭킹'], ['social', '친구']];
-const navOf = (t: Tab): Nav | null => (t === 'plaza' || t === 'friends' ? 'social' : t === 'info' ? null : t);
+const navOf = (t: Tab): Nav | null => (isSocial(t) ? 'social' : t === 'info' ? null : t);
 const navIcon = (n: Nav): HTMLElement => (n === 'play' ? icon('die', '홈', 30) : n === 'chars' ? portrait('bazzi', 30)
   : n === 'summon' ? icon('tile_item', '뽑', 30) : n === 'rank' ? uiIcon('crown', '랭') : icon('emote_hi', '친', 30));
 
-/** 제목 줄(제목 + 오른쪽 것들) */
-const cardHead = (title: string, ...right: (Node | string)[]) => el('div', { class: 'card-head' }, el('h3', {}, title), ...right);
-
-/** 긴 설명은 ? 버튼을 누르면 창으로 */
-function helpButton(title: string, body: () => Node | string): HTMLElement {
-  const b = el('button', { type: 'button', class: 'help-btn', 'aria-label': `${title} 설명` }, uiIcon('help', '?'));
-  b.addEventListener('click', () => { sfx('click'); showModal(title, el('div', { class: 'help-body' }, body()), [{ label: '확인', primary: true, back: true }], { dismissable: true }); });
-  return b;
-}
-const paras = (...lines: string[]) => el('div', {}, ...lines.map((t) => el('p', {}, t)));
 /** 랭킹 탭을 열 때 이만큼 지났으면 서버에 다시 묻는다(ms) */
 const RANKING_ASK_MS = 10_000;
-const STATE_LABEL: Record<UserState, string> = { lobby: '로비', room: '방', queue: '대전 찾는 중', match: '대전 중', watch: '관전 중' };
 /** 친구 목록 순서: 로비 → 방 → 대전 찾는 중 → 대전 중 → 관전 중 → 접속 안 함 */
 const STATE_ORDER: Record<UserState | 'off', number> = { lobby: 0, room: 1, queue: 2, match: 3, watch: 4, off: 5 };
 /** 사람 보기에 쓰는 것(접속자 목록 또는 채팅 줄에서) */
@@ -172,15 +172,16 @@ export class Lobby {
   private onlineCount = 0;
   /** 광장: 지금 하는 판(관전할 수 있는 것) */
   private liveMatches: LiveMatch[] = [];
-  /** 광장 탭 밖에서 온 광장 글 수 */
-  private unread = 0;
   /** 서버에 광장을 열었다고 알렸다(접속자 목록을 받는 중) */
   private plazaSent = false;
   private tabBtns = new Map<Nav, HTMLButtonElement>();
   /** 아래 탭을 그린 때 에셋이 있었는지(시작할 때 에셋 확인보다 먼저 만들어지므로 그 뒤에 다시 그린다) */
   private navArt: boolean | null = null;
   /** '친구' 탭에서 마지막으로 본 화면 */
-  private social: 'plaza' | 'friends' = 'plaza';
+  private social: Social = 'plaza';
+  /** 채팅 칸 4개(광장·방·길드 화면에 옮겨 붙인다) */
+  private readonly hub: ChatHub;
+  private readonly guildPage: GuildPage;
   /** 친구 탭에 넣고 있는 친구 코드 */
   private friendInput = '';
   /** '같이 하기': 방을 만든 뒤 이 친구를 부른다 */
@@ -248,6 +249,24 @@ export class Lobby {
       onName: (l) => this.showPerson(this.personOf(l)),
       mutedUntil,
     });
+    const offline = () => (this.online ? '' : '서버에 연결된 뒤에 이야기할 수 있습니다');
+    this.hub = new ChatHub({
+      all: () => ({ box: this.plazaBox, off: offline }),
+      team: () => ({ box: this.roomBox, off: () => offline() || (this.host.state.room ? '' : '방에 들어가면 같은 방 사람과 이야기해요') }),
+      friend: () => this.host.chats.friendPane(),
+      guild: () => this.host.chats.guildPane(),
+    }, () => !this.root.hidden && this.hub.el.isConnected);
+    this.hub.onUnread = () => this.renderNav();
+    this.guildPage = new GuildPage({
+      get guild() { return host.state.guild; },
+      get guilds() { return host.state.guilds; },
+      get uid() { return host.state.uid; },
+      get profile() { return host.state.profile; },
+      get online() { return host.state.net === 'online'; },
+      send: (msg) => host.send(msg),
+      render: () => this.render(),
+      person: (m) => this.showPerson(this.personOfMember(m)),
+    });
   }
 
   show(): void { this.root.hidden = false; }
@@ -255,7 +274,8 @@ export class Lobby {
   /** 탭 옮기기 */
   private go(tab: Tab): void {
     this.tab = tab;
-    if (tab === 'plaza' || tab === 'friends') this.social = tab;
+    if (isSocial(tab)) this.social = tab;
+    if (tab === 'guild') this.guildPage.open();
     this.body.scrollTop = 0;
     this.render();
   }
@@ -277,6 +297,7 @@ export class Lobby {
     this.syncPlaza();
     this.topUp.refresh();
     for (const box of [this.plazaBox, this.roomBox]) box.syncMute(); // 채팅 막힘(신고 누적)이 바뀌었을 수 있다
+    this.host.chats.syncMute();
     if (this.root.hidden) return;
     const scroll = this.body.scrollTop;
     // 입력 중인 칸(채팅·방 코드)은 다시 그린 뒤에도 그대로 이어 쓰게 한다
@@ -289,7 +310,6 @@ export class Lobby {
       if (room && this.host.state.room?.host) this.host.send({ t: 'invite', uid: this.pendingInvite.uid });
       this.pendingInvite = null;
     }
-    if (this.tab === 'plaza') this.unread = 0;
     if (this.tab === 'rank' && this.online && Date.now() - this.rankAsked > RANKING_ASK_MS) {
       this.rankAsked = Date.now();
       this.host.send({ t: 'ranking' });
@@ -298,12 +318,13 @@ export class Lobby {
     this.renderNav();
     this.daily.refresh();
     const content = this.tab === 'play' ? this.playTab() : this.tab === 'plaza' ? this.social2(this.plazaTab()) : this.tab === 'friends' ? this.social2(this.friendsTab())
+      : this.tab === 'guild' ? this.social2(this.guildPage.view(this.chatCard('guild', 'guild')))
       : this.tab === 'rank' ? this.rankTab() : this.tab === 'chars' ? this.charsTab() : this.tab === 'summon' ? this.summonTab() : this.infoTab();
     this.body.classList.toggle('home', this.tab === 'play' && !(this.online && this.host.state.room));
     this.body.classList.toggle('summon', this.tab === 'summon');
     this.body.replaceChildren(twoPane(content));
     this.body.scrollTop = scroll;
-    for (const box of [this.plazaBox, this.roomBox]) if (box.el.isConnected) box.reattached();
+    this.hub.reattached();
     if (keep?.node.isConnected) {
       keep.node.focus({ preventScroll: true });
       try { keep.node.setSelectionRange(keep.start, keep.end); } catch { /* 숫자 칸 등 */ }
@@ -329,7 +350,7 @@ export class Lobby {
     for (const [id, b] of this.tabBtns) {
       b.classList.toggle('active', id === cur);
       const badge = b.querySelector('.tab-badge') as HTMLElement;
-      const n = id === 'social' ? this.unread + this.friendRequests().length : id === 'chars' ? this.dex.pending() : 0;
+      const n = id === 'social' ? this.socialUnread() : id === 'chars' ? this.dex.pending() : 0;
       badge.textContent = n > 99 ? '99+' : String(n);
       badge.hidden = n === 0;
     }
@@ -345,17 +366,50 @@ export class Lobby {
   }
 
   // ── 채팅·광장(앱이 서버 메시지를 넘겨준다) ──
-  onChat(line: ChatLine): void {
-    if (line.ch === 'plaza') {
-      const shown = this.plazaBox.add(line);
-      if (shown && !line.sys && line.uid !== this.host.state.uid && (this.tab !== 'plaza' || this.root.hidden)) {
-        this.unread++;
-        this.renderNav();
-      }
-    } else if (line.ch === 'room') {
-      this.roomBox.add(line);
-    }
+  /** shown: 친구·길드 글은 앱이 먼저 채팅 창에 넣고 보이는 줄인지 알려 준다 */
+  onChat(line: ChatLine, shown?: boolean): void {
+    if (line.ch === 'plaza') shown = this.plazaBox.add(line);
+    else if (line.ch === 'room') shown = this.roomBox.add(line);
+    else if (line.ch !== 'friend' && line.ch !== 'guild') return;
+    if (!shown) return;
+    this.hub.note(line, this.host.state.uid);
+    // 귓속말은 채팅을 보고 있지 않으면 잠깐 알린다
+    if (line.ch === 'friend' && !line.sys && line.uid !== this.host.state.uid && !this.root.hidden
+      && !(this.hub.current === 'friend' && this.hub.el.isConnected)) toast(`${line.name}님의 귓속말: ${line.text}`);
   }
+
+  /** 친구 탭 숫자: 안 읽은 채팅(전체·친구·길드)과 받은 친구 신청 */
+  private socialUnread(): number {
+    return this.hub.unreadOf('all') + this.hub.unreadOf('friend') + this.hub.unreadOf('guild') + this.friendRequests().length;
+  }
+
+  /** 채팅 칸 카드: place 마다 처음엔 want 칸을 연다(광장 → 전체, 방 → 팀, 길드 화면 → 길드) */
+  private chatCard(place: string, want: HubTab): HTMLElement {
+    this.hub.at(place, want);
+    return toRight(el('section', { class: `card hub-card hub-${place} ${place === 'room' ? 'room-chat' : 'plaza-chat'}` },
+      cardHead('채팅', helpButton('채팅', () => paras(
+        '전체: 판 밖에 있는 모든 사람에게 보여요(판 안에서는 그 판의 모두).',
+        '팀: 같은 방 사람에게 보여요(판 안에서는 우리 편, 팀전만).',
+        '친구: 접속한 친구 한 명에게만 보내는 귓속말이에요. 받은 귓속말의 이름을 누르면 그 친구에게 답해요.',
+        '길드: 접속한 길드원 모두에게 보여요.',
+        '욕설·주소·전화번호는 가려지고, 채팅은 저장되지 않습니다. 이름을 누르면 친구 신청·차단·신고를 할 수 있어요.'))),
+      this.hub.el));
+  }
+
+  /** 앱: 친구·길드 채팅의 이름을 눌렀다(판 밖에서) */
+  personFromLine(l: ChatLine): void { this.showPerson(this.personOf(l)); }
+
+  /** 길드 화면으로(채팅 칸의 '길드 찾기') */
+  openGuild(): void { this.go('guild'); }
+
+  /** 내 길드가 바뀌었다(서버 guild) */
+  onGuild(): void {
+    if (this.tab === 'guild') this.render();
+    else if (this.hub.el.isConnected) this.hub.mount();
+  }
+
+  /** 길드 목록을 받았다(서버 guildList) */
+  onGuildList(): void { if (this.tab === 'guild') this.render(); }
 
   onPlaza(m: Extract<ServerMsg, { t: 'plaza' }>): void {
     this.users = m.users;
@@ -380,7 +434,10 @@ export class Lobby {
   /** 친구 목록이 바뀌었다(서버 friends) */
   onFriends(): void {
     if (this.tab === 'friends' || this.tab === 'plaza') this.render();
-    else this.renderNav();
+    else {
+      this.renderNav();
+      if (this.hub.el.isConnected && this.hub.current === 'friend') this.hub.mount(); // 받는 친구 고르기를 새로
+    }
   }
 
   /** 친구 소식: 로비를 보고 있을 때만 잠깐 띄운다(못 보면 친구 탭 숫자로 남는다) */
@@ -669,7 +726,6 @@ export class Lobby {
       swap.addEventListener('click', () => this.host.send({ t: 'roomSide' }));
       call.append(swap);
     }
-    this.roomBox.setEnabled(true);
     const leave = el('button', { type: 'button', class: 'btn' }, '나가기');
     leave.addEventListener('click', () => this.host.send({ t: 'leave' }));
     let go: HTMLElement;
@@ -679,7 +735,7 @@ export class Lobby {
     } else go = el('div', { class: 'room-wait disp' }, '방장이 시작해요');
     return el('div', { class: 'tab-room' }, head,
       el('section', { class: 'card room' }, list, call),
-      toRight(el('section', { class: 'card room-chat' }, this.roomBox.el)),
+      this.chatCard('room', 'team'),
       el('div', { class: 'room-actions' }, leave, go));
   }
 
@@ -711,7 +767,12 @@ export class Lobby {
   /** 친구 탭: 위에 광장 / 친구 버튼 */
   private social2(view: HTMLElement): HTMLElement {
     const seg = el('div', { class: 'seg tab-seg' });
-    for (const [v, label, n] of [['plaza', '광장', this.unread], ['friends', '친구', this.friendRequests().length]] as const) {
+    const segs: [Social, string, number][] = [
+      ['plaza', '광장', this.hub.unreadOf('all') + this.hub.unreadOf('friend')],
+      ['friends', '친구', this.friendRequests().length],
+      ['guild', '길드', this.hub.unreadOf('guild')],
+    ];
+    for (const [v, label, n] of segs) {
       const badge = el('i', { class: 'tab-badge' }, n > 99 ? '99+' : String(n));
       badge.hidden = n === 0;
       const b = el('button', { type: 'button', class: `btn${this.tab === v ? ' on' : ''}` }, label, badge);
@@ -726,14 +787,12 @@ export class Lobby {
   private plazaTab(): HTMLElement {
     const box = el('div', { class: 'tab-plaza' });
     if (!this.online) {
-      this.plazaBox.setEnabled(false, '서버에 연결된 뒤에 이야기할 수 있습니다');
       const retry = el('button', { type: 'button', class: 'btn' }, '다시 연결');
       retry.addEventListener('click', () => this.host.reconnect());
       box.append(el('section', { class: 'card' }, el('p', { class: 'notice' }, '광장은 서버에 연결되어 있을 때 열립니다.'), el('div', { class: 'row' }, retry)),
-        toRight(el('section', { class: 'card plaza-chat' }, this.plazaBox.el)));
+        this.chatCard('plaza', 'all'));
       return box;
     }
-    this.plazaBox.setEnabled(true);
     const me = this.host.state.uid;
     const inRoom = !!this.host.state.room;
     const strip = el('div', { class: 'user-strip' });
@@ -751,10 +810,7 @@ export class Lobby {
         cardHead(`접속 중 ${this.onlineCount}명`, el('small', { class: 'muted' }, inRoom ? '눌러서 방으로 부르기' : '눌러서 친구 신청')),
         this.users.length ? strip : el('p', { class: 'muted' }, '접속자 목록을 받는 중…'), more),
       this.liveCard(),
-      toRight(el('section', { class: 'card plaza-chat' }, cardHead('광장 채팅', helpButton('광장 채팅', () => paras(
-        '판 밖에 있는 모든 사람에게 보입니다.',
-        '욕설·주소·전화번호는 가려지고, 채팅은 저장되지 않습니다.',
-        '이름을 누르면 친구 신청·차단·신고를 할 수 있어요.'))), this.plazaBox.el)));
+      this.chatCard('plaza', 'all'));
   }
 
   /** 광장: 지금 하는 판(랭크전·친선전). '관전'을 누르면 그 판을 본다 */
@@ -794,6 +850,19 @@ export class Lobby {
     return { uid: f.uid, name: f.name, lead: f.lead, games: f.games, firsts: f.firsts, ...(f.state !== 'off' ? { state: f.state } : {}), ...(f.points !== undefined ? { points: f.points } : {}) };
   }
 
+  /** 길드원 한 줄 → 사람 보기 */
+  private personOfMember(m: GuildMember): Person {
+    return { uid: m.uid, name: m.name, lead: m.lead, games: m.games, ...(m.state !== 'off' ? { state: m.state } : {}), ...(m.points !== undefined ? { points: m.points } : {}) };
+  }
+
+  /** 귓속말: 그 친구를 받는 사람으로 하고 채팅 칸의 '친구'를 연다(방에 있으면 방 화면, 아니면 광장) */
+  private whisper(uid: string): void {
+    this.host.chats.whisperTo(uid);
+    const room = !!this.host.state.room;
+    this.hub.preset(room ? 'room' : 'plaza', 'friend');
+    this.go(room ? 'play' : 'plaza');
+  }
+
   /** 사람 보기: 전적, 친구 신청·수락·끊기, 방으로 부르기, 차단 */
   private showPerson(u: Person): void {
     const me = u.uid === this.host.state.uid;
@@ -822,6 +891,7 @@ export class Lobby {
     };
     if (this.host.state.room && state === 'lobby' && !blocked) add('방으로 부르기', 'primary', () => this.host.send({ t: 'invite', uid: u.uid }));
     if (state === 'match' && this.canWatch()) add('관전하기', 'primary', () => this.host.send({ t: 'watch', uid: u.uid }));
+    if (fr?.rel === 'friend' && fr.state !== 'off' && !blocked) add('귓속말', '', () => this.whisper(u.uid));
     if (!blocked && this.online) {
       if (!fr) add('친구 신청', 'primary', () => this.host.send({ t: 'friendAdd', uid: u.uid }));
       else if (fr.rel === 'got') add('친구 수락', 'primary', () => this.host.send({ t: 'friendAccept', uid: u.uid }));
@@ -850,6 +920,7 @@ export class Lobby {
   private blocksChanged(): void {
     this.plazaBox.refresh();
     this.roomBox.refresh();
+    this.host.chats.refresh();
     this.render();
   }
 
