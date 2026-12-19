@@ -43,6 +43,7 @@ import { googleButton } from './google-mark.ts';
 import { giftCodeForm } from './gift-ui.ts';
 import { openStoryMap } from './story-ui.ts';
 import { showModal, toast } from './modal.ts';
+import fontLicense from './licenses/font-license.txt?raw';
 import { openReport } from './report-ui.ts';
 import { soundToggles } from './sound-ui.ts';
 import { LobbyYard } from './lobby-yard.ts';
@@ -1474,7 +1475,7 @@ export class Lobby {
       toRight(el('section', { class: 'card legal' },
         el('div', { class: 'content-id' }, CONTENT_ID_LABEL),
         el('p', {}, SOURCE_NOTICE_KO), el('p', {}, SOURCE_NOTICE_EN), el('p', {}, COPYRIGHT_TEXT),
-        el('p', { class: 'muted' }, '글꼴: 넥슨 배찌체, 넥슨 Lv.1 고딕 (넥슨코리아 무료 서체)'),
+        el('p', { class: 'muted' }, '글꼴: 배달의민족 주아(우아한형제들), 나눔스퀘어라운드(네이버) · SIL Open Font License 1.1 ', fontLicenseLink()),
         el('p', { class: 'muted' }, `버전 ${BUILD_ID} · 서버 ${serverUrl()}`))));
   }
 
@@ -1552,4 +1553,13 @@ export class Lobby {
     ]);
     setTimeout(() => input.focus(), 50);
   }
+}
+
+/** 정보 화면 '글꼴 라이선스': 글꼴 저작권 표기와 OFL 1.1 전문(글꼴을 앱에 담아 배포할 때 함께 보여야 한다, src/ui/font.ts) */
+function fontLicenseLink(): HTMLElement {
+  const b = el('button', { type: 'button', class: 'link-btn' }, '글꼴 라이선스');
+  b.addEventListener('click', () => {
+    showModal('글꼴 라이선스', el('pre', { class: 'license-text' }, fontLicense), [{ label: '닫기', back: true }], { cls: 'sheet', dismissable: true });
+  });
+  return b;
 }

@@ -16,7 +16,7 @@ void installBackButton(() => app.back());
 // 개발 확인용: ?debug 로 열면 콘솔에서 window.__app (뒤로가기 확인은 __app.back())
 if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { __app: app });
 
-// 시작 화면(BI·고유번호·출처 표기)을 보여 주는 동안 에셋 확인, 그림 미리 받기, 글씨체(배찌체) 불러오기
+// 시작 화면(BI·고유번호·출처 표기)을 보여 주는 동안 에셋 확인, 그림 미리 받기, 글씨체(주아·나눔스퀘어라운드) 불러오기
 const art = probeArt();
 const font = loadGameFont();
 const skipBoot = new URLSearchParams(location.search).has('skipboot') && import.meta.env.DEV;

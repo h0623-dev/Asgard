@@ -23,7 +23,7 @@ import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
 import { sfx } from '../audio/sound.ts';
 import { FONT_STACK } from '../ui/font.ts';
 
-/** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
+/** 글씨체: 주아(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
 const FONT = FONT_STACK;
 /** 깊이: 바닥 → 장식(발 y 만큼 더함) → 바탕 누르는 막 → 길 띠 → 발판 → 화살표 → 칸 표시. 장식은 판 높이(수천 px)만큼만 올라가 막 아래에 남는다 */
 /** 발판 물건이 들어가는 상자(한 칸 대비, 발판 윗면 0.88 안)와 둥실거리는 높이(한 칸 대비) */

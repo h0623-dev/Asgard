@@ -23,7 +23,7 @@ import { bombOf, diceOf, type DecoId, type Look } from '../shared/deco.ts';
 import { BACKDROPS, type Backdrop } from './theme-maps.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
-/** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
+/** 글씨체: 주아(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
 const FONT = FONT_STACK;
 const NAVY = 0x1b2238;
 const WHITE = 0xffffff;
