@@ -26,6 +26,9 @@ import { FONT_STACK } from '../ui/font.ts';
 /** 글씨체: 배찌체(src/ui/font.ts) — main.ts 가 판을 열기 전에 불러 둔다 */
 const FONT = FONT_STACK;
 /** 깊이: 바닥 → 장식(발 y 만큼 더함) → 바탕 누르는 막 → 길 띠 → 발판 → 화살표 → 칸 표시. 장식은 판 높이(수천 px)만큼만 올라가 막 아래에 남는다 */
+/** 발판 물건이 들어가는 상자(한 칸 대비, 발판 윗면 0.88 안)와 둥실거리는 높이(한 칸 대비) */
+const PAD_BOX = 0.72;
+const PAD_BOB = 0.05;
 const D = { ground: -3e6, deco: -2.85e6, shade: -2.822e6, track: -2.821e6, block: -2.82e6, arrow: -2.81e6, mark: -2.8e6, hl: 8e6, fx: 9e6, text: 1e7 } as const;
 
 const mix = mixColor;
@@ -104,8 +107,8 @@ export class BoardScene extends Phaser.Scene {
   private intro = 0;
 
   private statics: Phaser.GameObjects.GameObject[] = [];
-  /** 발판 물건(특수 칸 위에 선 붐힐 물건): 둥실거림과 전체 지도에서 키우기는 update() 에서 */
-  private pads: { im: Phaser.GameObjects.Image; sh: Phaser.GameObjects.Ellipse; y: number; s: number; phase: number }[] = [];
+  /** 발판 물건(특수 칸 위에 선 붐힐 물건): 둥실거림은 update() 에서 */
+  private pads: { im: Phaser.GameObjects.Image; sh: Phaser.GameObjects.Ellipse; y: number; phase: number }[] = [];
   private tokens: Token[] = [];
   private traps = new Map<number, Phaser.GameObjects.Container>();
   /** 속성 깃발(1:1 대결): 칸 → 깃발 그림(차지한 편의 색) */
@@ -559,36 +562,39 @@ export class BoardScene extends Phaser.Scene {
 
   /**
    * 발판 물건: 특수 칸의 색 판 위에 붐힐 물건을 세운다(칸 안 작은 표시 대신). 발 밑에 그림자.
-   * 물풍선 함정(fy+0.2)·말(fy+0.5)보다 뒤, 아래 칸의 물건보다는 앞
+   * 물건은 둥실거리는 높이까지 합쳐 발판 윗면(한 칸의 0.88) 안 PAD_BOX 상자에 들어가게 줄이고, 그 상자를 칸 가운데에 둔다
+   * (발판 밖으로 나가지 않는다. 둘레에 칸 색 테두리가 보인다).
+   * 물풍선 함정(fy+0.2)·말(fy+0.5)보다 뒤
    */
   private buildPadObjects(): void {
     const { cell } = this;
+    const box = cell * PAD_BOX;
+    const travel = cell * PAD_BOB;
     this.pads = [];
     for (const t of this.board.tiles) {
       const key = this.padOf(t);
       if (!key) continue;
       this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
       const x = this.cx(t);
-      const y = this.cy(t) + cell * 0.12;
       const depth = this.fy(t) + 0.1;
-      const sh = this.keep(this.add.ellipse(x, y - 1, cell * 0.5, cell * 0.14, 0x000000, 0.28).setDepth(depth - 0.01));
-      const im = this.keep(this.add.image(x, y, key).setOrigin(0.5, 1).setDepth(depth));
-      // 보물함은 키가 커 보이게 조금 더 크게
-      const s = (cell * (t.type === 'bless' ? 0.9 : 0.76)) / im.height;
-      im.setScale(s);
-      this.pads.push({ im, sh, y, s, phase: t.id * 0.9 });
+      const im = this.keep(this.add.image(x, 0, key).setOrigin(0.5, 1).setDepth(depth));
+      im.setScale(Math.min((box - travel) / im.height, box / im.width));
+      // 둥실 범위(쉴 때 ~ travel 만큼 위)를 합친 상자의 가운데가 칸 가운데
+      const y = this.cy(t) + (im.displayHeight + travel) / 2;
+      im.setY(y);
+      const sh = this.keep(this.add.ellipse(x, y - cell * 0.02, Math.min(im.displayWidth, cell * 0.5), cell * 0.1, 0x000000, 0.28).setDepth(depth - 0.01));
+      this.pads.push({ im, sh, y, phase: t.id * 0.9 });
     }
   }
 
-  /** 발판 물건이 위아래로 둥실거린다. 멀리서 볼 때(전체 지도·처음 판 보기)는 크게(최대 1.5배) */
+  /** 발판 물건이 위아래로 둥실거린다(쉴 때 자리에서 PAD_BOB 칸만큼 위까지). 떠오르면 그림자가 조금 작아진다 */
   private bobPads(time: number): void {
     if (!this.pads.length) return;
-    const z = this.cameras.main.zoom;
-    const grow = z < 1 ? Math.min(1.5, 2 - z) : 1;
-    const amp = this.cell * 0.03;
+    const travel = this.cell * PAD_BOB;
     for (const p of this.pads) {
-      p.im.setScale(p.s * grow).setY(p.y - amp * (1 - Math.cos(time / 260 + p.phase)));
-      p.sh.setScale(grow);
+      const k = (1 - Math.cos(time / 260 + p.phase)) / 2;
+      p.im.setY(p.y - travel * k);
+      p.sh.setScale(1 - 0.15 * k);
     }
   }
 
