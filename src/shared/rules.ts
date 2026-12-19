@@ -114,14 +114,20 @@ export type MonDrop = 'gauge' | 'heal' | 'card';
  * 이야기 판 몬스터. 칸에 서 있다가 그 칸을 지나가거나 멈춘 팀과 꼭 싸운다(덤빌지 고르지 않는다, 부엉이가 지켜 주면 졸개는 그냥 지나간다).
  * kind: 그림·이름(story.ts 의 MONSTERS). 졸개는 한 번 지면 사라지고, 보스(boss)는 체력(hp)이 0 이 될 때까지 골 칸을 지킨다.
  * dice·add: 몬스터의 전투 주사위 수와 더하는 값, power: 이겼을 때 주는 피해(+ 차이의 절반).
+ * next: 보스의 두 번째 모습. 체력이 0 이 되면 한 번 변신해(form 2) 이 값으로 다시 일어난다(남은 피해는 넘어가지 않는다).
  */
-export interface Monster { id: number; kind: string; tile: number; dice: number; add: number; power: number; drop?: MonDrop; boss?: boolean; hp?: number; maxHp?: number }
+export interface Monster {
+  id: number; kind: string; tile: number; dice: number; add: number; power: number; drop?: MonDrop; boss?: boolean; hp?: number; maxHp?: number;
+  next?: MonForm; form?: number;
+}
+/** 보스의 두 번째 모습: 체력·전투 주사위 수·더하는 값·피해 */
+export interface MonForm { hp: number; dice: number; add: number; power: number }
 /** 이야기 판 단계를 여는 값(createGame 의 opts.story). rounds: 턴 제한, from: 출발 칸(없으면 판의 출발), bomb: 물폭탄 피해(없으면 물폭탄 없음) */
 export interface StorySetup { stage: string; rounds: number; from?: number; mons: Omit<Monster, 'id'>[]; bomb?: number }
-/** 이야기 판이 끝났을 때: 깼는지, 쓴 턴, 쓰러뜨린 졸개 수, 남은 체력, 물폭탄 맞은 수(별 조건은 story.ts 의 starsOf) */
-export interface StoryResult { clear: boolean; turns: number; kills: number; hp: number; maxHp: number; bombHits: number }
+/** 이야기 판이 끝났을 때: 깼는지, 쓴 턴, 쓰러뜨린 졸개 수, 남은 체력, 물폭탄 맞은 수, 몬스터에게 진 수(별 조건은 story.ts 의 starsOf) */
+export interface StoryResult { clear: boolean; turns: number; kills: number; hp: number; maxHp: number; bombHits: number; losses: number }
 /** 물폭탄: tile 에 놓였다가 내 차례가 끝날 때 터진다(그 칸에 서 있으면 damage). 터지면 다음 물폭탄을 바로 놓는다 */
-export interface StoryState { stage: string; rounds: number; mons: Monster[]; bomb: { damage: number; tile: number | null } | null; kills: number; bombHits: number; result?: StoryResult }
+export interface StoryState { stage: string; rounds: number; mons: Monster[]; bomb: { damage: number; tile: number | null } | null; kills: number; bombHits: number; losses: number; result?: StoryResult }
 /** 몬스터 싸움의 몬스터 쪽: damage = 보스에게 준 피해, hpAfter = 보스 남은 체력(졸개는 0) */
 export interface MonSide { dice: number[]; changed: number[]; add: number; before: number; total: number; damage: number; hpAfter: number }
 
@@ -263,9 +269,12 @@ export type GameEvent =
   /** 이야기 판: 몬스터와 마주침(싸움 결과는 뒤따르는 mfight) */
   | { e: 'mclash'; seat: number; mon: number; tile: number }
   /** 이야기 판 몬스터 싸움. me = 내 팀(공격 자리), foe = 몬스터. 끝까지 같으면 몬스터가 이긴다 */
-  | { e: 'mfight'; seat: number; mon: number; kind: string; tile: number; boss: boolean; me: BattleSide; foe: MonSide; winner: 'me' | 'mon'; rerolls: number; swapped: boolean }
+  /** form: 두 번째 모습 보스면 2(이름·얼굴이 바뀐다) */
+  | { e: 'mfight'; seat: number; mon: number; kind: string; tile: number; boss: boolean; me: BattleSide; foe: MonSide; winner: 'me' | 'mon'; rerolls: number; swapped: boolean; form?: number }
   /** 몬스터가 쓰러짐. drop: 준 것(카드는 뒤따르는 draw) */
   | { e: 'mdown'; seat: number; mon: number; kind: string; tile: number; boss: boolean; drop?: MonDrop; heal?: number; gauge?: number }
+  /** 보스가 두 번째 모습으로 변신해 다시 일어남(hp: 새 체력 = 최대 체력) */
+  | { e: 'mform'; seat: number; mon: number; kind: string; tile: number; form: number; hp: number; dice: number; add: number; power: number }
   /** 물폭탄을 tile 에 놓음(내 차례가 끝날 때 터진다). null 이면 놓을 칸이 없음 */
   | { e: 'bomb'; tile: number | null }
   /** 물폭탄이 터짐: 그 칸에 서 있던 팀(seat, 없으면 null)이 damage 만큼 */
@@ -341,7 +350,7 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
   }
   if (story) {
     s.story = {
-      stage: story.stage, rounds: story.rounds, kills: 0, bombHits: 0,
+      stage: story.stage, rounds: story.rounds, kills: 0, bombHits: 0, losses: 0,
       mons: story.mons.map((m, i) => ({ ...m, id: i + 1, ...(m.boss ? { hp: m.hp ?? m.maxHp ?? 1, maxHp: m.maxHp ?? m.hp ?? 1 } : {}) })),
       bomb: story.bomb ? { damage: story.bomb, tile: null } : null,
     };
@@ -935,7 +944,7 @@ function endGame(s: GameState, reason: EndReason, winner: number | null, ev: Gam
   s.winner = s.ranking[0];
   if (s.story) {
     const p = s.players[0];
-    s.story.result = { clear: reason === 'goal', turns: Math.min(s.round, s.story.rounds), kills: s.story.kills, hp: p.hp, maxHp: p.maxHp, bombHits: s.story.bombHits };
+    s.story.result = { clear: reason === 'goal', turns: Math.min(s.round, s.story.rounds), kills: s.story.kills, hp: p.hp, maxHp: p.maxHp, bombHits: s.story.bombHits, losses: s.story.losses ?? 0 };
   }
   ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner, side: s.players[s.winner].side, ...(s.story?.result ? { story: { ...s.story.result } } : {}) });
 }
@@ -1252,7 +1261,7 @@ function bossAt(s: GameState, tile: number): Monster | null {
  * 몬스터와 싸움: 덤빌지 고르지 않고 바로 싸운다. 내 팀은 보통 전투처럼(공격 자리 주사위 + 작전·날씨·인연, 무작위 카드·기술),
  * 몬스터는 정해 둔 주사위 + 더하는 값. 끝까지 같으면 몬스터가 이긴다.
  * 이기면: 졸개는 쓰러지고(주는 것을 받고) 남은 칸을 계속 가거나(continue) 멈춘 칸 효과(land). 보스는 공격력 + 차이의 절반만큼 체력이 줄고,
- *   0 이 되면 골인, 버티면 BOSS_BOUNCE 칸 튕겨 나간다.
+ *   0 이 되면 골인, 버티면 BOSS_BOUNCE 칸 튕겨 나간다. 두 번째 모습(next)이 있는 보스는 처음 0 이 되면 변신해 다시 일어난다(튕겨 나간다).
  * 지면: 몬스터 공격력 + 차이의 절반만큼 피해(방패·철벽은 0), 차이만큼(1~MON_PUSH칸) 밀려나고 차례가 끝난다. 체력이 0 이면 실패.
  */
 function startMonFight(s: GameState, p: PlayerState, mon: Monster, resume: 'land' | 'continue' | 'goal', ev: GameEvent[]): void {
@@ -1310,6 +1319,7 @@ function startMonFight(s: GameState, p: PlayerState, mon: Monster, resume: 'land
   }
   ev.push({
     e: 'mfight', seat: p.seat, mon: mon.id, kind: mon.kind, tile: mon.tile, boss: !!mon.boss, winner: win ? 'me' : 'mon', rerolls, swapped,
+    ...((mon.form ?? 1) > 1 ? { form: mon.form } : {}),
     me: {
       seat: p.seat, role: 'atk', char: base.char, helper: p.team[2].id, dice: dP, changed: [...new Set(chP)], wit, weather: w, bond: bd, bonus: mods.flat,
       before: rawP, total: tP, pick: pk.info, damage, blocked, push, hpAfter: p.hp,
@@ -1318,10 +1328,18 @@ function startMonFight(s: GameState, p: PlayerState, mon: Monster, resume: 'land
   });
   const st = s.story!;
   if (!win) {
+    st.losses = (st.losses ?? 0) + 1;
     if (p.hp <= 0) { storyOut(s, p, ev); return; }
     if (push > 0) pushBack(p, push, 'lose', ev);
     endTurn(s, ev);
     return;
+  }
+  if (mon.boss && (mon.hp ?? 0) <= 0 && mon.next) {
+    // 두 번째 모습으로 변신: 체력·주사위가 새로 채워진다
+    const nx = mon.next;
+    delete mon.next;
+    Object.assign(mon, { form: (mon.form ?? 1) + 1, hp: nx.hp, maxHp: nx.hp, dice: nx.dice, add: nx.add, power: nx.power });
+    ev.push({ e: 'mform', seat: p.seat, mon: mon.id, kind: mon.kind, tile: mon.tile, form: mon.form!, hp: nx.hp, dice: nx.dice, add: nx.add, power: nx.power });
   }
   if (mon.boss && (mon.hp ?? 0) > 0) {
     pushBack(p, BOSS_BOUNCE, 'boss', ev);

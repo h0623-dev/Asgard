@@ -364,7 +364,11 @@ FX = {
 # 이야기 판 몬스터(src/shared/story.ts MONSTERS 와 이름이 같아야 한다): 이름 -> (원본 코드, {동작: 원본 동작 이름}).
 # 원본은 2d/070_monster/Monster__{코드}_{동작}. 한 몬스터의 동작은 모두 같은 기준점(칸 왼쪽 아래)으로 맞춰 같은 상자에 담는다.
 # 졸개는 걷기(가만히 서 있을 때도 제자리 걸음)·쓰러짐, 보스는 숨쉬기(깜빡임)·화남·공격·맞음·쓰러짐·만세.
+# 두 모습 보스(대왕골렘)는 변신(change)과 두 번째 모습 동작(이름 끝 2: idle2·anger2·attack2·hit2)이 더 있고,
+#  쓰러짐(die)은 두 번째 모습의 것이다(원본에 나무 몸 쓰러짐이 없다). 게임에서 쓰지 않는 만세는 대왕골렘에선 뺐다(그림 한 장 크기).
 # 2026-12-19: 콜라보로 보일 수 있는 몬스터는 빼고(라이선스 6조) 붐힐 기본 몬스터만 쓴다.
+#  1장(붐힐마을) SM00·SM22·SM21·SM09·SM23·BM02, 2장(포레스트) SM06 도토리·SM16 꼬마 바위·SM10 민달팽이·SM15 돌장승·BM07 대왕골렘
+#  (대왕골렘은 세계관 lore/30_characters.md 의 #giant-golem 이 이 그림을 가리킨다)
 MONSTERS = {
     'red': ('SM00', {'walk': 'Walking_Down', 'die': 'Die'}),
     'orange': ('SM22', {'walk': 'Walking_Down', 'die': 'Die'}),
@@ -372,6 +376,12 @@ MONSTERS = {
     'slime': ('SM09', {'walk': 'Walking_Down', 'die': 'Die'}),
     'skull': ('SM23', {'walk': 'Walking_Down', 'die': 'Die'}),
     'seal': ('BM02', {'idle': 'Blink', 'anger': 'Anger', 'attack': 'AttackA', 'hit': 'HitDown', 'die': 'Die', 'hurrah': 'Hurrah'}),
+    'acorn': ('SM06', {'walk': 'WalkingDown', 'die': 'Die'}),
+    'pebble': ('SM16', {'walk': 'WalkingDown', 'die': 'Die'}),
+    'slug': ('SM10', {'walk': 'WalkDown', 'die': 'Die'}),
+    'totem': ('SM15', {'walk': 'WalkingDown', 'die': 'Out'}),
+    'golem': ('BM07', {'idle': 'Blink', 'anger': 'Anger', 'attack': 'AttackDown', 'hit': 'Hit', 'change': 'ChangeEffect',
+                       'idle2': 'CBlink', 'anger2': 'CAttackBefore', 'attack2': 'CAttack', 'hit2': 'CHit', 'die': 'CDie'}),
 }
 
 # 꾸미기(src/shared/deco.ts DECOS 와 id 가 같아야 한다: tests/deco.test.ts 가 확인)
@@ -771,13 +781,18 @@ def build_fx(bnb_dir, out_dir, Image):
     return len(pieces), sheet.size
 
 
+MON_SHEET_W = 2048
+
+
 def build_mon(bnb_dir, out_dir, Image):
     """이야기 판 몬스터를 한 장(mon.png)에 모은다. frames 키: '몬스터_동작:번호'.
     pieces[몬스터]: {w, h, foot{x, y}(칸 바닥 가운데의 상자 안 자리), stand{x, y, w, h}(서 있는 모습의 발밑 가운데와 크기),
-    anims{동작: {frames, frame_ms, count}}}.
-    한 몬스터의 모든 동작은 같은 상자(w×h)라 동작을 바꿔도 제자리에 있다. 얼굴 그림은 mon/{몬스터}.png."""
+    anims{동작: {frames, frame_ms, count}}}. 두 모습 보스는 두 번째 모습 얼굴 mon/{몬스터}2.png 도 만든다.
+    한 몬스터의 모든 동작은 같은 상자(w×h)라 동작을 바꿔도 제자리에 있다. 얼굴 그림은 mon/{몬스터}.png.
+    한 장에는 프레임마다 그려진 곳만 잘라 담는다(아틀라스 trimmed: spriteSourceSize 가 상자 안 자리, sourceSize 가 상자 크기).
+    Phaser 는 잘린 프레임도 상자 크기 그대로 그리므로 기준점(origin)은 상자 기준 그대로다. 큰 보스(대왕골렘 70여 장)도 한 장에 들어간다."""
     A = 400
-    pieces, cells = {}, []
+    pieces, cells, trims = {}, [], {}
     os.makedirs(os.path.join(out_dir, 'mon'), exist_ok=True)
     for name, (code, acts) in MONSTERS.items():
         canv, orders = {}, {}
@@ -802,13 +817,27 @@ def build_mon(bnb_dir, out_dir, Image):
         info['stand'] = {'x': (sx0 + sx1) // 2 - x0, 'y': sy1 - y0, 'w': sx1 - sx0, 'h': sy1 - sy0}
         # 앱 화면(이야기 지도·대사 창)에 쓰는 얼굴 그림: 첫 동작의 첫 프레임, 그려진 곳만
         canv[(first, orders[first][0][0])].crop((sx0, sy0, sx1, sy1)).save(os.path.join(out_dir, 'mon', f'{name}.png'), optimize=True)
+        if 'idle2' in acts:
+            # 두 번째 모습 얼굴(mon/{몬스터}2.png): 두 번째 모습 숨쉬기의 첫 프레임, 그려진 곳만
+            cv2 = canv[('idle2', orders['idle2'][0][0])]
+            cv2.crop(cv2.getbbox()).save(os.path.join(out_dir, 'mon', f'{name}2.png'), optimize=True)
         for act, (order, ms) in orders.items():
             uniq = sorted(set(order))
             for k, i in enumerate(uniq):
-                cells.append((f'{name}_{act}:{k}', canv[(act, i)].crop((x0, y0, x1, y1)), False))
+                box = canv[(act, i)].crop((x0, y0, x1, y1))
+                bb = box.getbbox() or (0, 0, 1, 1)
+                cells.append((f'{name}_{act}:{k}', box.crop(bb), False))
+                trims[f'{name}_{act}:{k}'] = (bb[0], bb[1], box.width, box.height)
             info['anims'][act] = {'frames': [uniq.index(i) for i in order], 'frame_ms': ms, 'count': len(uniq)}
         pieces[name] = info
-    sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
+    # 키 큰 프레임부터 줄줄이(빈 곳이 적다). 보스 그림이 많아 폭은 2048(세로가 휴대폰 텍스처 한계 4096 을 넘지 않게)
+    cells.sort(key=lambda c: (-c[1].height, c[0]))
+    sheet, frames = pack_atlas(cells, MON_SHEET_W, Image)
+    for key, (tx, ty, bw, bh) in trims.items():
+        f = frames[key]
+        f['trimmed'] = True
+        f['spriteSourceSize'] = {'x': tx, 'y': ty, 'w': f['frame']['w'], 'h': f['frame']['h']}
+        f['sourceSize'] = {'w': bw, 'h': bh}
     write_atlas(out_dir, 'mon', sheet, frames, pieces)
     return len(pieces), sheet.size
 

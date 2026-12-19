@@ -6,15 +6,19 @@
  *   보스는 골 칸을 지키며 체력이 0 이 될 때까지 버틴다.
  * - 별 3개: 깨기 + 단계마다 다른 조건 2개(starsOf). 별을 모으면 별 상자(STAR_BOXES)를 연다.
  * - 처음 깨면 다음 단계가 열리고 처음 보상, 다시 깨면 작은 보상(서버가 준다, server/game-server.ts).
+ * - 장마다 판이 다르다(CHAPTERS.board): 1장 붐힐마을, 2장 포레스트.
+ * - 2장 보스 대왕골렘은 두 모습(form2): 나무 몸의 체력이 0 이 되면 돌 몸으로 변신해 다시 일어난다(rules.ts 의 Monster.next).
  * - 그림은 붐힐 공식 에셋 070_monster(scripts/boomhill/build_assets.py 의 몬스터)만 쓴다.
+ *   이야기와 이름은 붐힐 세계관(Boomhill lore: 포레스트의 맑은 물, 대왕골렘, 숲을 굴러다니는 바위 골렘, 마법 보석)을 따랐다.
  *
- * 2026-12-19 사용자 '이야기 판 1장 만들어줘'. 수치는 봇 시뮬레이션(scripts/story-balance.ts)으로 맞췄다.
+ * 2026-12-19 사용자 '이야기 판 1장 만들어줘', 같은 날 '이야기를 이어서 만들어줘'(2장).
+ * 수치는 봇 시뮬레이션(scripts/story-balance.ts)으로 맞췄다.
  */
-import type { CharId } from './data.ts';
+import type { BoardId, CharId } from './data.ts';
 import type { Profile, ProfileResult } from './progression.ts';
 import type { MonDrop, StoryResult, StorySetup } from './rules.ts';
 
-export type MonKind = 'red' | 'orange' | 'purple' | 'slime' | 'skull' | 'seal';
+export type MonKind = 'red' | 'orange' | 'purple' | 'slime' | 'skull' | 'seal' | 'acorn' | 'pebble' | 'slug' | 'totem' | 'golem';
 
 export interface MonDef {
   name: string;
@@ -26,10 +30,12 @@ export interface MonDef {
   /** 보스만: 체력 */
   hp?: number;
   boss?: boolean;
+  /** 보스의 두 번째 모습: 체력이 0 이 되면 한 번 변신해 이 값으로 다시 일어난다 */
+  form2?: { name: string; hp: number; dice: number; add: number; power: number };
   desc: string;
 }
 
-/** 몬스터. 그림은 붐힐 070_monster 의 SM00·SM22·SM21·SM09·SM23·BM02 */
+/** 몬스터. 그림은 붐힐 070_monster 의 SM00·SM22·SM21·SM09·SM23·BM02(1장), SM06·SM16·SM10·SM15·BM07(2장) */
 export const MONSTERS: Record<MonKind, MonDef> = {
   red: { name: '빨강 두건 졸개', dice: 1, add: 4, power: 3, drop: 'gauge', desc: '가장 약한 졸개. 이기면 기술 게이지' },
   orange: { name: '주황 두건 졸개', dice: 2, add: 2, power: 4, drop: 'card', desc: '조금 센 졸개. 이기면 카드 1장' },
@@ -37,13 +43,27 @@ export const MONSTERS: Record<MonKind, MonDef> = {
   slime: { name: '초록 말랑이', dice: 2, add: 4, power: 5, drop: 'gauge', desc: '말랑말랑 튼튼한 몬스터' },
   skull: { name: '해골 투구 졸개', dice: 3, add: 2, power: 6, drop: 'card', desc: '투구를 쓴 센 졸개' },
   seal: { name: '황제물개', dice: 3, add: 3, power: 7, hp: 40, boss: true, desc: '마을 물을 빼앗은 물개 군단의 우두머리' },
+  // 2장 포레스트
+  acorn: { name: '도토리 졸개', dice: 1, add: 5, power: 3, drop: 'gauge', desc: '숲에 사는 겁 많은 도토리. 이기면 기술 게이지' },
+  pebble: { name: '꼬마 바위', dice: 2, add: 3, power: 4, drop: 'card', desc: '숲을 데굴데굴 굴러다니는 작은 바위 골렘. 이기면 카드 1장' },
+  slug: { name: '보라 민달팽이', dice: 2, add: 4, power: 5, drop: 'heal', desc: '끈적끈적 느리지만 튼튼하다. 이기면 체력 회복' },
+  totem: { name: '돌장승', dice: 3, add: 3, power: 6, drop: 'card', desc: '옛 사원을 지키던 돌 골렘' },
+  golem: {
+    name: '대왕골렘', dice: 3, add: 2, power: 7, hp: 30, boss: true,
+    form2: { name: '대왕골렘(돌 몸)', hp: 24, dice: 3, add: 4, power: 8 },
+    desc: '고대 마법으로 움직이는 큰 바위. 쓰러뜨리면 돌 몸으로 변신해 다시 일어난다',
+  },
 };
 
-/** 몬스터 이름(모르는 종류면 '몬스터') */
-export const monName = (kind: string): string => MONSTERS[kind as MonKind]?.name ?? '몬스터';
+/** 몬스터 이름(모르는 종류면 '몬스터'). form 2 면 두 번째 모습 이름 */
+export const monName = (kind: string, form = 1): string => {
+  const d = MONSTERS[kind as MonKind];
+  if (!d) return '몬스터';
+  return form >= 2 && d.form2 ? d.form2.name : d.name;
+};
 
-/** 별 조건: 턴 안에 깨기, 체력 절반 넘게 남기기, 졸개 n마리 이상, 물폭탄 n번 이하 맞기 */
-export type StarRule = { k: 'turns'; n: number } | { k: 'hp' } | { k: 'kills'; n: number } | { k: 'bomb'; n: number };
+/** 별 조건: 턴 안에 깨기, 체력 절반 넘게 남기기, 졸개 n마리 이상, 물폭탄 n번 이하 맞기, 몬스터에게 n번 이하로 지기 */
+export type StarRule = { k: 'turns'; n: number } | { k: 'hp' } | { k: 'kills'; n: number } | { k: 'bomb'; n: number } | { k: 'lose'; n: number };
 
 /** 대사 한 줄: who = 말하는 캐릭터나 몬스터 */
 export interface TalkLine { who: CharId | MonKind; text: string }
@@ -74,14 +94,20 @@ export interface StageDef {
   tip?: string;
 }
 
-export interface ChapterDef { n: number; name: string; desc: string; board: 'village' }
+export interface ChapterDef { n: number; name: string; desc: string; board: BoardId }
 
 export const CHAPTERS: ChapterDef[] = [
   { n: 1, name: '붐힐마을', desc: '황제물개 군단이 마을 물을 빼앗았다!', board: 'village' },
+  { n: 2, name: '포레스트', desc: '숲의 맑은 물이 막혔다! 쿵쿵 굴러다니는 바위의 정체는?', board: 'forest' },
 ];
 
 /** 마을 판: 골 68번. 본길 0~68, 갈림길 24→69~72→29, 44→73~76→49 */
 const GOAL = 68;
+/**
+ * 포레스트 판: 골 66번. 본길 0~66.
+ * 20번에서 오른쪽 본길(21~33)과 왼쪽 샛길(67~79, 길이 같음)로 갈라져 34번에서 만나고, 49번에서 짧은 샛길(80~83)이 54번으로 이어진다
+ */
+const FOREST_GOAL = 66;
 
 export const STAGES: StageDef[] = [
   {
@@ -167,16 +193,124 @@ export const STAGES: StageDef[] = [
       { who: 'dao', text: '붐힐마을을 지켜 냈어. 다음엔 어디로 갔을까?' },
     ],
   },
+  // ── 2장 포레스트 ──
+  {
+    id: '2-1', chapter: 2, n: 1, name: '숲 어귀', goal: '숲 어귀의 졸개를 헤치고 골까지', rounds: 24,
+    mons: [
+      { kind: 'orange', tile: 8 }, { kind: 'acorn', tile: 15 }, { kind: 'red', tile: 24 },
+      { kind: 'acorn', tile: 37 }, { kind: 'pebble', tile: 46 }, { kind: 'acorn', tile: 58 },
+    ],
+    stars: [{ k: 'turns', n: 19 }, { k: 'hp' }],
+    first: { coins: 300 }, again: 40,
+    before: [
+      { who: 'dao', text: '분수엔 물이 돌아왔는데, 이번엔 물풍선 공장이 멈췄대!' },
+      { who: 'bazzi', text: '물풍선은 포레스트의 맑은 물로 만들잖아. 숲에 무슨 일이 생겼나 봐.' },
+      { who: 'orange', text: '쉿! 황제님은 숲에 숨으셨다… 아, 아무 말도 안 했다!' },
+      { who: 'dizni', text: '물개 군단이 숲까지 왔구나. 가 보자!' },
+    ],
+    after: [
+      { who: 'acorn', text: '도토리… 숲이 쿵쿵 흔들려요… 바위가 굴러와요…' },
+      { who: 'dao', text: '바위가 굴러온다고? 무슨 말이지?' },
+    ],
+  },
+  {
+    id: '2-2', chapter: 2, n: 2, name: '구르는 바위', goal: '굴러다니는 꼬마 바위를 무찌르며 골까지', rounds: 24,
+    mons: [
+      { kind: 'pebble', tile: 7 }, { kind: 'acorn', tile: 13 }, { kind: 'pebble', tile: 18 }, { kind: 'pebble', tile: 24 },
+      { kind: 'pebble', tile: 31 }, { kind: 'slug', tile: 41 }, { kind: 'pebble', tile: 52 }, { kind: 'pebble', tile: 61 },
+    ],
+    stars: [{ k: 'kills', n: 7 }, { k: 'hp' }],
+    first: { coins: 350 }, again: 40,
+    tip: '갈림길의 오른쪽 본길에 꼬마 바위가 더 많아요. 별을 받으려면 많이 무찔러요!',
+    before: [
+      { who: 'bazzi', text: '저기 봐! 바위가 혼자 데굴데굴 굴러다녀!' },
+      { who: 'pebble', text: '데굴데굴… 숲에서 나가라!' },
+      { who: 'dizni', text: '바위가 말을 해?! 바위처럼 생긴 몬스터였어!' },
+    ],
+    after: [
+      { who: 'dao', text: '꼬마 바위가 깨지니까 반짝이는 가루가 나와.' },
+      { who: 'dizni', text: '반짝이는 가루… 혹시 마법 보석 조각일까?' },
+    ],
+  },
+  {
+    id: '2-3', chapter: 2, n: 3, name: '두 갈래 오솔길', goal: '오솔길을 골라 서둘러 골까지', rounds: 20,
+    mons: [
+      { kind: 'pebble', tile: 10 },
+      // 오른쪽 본길은 센 몬스터, 왼쪽 샛길은 약한 몬스터
+      { kind: 'totem', tile: 23 }, { kind: 'slug', tile: 29 }, { kind: 'acorn', tile: 70 }, { kind: 'pebble', tile: 75 },
+      { kind: 'slug', tile: 42 }, { kind: 'totem', tile: 51 }, { kind: 'acorn', tile: 60 },
+    ],
+    stars: [{ k: 'turns', n: 16 }, { k: 'lose', n: 1 }],
+    first: { coins: 400 }, again: 40,
+    tip: '갈림길: 오른쪽 길엔 센 돌장승, 왼쪽 샛길엔 약한 졸개가 있어요. 두 길은 길이가 같아요.',
+    before: [
+      { who: 'dao', text: '오솔길이 두 갈래로 갈라져 있어.' },
+      { who: 'totem', text: '…돌아가라… 이 숲은… 깨어나신 분의 것…' },
+      { who: 'bazzi', text: '깨어나신 분? 누군지 몰라도 서둘러 가 보자!' },
+    ],
+    after: [
+      { who: 'slug', text: '끈적… 위쪽 숲 옛 사원에서… 커다란 바위가 깨어났어…' },
+      { who: 'dizni', text: '옛 사원 옆이 바로 계곡물이 솟는 곳이야!' },
+    ],
+  },
+  {
+    id: '2-4', chapter: 2, n: 4, name: '물개의 숲', goal: '물폭탄을 피하며 골까지', rounds: 24, bomb: 5,
+    mons: [
+      { kind: 'red', tile: 8 }, { kind: 'purple', tile: 16 }, { kind: 'slug', tile: 26 }, { kind: 'pebble', tile: 72 },
+      { kind: 'orange', tile: 37 }, { kind: 'totem', tile: 45 }, { kind: 'purple', tile: 53 }, { kind: 'slug', tile: 59 },
+    ],
+    stars: [{ k: 'bomb', n: 1 }, { k: 'hp' }],
+    first: { coins: 450 }, again: 40,
+    tip: '물폭탄: 빨간 칸에 미리 놓이고, 내 차례가 끝날 때 터져요(피해 5). 그 칸에 서 있으면 펑!',
+    before: [
+      { who: 'seal', text: '또 너희냐! 숲에서도 물폭탄 맛을 보여 주마!' },
+      { who: 'bazzi', text: '황제물개! 숲에 숨어 있었구나!' },
+      { who: 'seal', text: '흥, 깨어나신 바위 님이 너희를 납작하게 만들 거다!' },
+    ],
+    after: [
+      { who: 'seal', text: '끄응… 또 졌다. 바위 님, 부탁드립니다!' },
+      { who: 'dao', text: '땅이 쿵쿵 울려… 엄청 큰 게 온다!' },
+    ],
+  },
+  {
+    id: '2-5', chapter: 2, n: 5, name: '보스: 대왕골렘', goal: '골 앞의 대왕골렘을 두 번 쓰러뜨리기', rounds: 30,
+    mons: [
+      { kind: 'acorn', tile: 6 }, { kind: 'pebble', tile: 13 }, { kind: 'slug', tile: 19 }, { kind: 'pebble', tile: 27 },
+      { kind: 'acorn', tile: 71 }, { kind: 'totem', tile: 38 }, { kind: 'pebble', tile: 45 }, { kind: 'slug', tile: 52 },
+      { kind: 'totem', tile: 60 },
+      { kind: 'golem', tile: FOREST_GOAL },
+    ],
+    stars: [{ k: 'lose', n: 3 }, { k: 'hp' }],
+    first: { coins: 700, sparks: 5 }, again: 50,
+    tip: '대왕골렘은 체력이 0 이 되면 돌 몸으로 변신해 다시 일어나요(더 세져요). 두 번 쓰러뜨려야 골인! 이기면 피해를 주고, 버티면 3칸 튕겨 나가요.',
+    before: [
+      { who: 'golem', text: '쿠구구구… 숲을… 어지럽히는 자… 납작하게…' },
+      { who: 'dizni', text: '대왕골렘이야! 몸에서 이상한 빛이 새어 나와.' },
+      { who: 'dao', text: '저 빛 때문에 계곡물이 막혔나 봐. 꼭 이기자!' },
+    ],
+    after: [
+      { who: 'golem', text: '쿠구… 머리가… 맑아진다… 나는… 숲을 지키던…' },
+      { who: 'bazzi', text: '골렘 몸에서 빛나는 보석 조각이 떨어졌어!' },
+      { who: 'dizni', text: '몬스터들이 이 보석 때문에 사나워진 거구나.' },
+      { who: 'dao', text: '계곡물이 다시 맑아졌다! 그런데 이 보석 조각은 누가 숲에 가져왔을까?' },
+    ],
+  },
 ];
 
 export const STAGE_IDS = STAGES.map((st) => st.id);
 export const stageOf = (id: unknown): StageDef | undefined => STAGES.find((st) => st.id === id);
+export const chapterOf = (st: StageDef): ChapterDef => CHAPTERS.find((c) => c.n === st.chapter) ?? CHAPTERS[0];
+/** 이 단계를 하는 판 */
+export const stageBoard = (st: StageDef): BoardId => chapterOf(st).board;
 
 /** 별 상자: 모은 별이 n 개가 되면 열 수 있다 */
 export const STAR_BOXES: { n: number; coins: number; sparks?: number }[] = [
   { n: 5, coins: 150 },
   { n: 10, coins: 250 },
   { n: 15, coins: 300, sparks: 10 },
+  { n: 20, coins: 350 },
+  { n: 25, coins: 400 },
+  { n: 30, coins: 500, sparks: 15 },
 ];
 
 /** 규칙 엔진에 넘길 단계 값 */
@@ -185,7 +319,11 @@ export function storySetup(st: StageDef): StorySetup {
     stage: st.id, rounds: st.rounds, ...(st.bomb ? { bomb: st.bomb } : {}),
     mons: st.mons.map(({ kind, tile }) => {
       const d = MONSTERS[kind];
-      return { kind, tile, dice: d.dice, add: d.add, power: d.power, ...(d.drop ? { drop: d.drop } : {}), ...(d.boss ? { boss: true, hp: d.hp, maxHp: d.hp } : {}) };
+      const f2 = d.form2;
+      return {
+        kind, tile, dice: d.dice, add: d.add, power: d.power, ...(d.drop ? { drop: d.drop } : {}), ...(d.boss ? { boss: true, hp: d.hp, maxHp: d.hp } : {}),
+        ...(f2 ? { next: { hp: f2.hp, dice: f2.dice, add: f2.add, power: f2.power } } : {}),
+      };
     }),
   };
 }
@@ -197,6 +335,7 @@ export function starText(r: StarRule): string {
     case 'hp': return '체력 절반 넘게 남기기';
     case 'kills': return `졸개 ${r.n}마리 무찌르기`;
     case 'bomb': return r.n === 0 ? '물폭탄 안 맞기' : `물폭탄 ${r.n}번 이하로 맞기`;
+    case 'lose': return r.n === 0 ? '몬스터에게 한 번도 지지 않기' : `몬스터에게 ${r.n}번 이하로 지기`;
   }
 }
 
@@ -209,6 +348,7 @@ export function starsOf(st: StageDef, r: StoryResult): [boolean, boolean, boolea
       case 'hp': return r.hp * 2 > r.maxHp;
       case 'kills': return r.kills >= rule.n;
       case 'bomb': return r.bombHits <= rule.n;
+      case 'lose': return (r.losses ?? 0) <= rule.n;
     }
   };
   return [true, ok(st.stars[0]), ok(st.stars[1])];

@@ -281,12 +281,15 @@ export async function showQuickBattle(host: HTMLElement, e: Extract<GameEvent, {
 
 /**
  * 이야기 판 몬스터 싸움: 내 팀(공격 자리 캐릭터, 무작위 카드·기술) 대 몬스터(정해 둔 주사위 + 힘).
- * 전투 장면(showBattle)과 같은 창. 끝까지 같으면 몬스터가 이긴다. ms = protocol.ts animMs(mfight)
+ * 전투 장면(showBattle)과 같은 창. 끝까지 같으면 몬스터가 이긴다. ms = protocol.ts animMs(mfight).
+ * change: 이 싸움으로 보스 체력이 0 이 되지만 두 번째 모습이 남았다(쓰러지지 않고 변신한다)
  */
-export async function showMonFight(host: HTMLElement, e: Extract<GameEvent, { e: 'mfight' }>, seats: SeatInfo[], tint: number, ms: number): Promise<void> {
+export async function showMonFight(host: HTMLElement, e: Extract<GameEvent, { e: 'mfight' }>, seats: SeatInfo[], tint: number, ms: number, change = false): Promise<void> {
   const me = e.me;
   const foe = e.foe;
-  const mName = monName(e.kind);
+  const mName = monName(e.kind, e.form);
+  // 두 번째 모습이면 그 모습 얼굴(mon/<kind>2.png)
+  const face = (e.form ?? 1) >= 2 ? `${e.kind}2` : e.kind;
   const box = el('div', { class: 'bt mon-fight' });
   const arena = el('div', { class: 'bt-arena' });
   const mkSide = (cls: string, color: string, role: string, head: HTMLElement, n: number) => {
@@ -300,7 +303,7 @@ export async function showMonFight(host: HTMLElement, e: Extract<GameEvent, { e:
     return part;
   };
   const A = mkSide('atk me', SEAT_CSS[tint], '내 팀', el('div', { class: 'bt-head' }, portrait(me.char, 54, '', tint), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[me.char].name), el('small', {}, seats[me.seat]?.name ?? ''))), me.dice.length);
-  const B = mkSide(`def foe${e.boss ? ' boss' : ''}`, e.boss ? '#ff5a4a' : '#b07cff', e.boss ? '보스' : '몬스터', el('div', { class: 'bt-head' }, monPic(e.kind, mName, 54), el('div', { class: 'bt-name' }, el('b', {}, mName), el('small', {}, `주사위 ${foe.dice.length}개 + ${foe.add}`))), foe.dice.length);
+  const B = mkSide(`def foe${e.boss ? ' boss' : ''}`, e.boss ? '#ff5a4a' : '#b07cff', e.boss ? '보스' : '몬스터', el('div', { class: 'bt-head' }, monPic(face, mName, 54), el('div', { class: 'bt-name' }, el('b', {}, mName), el('small', {}, `주사위 ${foe.dice.length}개 + ${foe.add}`))), foe.dice.length);
   arena.append(A.root, el('div', { class: 'bt-vs' }, 'VS'), B.root);
   const note = el('div', { class: 'bt-note' });
   const verdict = el('div', { class: 'bt-verdict' });
@@ -352,8 +355,11 @@ export async function showMonFight(host: HTMLElement, e: Extract<GameEvent, { e:
     A.res.textContent = '승리!';
     A.res.classList.add('good');
     if (e.boss) {
-      B.res.textContent = `-${foe.damage}${foe.hpAfter <= 0 ? ' · 쓰러짐!' : ` · 남은 체력 ${foe.hpAfter}`}`;
-      verdict.textContent = foe.hpAfter <= 0 ? `${mName}을(를) 쓰러뜨렸다!` : `${mName}에게 ${foe.damage} 피해! 아직 버틴다`;
+      const down = foe.hpAfter <= 0;
+      B.res.textContent = `-${foe.damage}${down ? (change ? ' · 변신!' : ' · 쓰러짐!') : ` · 남은 체력 ${foe.hpAfter}`}`;
+      verdict.textContent = down
+        ? (change ? `${mName}이(가) 쓰러지지 않는다… 변신한다!` : `${mName}을(를) 쓰러뜨렸다!`)
+        : `${mName}에게 ${foe.damage} 피해! 아직 버틴다`;
     } else {
       B.res.textContent = '쓰러짐!';
       verdict.textContent = `${mName}을(를) 무찔렀다!`;

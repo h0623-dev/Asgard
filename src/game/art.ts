@@ -233,7 +233,7 @@ export function registerMon(scene: Phaser.Scene): Record<string, MonPiece> | nul
       scene.anims.create({
         key,
         frames: a.frames.map((i, k) => ({ key: MON_KEY, frame: `${name}_${act}:${i}`, duration: a.frame_ms[k] })),
-        repeat: act === 'walk' || act === 'idle' ? -1 : 0,
+        repeat: act === 'walk' || act === 'idle' || act === 'idle2' ? -1 : 0,
       });
     }
   }

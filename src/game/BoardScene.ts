@@ -50,18 +50,22 @@ export interface BoardInit {
   onTileTap: (tile: number) => void;
 }
 
-/** 이야기 판 몬스터(판 위). 보스는 머리 위에 체력 막대 */
+/** 이야기 판 몬스터(판 위). 보스는 머리 위에 체력 막대. form: 두 모습 보스의 지금 모습(1·2) */
 interface MonMark {
   id: number;
   kind: string;
   boss: boolean;
+  form: number;
   tile: number;
   root: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Sprite | null;
   hp: { fill: Phaser.GameObjects.Rectangle; w: number; label: Phaser.GameObjects.Text } | null;
 }
 /** 몬스터 그림이 없을 때(예전 에셋) 도형 색 */
-const MON_COLOR: Record<string, number> = { red: 0xe8483a, orange: 0xf29a2e, purple: 0x9a5ad8, slime: 0x58c46a, skull: 0xb8b8c8, seal: 0x5a8ad8 };
+const MON_COLOR: Record<string, number> = {
+  red: 0xe8483a, orange: 0xf29a2e, purple: 0x9a5ad8, slime: 0x58c46a, skull: 0xb8b8c8, seal: 0x5a8ad8,
+  acorn: 0xd9822b, pebble: 0xa89a80, slug: 0xc04ad8, totem: 0x9a8060, golem: 0x6a8a4a,
+};
 
 interface Token {
   seat: number;
@@ -1027,7 +1031,12 @@ export class BoardScene extends Phaser.Scene {
     for (const m of want.values()) {
       const mk = this.mons.get(m.id);
       if (!mk) this.makeMon(m);
-      else { mk.root.setPosition(this.cx(this.tile(m.tile)), this.fy(this.tile(m.tile))); this.setMonHp(m.id, m.hp ?? 0, m.maxHp ?? 0, false); }
+      else {
+        mk.root.setPosition(this.cx(this.tile(m.tile)), this.fy(this.tile(m.tile)));
+        // 변신 연출을 건너뛰었으면(화면이 꺼져 있었다) 모습만 맞춘다
+        if (mk.form !== (m.form ?? 1)) { mk.form = m.form ?? 1; this.monIdle(mk); }
+        this.setMonHp(m.id, m.hp ?? 0, m.maxHp ?? 0, false);
+      }
     }
     if (all || !st?.bomb || st.bomb.tile !== this.bombTile()) this.setBomb(st?.bomb?.tile ?? null);
     this.hidePads();
@@ -1051,7 +1060,7 @@ export class BoardScene extends Phaser.Scene {
       const st = info.stand;
       // 졸개는 발판 한 칸 안(폭 0.8칸), 보스는 골 칸 위에 크게(폭 1.5칸)
       const scale = boss ? (cell * 1.5) / st.w : Math.min(this.S * 0.95, (cell * 0.8) / st.w);
-      const act = boss ? 'idle' : 'walk';
+      const act = boss ? ((m.form ?? 1) >= 2 && info.anims.idle2 ? 'idle2' : 'idle') : 'walk';
       root.add(this.add.ellipse(0, -cell * 0.02, st.w * scale * 0.85, cell * (boss ? 0.3 : 0.16), 0x000000, 0.3));
       body = this.add.sprite(0, 0, MON_KEY, `${m.kind}_${act}:0`).setOrigin(st.x / info.w, st.y / info.h).setScale(scale);
       body.play({ key: `mon:${m.kind}_${act}`, startFrame: m.id % Math.max(1, info.anims[act]?.frames.length ?? 1) });
@@ -1074,7 +1083,7 @@ export class BoardScene extends Phaser.Scene {
       root.add([fill, label]);
       hp = { fill, w, label };
     }
-    const mk: MonMark = { id: m.id, kind: m.kind, boss, tile: m.tile, root, body, hp };
+    const mk: MonMark = { id: m.id, kind: m.kind, boss, form: m.form ?? 1, tile: m.tile, root, body, hp };
     this.mons.set(m.id, mk);
     if (boss) this.setMonHp(m.id, m.hp ?? 0, m.maxHp ?? 0, false);
   }
@@ -1090,11 +1099,53 @@ export class BoardScene extends Phaser.Scene {
     else bar.fill.width = w;
   }
 
-  private monAnim(mk: MonMark, act: string, back: string): void {
+  /** 두 번째 모습이면 그 모습의 동작(이름 끝 2, 있을 때만) */
+  private monAct(mk: MonMark, act: string): string {
+    return mk.form >= 2 && this.anims.exists(`mon:${mk.kind}_${act}2`) ? `${act}2` : act;
+  }
+
+  private monAnim(mk: MonMark, act0: string, back0: string): void {
     const body = mk.body;
+    const act = this.monAct(mk, act0);
+    const back = this.monAct(mk, back0);
     if (!body?.active || !this.anims.exists(`mon:${mk.kind}_${act}`)) return;
     body.play(`mon:${mk.kind}_${act}`);
     body.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => { if (body.active && this.anims.exists(`mon:${mk.kind}_${back}`)) body.play(`mon:${mk.kind}_${back}`); });
+  }
+
+  /** 가만히 있는 동작(보스는 숨쉬기, 졸개는 제자리 걸음)으로 */
+  private monIdle(mk: MonMark): void {
+    const key = `mon:${mk.kind}_${mk.boss ? this.monAct(mk, 'idle') : 'walk'}`;
+    if (mk.body?.active && this.anims.exists(key)) mk.body.play(key);
+  }
+
+  /**
+   * 보스 변신(두 번째 모습): 화면이 흔들리고 변신 동작 → 두 번째 모습 숨쉬기, 체력 막대가 다시 찬다.
+   * 대왕골렘: 나무 몸 → 파랗게 빛나는 돌 몸
+   */
+  async monChange(id: number, hp: number, max: number, ms: number): Promise<void> {
+    const mk = this.mons.get(id);
+    if (!mk) return;
+    const body = mk.body;
+    this.cameras.main.shake(Math.min(500, ms * 0.25), 0.008);
+    sfx('warp');
+    const key = `mon:${mk.kind}_change`;
+    if (body?.active && this.anims.exists(key)) {
+      body.play(key);
+      await Promise.race([
+        new Promise<void>((r) => body.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => r())),
+        wait(ms * 0.9),
+      ]);
+    } else {
+      this.splash(mk.tile);
+      await wait(ms * 0.5);
+    }
+    mk.form = 2;
+    this.monIdle(mk);
+    sfx('boost');
+    this.floatTile(mk.tile, '변신!', '#9fe3ff');
+    this.setMonHp(id, hp, max);
+    await wait(ms * 0.1);
   }
 
   /** 몬스터와 마주침: 말과 몬스터가 칸 양쪽으로 비켜 서서 부딪친다 */

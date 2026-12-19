@@ -1097,32 +1097,46 @@ export class MatchView {
         break;
       }
       case 'mclash': {
-        const kind = this.view.story?.mons.find((m) => m.id === e.mon)?.kind ?? '';
-        this.log(`${this.name(e.seat)} 앞에 ${monName(kind)}! 싸우자!`);
+        const mon = this.view.story?.mons.find((m) => m.id === e.mon);
+        this.log(`${this.name(e.seat)} 앞에 ${monName(mon?.kind ?? '', mon?.form)}! 싸우자!`);
         await sc.monClash(e.seat, e.mon, ms(650));
         break;
       }
       case 'mfight': {
-        const max = this.view.story?.mons.find((m) => m.id === e.mon)?.maxHp ?? 0;
-        await showMonFight(this.fx, e, this.seats, this.tint[e.seat] ?? 0, ms(e.boss ? 3350 : 2350));
+        const mon = this.view.story?.mons.find((m) => m.id === e.mon);
+        const max = mon?.maxHp ?? 0;
+        const mName = monName(e.kind, e.form);
+        // 두 번째 모습이 남은 보스의 체력이 바닥나면 쓰러지지 않고 곧 변신한다(다음 이벤트 mform)
+        const change = !!(e.boss && e.winner === 'me' && e.foe.hpAfter <= 0 && mon?.next);
+        await showMonFight(this.fx, e, this.seats, this.tint[e.seat] ?? 0, ms(e.boss ? 3350 : 2350), change);
         const win = e.winner === 'me';
         sc.monResult(e.seat, e.mon, win, e.boss ? { hp: e.foe.hpAfter, max } : undefined);
         if (!win) {
           const me = e.me;
-          this.alertMe(e.seat, `${monName(e.kind)}에게 졌다!`, me.blocked ? '피해를 막았다' : `체력 -${me.damage}${me.push ? ` · ${me.push}칸 밀림` : ''}`, 'bad');
-          this.log(`${this.name(e.seat)}: ${monName(e.kind)}에게 졌다${me.damage ? ` (체력 -${me.damage})` : ''}`);
+          this.alertMe(e.seat, `${mName}에게 졌다!`, me.blocked ? '피해를 막았다' : `체력 -${me.damage}${me.push ? ` · ${me.push}칸 밀림` : ''}`, 'bad');
+          this.log(`${this.name(e.seat)}: ${mName}에게 졌다${me.damage ? ` (체력 -${me.damage})` : ''}`);
         } else if (e.boss && e.foe.hpAfter > 0) {
-          this.log(`${monName(e.kind)}에게 ${e.foe.damage} 피해! 남은 체력 ${e.foe.hpAfter}`);
+          this.log(`${mName}에게 ${e.foe.damage} 피해! 남은 체력 ${e.foe.hpAfter}`);
         }
         if (!win || (e.boss && e.foe.hpAfter > 0)) this.monBack = e.mon;
         await wait(ms(200));
         break;
       }
+      case 'mform': {
+        // 보스 두 번째 모습: 체력이 바닥나면 변신해 다시 일어선다(대왕골렘: 나무 몸 → 돌 몸)
+        const name = monName(e.kind, e.form);
+        this.banner(`${monName(e.kind)}이(가) 변신했다!`, 1800);
+        this.log(`${monName(e.kind)}이(가) ${name}(으)로 변신했다! 체력 ${e.hp} · 주사위 ${e.dice}개`);
+        await sc.monChange(e.mon, e.hp, e.hp, ms(2500));
+        this.monBack = e.mon;
+        break;
+      }
       case 'mdown': {
+        const downForm = this.view.story?.mons.find((m) => m.id === e.mon)?.form;
         const gift = e.drop === 'gauge' ? `기술 +${e.gauge ?? 0}%` : e.drop === 'heal' ? `체력 +${e.heal ?? 0}` : e.drop === 'card' ? '카드 +1' : '';
         if (e.boss) {
-          this.banner(`${monName(e.kind)}을(를) 쓰러뜨렸다!`, 1800);
-          this.log(`${monName(e.kind)}을(를) 쓰러뜨렸다! 골인!`);
+          this.banner(`${monName(e.kind, downForm)}을(를) 쓰러뜨렸다!`, 1800);
+          this.log(`${monName(e.kind, downForm)}을(를) 쓰러뜨렸다! 골인!`);
           await sc.monDown(e.mon, ms(1500));
         } else {
           sc.floatTile(e.tile, gift ? `무찔렀다! ${gift}` : '무찔렀다!', '#ffe14d');

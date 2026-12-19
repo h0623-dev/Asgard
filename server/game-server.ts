@@ -47,7 +47,7 @@ import {
   SANCTION_REPORTERS, SANCTION_WINDOW_MS, cleanReportText, isReportReason, kstTime, muteText, type ReportReason,
 } from '../src/shared/report.ts';
 import { sparkDeco, sparkShard, sparkSummon } from '../src/shared/sparks.ts';
-import { applyStory, openStarBox, stageOf, stageOpen, storySetup } from '../src/shared/story.ts';
+import { applyStory, openStarBox, stageBoard, stageOf, stageOpen, storySetup } from '../src/shared/story.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs, startDelayMs,
@@ -947,7 +947,7 @@ export class GameServer {
   }
 
   /**
-   * 이야기 판 시작: 혼자(봇 없음), 마을 판, 단계의 몬스터·턴 제한. 열린 단계만(앞 단계를 깨야 열린다).
+   * 이야기 판 시작: 혼자(봇 없음), 그 장의 판(1장 마을, 2장 숲), 단계의 몬스터·턴 제한. 열린 단계만(앞 단계를 깨야 열린다).
    * 판 화면은 연습 판과 같은 메시지를 쓰고, 끝나면 finish 가 applyStory 로 별·보상을 준다
    */
   private startStory(s: Session, id: unknown): void {
@@ -956,7 +956,7 @@ export class GameServer {
     if (!stageOpen(s.profile!.story.stars, st.id)) { this.send(s, { t: 'error', message: '앞 단계를 먼저 깨 주세요' }); return; }
     const team = teamOf(s.profile!);
     const seats: SeatRt[] = [{ session: s, profileId: s.profile!.id, name: s.profile!.name, bot: false, connected: true, team, look: lookOf(s.profile!, team.map((t) => t.id)) }];
-    const state = createGame([{ name: s.profile!.name, bot: false, team, deck: deckOf(s.profile!) }], randomInt(0, 2 ** 31), 'village', 'solo', { story: storySetup(st) });
+    const state = createGame([{ name: s.profile!.name, bot: false, team, deck: deckOf(s.profile!) }], randomInt(0, 2 ** 31), stageBoard(st), 'solo', { story: storySetup(st) });
     const m: Match = {
       id: randomBytes(6).toString('base64url'), state, seats, practice: true, kind: 'practice', story: st.id, humans: 1, watchers: new Set(),
       timer: null, deadlineAt: 0, ended: false,

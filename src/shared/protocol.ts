@@ -297,6 +297,7 @@ export function animMs(events: GameEvent[], bots: readonly boolean[] = []): numb
       case 'mclash': ms += 700; break;
       case 'mfight': ms += e.boss ? 3600 : 2600; break;
       case 'mdown': ms += e.boss ? 1600 : 700; break;
+      case 'mform': ms += 2600; break;
       case 'bomb': ms += 500; break;
       case 'boom': ms += e.seat !== null ? 1200 : 700; break;
       case 'fate': case 'escape': ms += 1300; break;

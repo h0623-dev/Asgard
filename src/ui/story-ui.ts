@@ -37,6 +37,9 @@ function leadOf(st: StageDef): MonKind {
   return [...st.mons].sort((a, b) => MONSTERS[b.kind].power - MONSTERS[a.kind].power)[0]?.kind ?? 'red';
 }
 
+/** 장 머리 바탕 그림(붐힐 매칭 배경): 1장 마을 꽃밭, 2장 숲 덩굴 */
+const CHAPTER_SCENE: Record<number, string> = { 1: 'scene2', 2: 'scene4' };
+
 /** 로비 '이야기' 버튼: 장 지도(단계 5개, 별, 잠김)와 별 상자 */
 export function openStoryMap(h: StoryHost): void {
   const p = h.profile();
@@ -48,9 +51,11 @@ export function openStoryMap(h: StoryHost): void {
   for (const ch of CHAPTERS) {
     const stages = STAGES.filter((s) => s.chapter === ch.n);
     const got = stages.reduce((a, s) => a + (prog.stars[s.id] ?? 0), 0);
-    const bg = uiPic('scene2');
-    body.append(el('div', { class: 'sm-chapter', style: bg ? `--scene:url("${bg}")` : '' },
-      el('b', { class: 'disp' }, `${ch.n}장 ${ch.name}`), el('span', {}, ch.desc), el('em', {}, `★ ${got}/${stages.length * 3}`)));
+    const bg = uiPic(CHAPTER_SCENE[ch.n] ?? 'scene2');
+    // 장이 아직 잠겼으면(첫 단계가 안 열림) 앞 장 보스를 물리치면 열린다고만
+    const shut = stages.length > 0 && !stageOpen(prog.stars, stages[0].id);
+    body.append(el('div', { class: `sm-chapter${shut ? ' locked' : ''}`, style: bg ? `--scene:url("${bg}")` : '' },
+      el('b', { class: 'disp' }, `${ch.n}장 ${ch.name}`), el('span', {}, shut ? `${ch.n - 1}장 보스를 물리치면 열려요` : ch.desc), el('em', {}, `★ ${got}/${stages.length * 3}`)));
     const path = el('div', { class: 'sm-path' });
     for (const st of stages) {
       const open = stageOpen(prog.stars, st.id);
@@ -99,6 +104,8 @@ export function openStoryMap(h: StoryHost): void {
   }
   body.append(el('div', { class: 'sm-boxes-head' }, el('b', { class: 'disp' }, '별 상자'), el('span', {}, `모은 별 ★ ${total}/${STAGE_IDS.length * 3}`)), boxes);
   close = showModal('이야기', body, [{ label: '닫기', back: true }], { cls: 'sheet story-sheet', dismissable: true });
+  // 지금 할 단계가 보이게(2장부터는 아래쪽이라 열자마자 그 자리로)
+  requestAnimationFrame(() => body.querySelector('.sm-node.now')?.scrollIntoView({ block: 'center' }));
 }
 
 /** 단계 시작 창: 목표, 나오는 몬스터, 별 조건, 보상, 내 팀 → 시작하면 대사 → 판 */
@@ -112,7 +119,8 @@ export function openStage(h: StoryHost, id: string): void {
   for (const m of st.mons) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
   const mons = el('div', { class: 'ss-mons' }, ...[...counts].map(([k, n]) => {
     const d = MONSTERS[k];
-    return el('div', { class: `ss-mon${d.boss ? ' boss' : ''}` }, monPic(k, d.name, d.boss ? 56 : 44), el('b', {}, d.name), el('small', {}, d.boss ? `보스 · 체력 ${d.hp}` : `${n}마리`));
+    const hp = d.form2 ? `체력 ${d.hp} → 변신 ${d.form2.hp}` : `체력 ${d.hp}`;
+    return el('div', { class: `ss-mon${d.boss ? ' boss' : ''}` }, monPic(k, d.name, d.boss ? 56 : 44), el('b', {}, d.name), el('small', {}, d.boss ? `보스 · ${hp}` : `${n}마리`));
   }));
   const rules: string[] = ['골까지 가서 깨기', starText(st.stars[0]), starText(st.stars[1])];
   const stars = el('div', { class: 'ss-stars' }, ...rules.map((t, i) => el('div', { class: `ss-star${i < best ? ' on' : ''}` }, el('i', {}, '★'), el('span', {}, t))));
@@ -199,6 +207,7 @@ function liveStar(rule: StarRule, v: GameView): [boolean, string] {
     case 'hp': return [p.hp * 2 > p.maxHp, '체력 절반 넘게'];
     case 'kills': return [st.kills >= rule.n, `졸개 ${Math.min(st.kills, rule.n)}/${rule.n}`];
     case 'bomb': return [st.bombHits <= rule.n, `물폭탄 맞음 ${st.bombHits}/${rule.n}`];
+    case 'lose': return [(st.losses ?? 0) <= rule.n, rule.n === 0 ? '몬스터에게 지지 않기' : `진 횟수 ${st.losses ?? 0}/${rule.n}`];
   }
 }
 
@@ -210,7 +219,8 @@ export function storyHud(stageId: string): { el: HTMLElement; update(v: GameView
   const stars = st.stars.map(() => el('span', { class: 'sh-star' }));
   const bossFill = el('i');
   const bossText = el('span');
-  const boss = el('div', { class: 'sh-boss' }, el('b', {}, monName('seal')), el('div', { class: 'sh-bar' }, bossFill, bossText));
+  const bossName = el('b');
+  const boss = el('div', { class: 'sh-boss' }, bossName, el('div', { class: 'sh-bar' }, bossFill, bossText));
   boss.hidden = true;
   const root = el('div', { class: 'm-story' },
     el('div', { class: 'sh-top' }, el('b', { class: 'disp' }, `${st.id} ${st.name}`), turn),
@@ -229,6 +239,8 @@ export function storyHud(stageId: string): { el: HTMLElement; update(v: GameView
       const b = v.story?.mons.find((m) => m.boss);
       boss.hidden = !b;
       if (b) {
+        setText(bossName, monName(b.kind as MonKind, b.form));
+        boss.classList.toggle('form2', (b.form ?? 1) >= 2);
         bossFill.style.width = `${Math.max(0, ((b.hp ?? 0) / Math.max(1, b.maxHp ?? 1)) * 100)}%`;
         setText(bossText, `${b.hp ?? 0}/${b.maxHp ?? 0}`);
       }
@@ -249,7 +261,7 @@ export function storyResult(o: StoryOutcome, r: StoryResult | undefined): { titl
   const rules = ['골까지 가서 깨기', starText(st.stars[0]), starText(st.stars[1])];
   const stars = el('div', { class: `sr-stars${clear ? '' : ' fail'}` }, ...o.stars.map((on, i) => el('i', { class: on ? 'on' : '', style: `--d:${i * 180}ms` }, '★')));
   const list = el('div', { class: 'ss-stars' }, ...rules.map((t, i) => el('div', { class: `ss-star${o.stars[i] ? ' on' : ''}` }, el('i', {}, '★'), el('span', {}, t))));
-  const rec = r ? el('p', { class: 'sr-rec' }, `${r.turns}턴 · 졸개 ${r.kills}마리 · 체력 ${r.hp}/${r.maxHp}${st.bomb ? ` · 물폭탄 ${r.bombHits}번 맞음` : ''}`) : '';
+  const rec = r ? el('p', { class: 'sr-rec' }, `${r.turns}턴 · 졸개 ${r.kills}마리 · 체력 ${r.hp}/${r.maxHp}${st.bomb ? ` · 물폭탄 ${r.bombHits}번 맞음` : ''}${st.stars.some((x) => x.k === 'lose') ? ` · 진 횟수 ${r.losses ?? 0}` : ''}`) : '';
   const why = clear ? '' : el('p', { class: 'sr-why' }, r && r.hp <= 0 ? '체력이 다 떨어졌어요. 체력을 아끼며 다시 해 봐요!' : '턴이 다 됐어요. 빠른 길(물살·비밀 통로)을 써 봐요!');
   const idx = STAGE_IDS.indexOf(st.id);
   const nextId = STAGE_IDS[idx + 1];
@@ -260,6 +272,8 @@ export function storyResult(o: StoryOutcome, r: StoryResult | undefined): { titl
       el('small', {}, o.first ? '처음 깬 보상!' : '다시 깬 보상'))
     : el('p', { class: 'reward' }, '보상은 깨면 받아요');
   const unlock = !o.first || !clear ? ''
+    : next && next.chapter !== st.chapter
+      ? el('p', { class: 'sr-unlock' }, `${st.chapter}장을 모두 깼어요! ${next.chapter}장 ${CHAPTERS.find((c) => c.n === next.chapter)?.name ?? ''}이(가) 열렸어요`)
     : next ? el('p', { class: 'sr-unlock' }, `${next.id} ${next.name}이(가) 열렸어요!`)
       : el('p', { class: 'sr-unlock' }, `${st.chapter}장을 모두 깼어요! 지도에서 별 상자도 열어 보세요`);
   const body = el('div', { class: 'story-result' }, stars, why, list, rec, reward, unlock);

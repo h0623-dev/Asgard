@@ -8,7 +8,9 @@ import {
 } from '../src/shared/rules.ts';
 import { applyEvent } from '../src/game/view-state.ts';
 import { newProfile, repairProfile, type Profile } from '../src/shared/progression.ts';
-import { MONSTERS, STAGES, STAR_BOXES, applyStory, openStarBox, repairStory, stageOf, stageOpen, starTotal, starsOf, storySetup } from '../src/shared/story.ts';
+import {
+  CHAPTERS, MONSTERS, STAGES, STAR_BOXES, applyStory, monName, openStarBox, repairStory, stageBoard, stageOf, stageOpen, starText, starTotal, starsOf, storySetup,
+} from '../src/shared/story.ts';
 import { team } from './helpers/sim.ts';
 
 const me = team(['dizni', 'dao', 'bazzi']);
@@ -117,6 +119,41 @@ describe('이야기 판 규칙', () => {
     expect(s.story!.result).toMatchObject({ clear: true, turns: 1 });
   });
 
+  it('두 번째 모습이 있는 보스는 처음 0 이 되면 변신해 다시 일어나고, 두 번째로 0 이 되면 깬다', () => {
+    const golem = { kind: 'golem', tile: V.goal, dice: 1, add: -100, power: 7, boss: true, hp: 1, maxHp: 30, next: { hp: 2, dice: 2, add: -100, power: 9 } } as const;
+    const s = game({ stage: 't', rounds: 30, from: 64, mons: [{ ...golem, next: { ...golem.next } }] });
+    const ev = rollTo(s, 4);
+    const fight = ev.find((e) => e.e === 'mfight');
+    expect(fight && fight.e === 'mfight' && fight.foe.hpAfter).toBe(0);
+    const form = ev.find((e) => e.e === 'mform');
+    expect(form).toMatchObject({ e: 'mform', form: 2, hp: 2, dice: 2, power: 9 });
+    expect(ev.some((e) => e.e === 'mdown')).toBe(false);
+    expect(s.story!.mons[0]).toMatchObject({ form: 2, hp: 2, maxHp: 2, dice: 2, power: 9 });
+    expect(s.story!.mons[0].next).toBeUndefined();
+    expect(s.phase).not.toBe('ended');
+    const push = ev.find((e) => e.e === 'push');
+    expect(push && push.e === 'push' && push.reason).toBe('boss');
+    // 화면 상태도 같이 바뀐다
+    const v = viewFor(game({ stage: 't', rounds: 30, from: 64, mons: [{ ...golem, next: { ...golem.next } }] }), 0);
+    for (const e of ev) applyEvent(v, e);
+    expect(v.story!.mons[0]).toMatchObject({ form: 2, hp: 2, maxHp: 2 });
+    // 다시 골까지 가서 이기면(피해 2 이상) 쓰러지고 골인
+    const ev2 = rollTo(s, BOSS_BOUNCE);
+    expect(ev2.map((e) => e.e)).toEqual(expect.arrayContaining(['mfight', 'mdown', 'end']));
+    expect(ev2.some((e) => e.e === 'mform')).toBe(false);
+    expect(s.story!.result?.clear).toBe(true);
+  });
+
+  it('몬스터에게 진 횟수를 센다', () => {
+    const s = game({ stage: 't', rounds: 12, mons: [{ ...strong, tile: 3 }] });
+    rollTo(s, 5);
+    expect(s.story!.losses).toBe(1);
+    rollTo(s, 6);
+    expect(s.story!.losses).toBe(2);
+    const v = viewFor(s, 0);
+    expect(v.story!.losses).toBe(2);
+  });
+
   it('보스 앞 골 칸에 그대로 서 있으면 다음 차례에 다시 싸운다', () => {
     const s = game({ stage: 't', rounds: 30, from: 64, mons: [{ kind: 'seal', tile: V.goal, dice: 1, add: -100, power: 7, boss: true, hp: 100, maxHp: 100 }] });
     s.players[0].tile = V.goal;
@@ -190,7 +227,7 @@ describe('이야기 판 규칙', () => {
   it('보기(view)에 몬스터와 물폭탄이 들어 있고, 화면 상태 갱신이 서버 상태와 맞는다', () => {
     for (let seed = 1; seed <= 30; seed++) {
       const st = STAGES[seed % STAGES.length];
-      const s = createGame([{ name: '나', bot: false, team: me }], seed, 'village', 'solo', { story: storySetup(st) });
+      const s = createGame([{ name: '나', bot: false, team: me }], seed, stageBoard(st), 'solo', { story: storySetup(st) });
       for (let guard = 0; s.phase !== 'ended' && guard < 400; guard++) {
         const v = viewFor(s, 0);
         const r = act(s, 0, botAction(s, 0));
@@ -200,57 +237,98 @@ describe('이야기 판 규칙', () => {
         if ((s.phase as string) !== 'ended') expect(v.story?.bomb?.tile ?? null).toBe(s.story!.bomb?.tile ?? null);
         expect(v.players[0].hp).toBe(s.players[0].hp);
         expect(v.story?.kills).toBe(s.story!.kills);
+        expect(v.story?.losses).toBe(s.story!.losses);
+        expect(v.story?.mons.map((m) => [m.form ?? 1, m.maxHp ?? 0, m.dice])).toEqual(s.story!.mons.map((m) => [m.form ?? 1, m.maxHp ?? 0, m.dice]));
         expect(animMs(r.events)).toBeGreaterThanOrEqual(0);
       }
     }
   });
 
-  it('단계 다섯 개를 봇이 끝까지 둘 수 있다', () => {
+  it('모든 단계를 봇이 끝까지 둘 수 있고, 대왕골렘은 변신한 뒤에야 쓰러진다', () => {
+    let changed = 0;
     for (const st of STAGES) {
       for (let seed = 1; seed <= 20; seed++) {
-        const s = createGame([{ name: '나', bot: true, team: me }], seed * 31, 'village', 'solo', { story: storySetup(st) });
+        const s = createGame([{ name: '나', bot: true, team: me }], seed * 31, stageBoard(st), 'solo', { story: storySetup(st) });
+        const seen: GameEvent[] = [];
         let guard = 0;
         while (s.phase !== 'ended') {
           const seat = waitingSeats(s)[0];
           const r = act(s, seat, botAction(s, seat));
           if (!r.ok) throw new Error(`${st.id}: ${r.error}`);
+          seen.push(...r.events);
           if (++guard > 2000) throw new Error('끝나지 않음');
         }
         expect(s.story!.result).toBeDefined();
         expect(s.story!.result!.turns).toBeLessThanOrEqual(st.rounds);
+        const forms = seen.filter((e) => e.e === 'mform');
+        changed += forms.length;
+        if (st.id === '2-5' && s.story!.result!.clear) expect(forms).toHaveLength(1);
+        if (st.id !== '2-5') expect(forms).toHaveLength(0);
       }
     }
+    expect(changed).toBeGreaterThan(0);
   });
 });
 
 describe('이야기 판 단계 정보', () => {
-  it('1장 다섯 단계: 몬스터는 출발·골이 아닌 마을 판 칸에, 보스만 골에', () => {
-    expect(STAGES.map((st) => st.id)).toEqual(['1-1', '1-2', '1-3', '1-4', '1-5']);
+  it('장마다 다섯 단계: 몬스터는 출발·골이 아닌 그 장의 판 칸에, 보스는 마지막 단계의 골에만', () => {
+    expect(STAGES.map((st) => st.id)).toEqual(['1-1', '1-2', '1-3', '1-4', '1-5', '2-1', '2-2', '2-3', '2-4', '2-5']);
+    expect(CHAPTERS.map((c) => c.board)).toEqual(['village', 'forest']);
     for (const st of STAGES) {
+      const B = BOARDS[stageBoard(st)];
       const tiles = new Set<number>();
       for (const m of st.mons) {
-        expect(V.tiles[m.tile]).toBeDefined();
+        expect(B.tiles[m.tile], `${st.id} ${m.kind}@${m.tile}`).toBeDefined();
         const boss = !!MONSTERS[m.kind].boss;
-        expect(V.tiles[m.tile].type === 'goal').toBe(boss);
-        expect(V.tiles[m.tile].type).not.toBe('start');
+        expect(B.tiles[m.tile].type === 'goal').toBe(boss);
+        expect(B.tiles[m.tile].type).not.toBe('start');
         expect(tiles.has(m.tile)).toBe(false);
         tiles.add(m.tile);
       }
+      expect(st.mons.some((m) => MONSTERS[m.kind].boss)).toBe(st.n === 5);
       expect(st.before.length).toBeGreaterThan(0);
       expect(st.after.length).toBeGreaterThan(0);
+      // 별 조건 글이 비어 있지 않다
+      for (const r of st.stars) expect(starText(r).length).toBeGreaterThan(3);
     }
-    expect(STAGES[4].mons.some((m) => MONSTERS[m.kind].boss)).toBe(true);
+    expect(stageOf('2-5')!.mons.at(-1)!.kind).toBe('golem');
+    expect(MONSTERS.golem.form2).toBeDefined();
+  });
+
+  it('2장 숲 갈림길(2-3): 오른쪽 본길엔 센 몬스터, 왼쪽 샛길엔 약한 몬스터', () => {
+    const F = BOARDS.forest;
+    const st = stageOf('2-3')!;
+    const right = st.mons.filter((m) => m.tile >= 21 && m.tile <= 33);
+    const left = st.mons.filter((m) => m.tile >= 67 && m.tile <= 79);
+    expect(right.length).toBeGreaterThan(0);
+    expect(left.length).toBeGreaterThan(0);
+    const power = (xs: typeof right) => xs.reduce((a, m) => a + MONSTERS[m.kind].dice * 3.5 + MONSTERS[m.kind].add, 0);
+    expect(power(left)).toBeLessThan(power(right));
+    // 두 길은 길이가 같다(20 → 34)
+    expect(F.dist[21] - F.dist[34]).toBe(F.dist[67] - F.dist[34]);
+  });
+
+  it('몬스터 이름: 대왕골렘은 변신하면 이름이 바뀐다', () => {
+    expect(monName('golem')).toBe('대왕골렘');
+    expect(monName('golem', 2)).toBe('대왕골렘(돌 몸)');
+    expect(monName('seal', 2)).toBe('황제물개');
+    expect(monName('nope')).toBe('몬스터');
   });
 
   it('별: 깨기 + 조건 두 개', () => {
     const st = stageOf('1-1')!;
-    const ok = { clear: true, turns: 10, kills: 3, hp: 20, maxHp: 28, bombHits: 0 };
+    const ok = { clear: true, turns: 10, kills: 3, hp: 20, maxHp: 28, bombHits: 0, losses: 0 };
     expect(starsOf(st, ok)).toEqual([true, true, true]);
     expect(starsOf(st, { ...ok, turns: 30 })).toEqual([true, false, true]);
     expect(starsOf(st, { ...ok, hp: 14 })).toEqual([true, true, false]);
     expect(starsOf(st, { ...ok, clear: false })).toEqual([false, false, false]);
     expect(starsOf(stageOf('1-4')!, { ...ok, bombHits: 2 })[1]).toBe(false);
     expect(starsOf(stageOf('1-2')!, { ...ok, kills: 6 })[1]).toBe(true);
+    // 몬스터에게 진 횟수
+    expect(starsOf(stageOf('2-3')!, { ...ok, turns: 12, losses: 1 })).toEqual([true, true, true]);
+    expect(starsOf(stageOf('2-3')!, { ...ok, turns: 12, losses: 2 })).toEqual([true, true, false]);
+    expect(starText({ k: 'lose', n: 0 })).toBe('몬스터에게 한 번도 지지 않기');
+    expect(starText({ k: 'lose', n: 2 })).toBe('몬스터에게 2번 이하로 지기');
   });
 
   it('앞 단계를 깨야 다음 단계가 열린다', () => {
@@ -258,6 +336,10 @@ describe('이야기 판 단계 정보', () => {
     expect(stageOpen({}, '1-2')).toBe(false);
     expect(stageOpen({ '1-1': 1 }, '1-2')).toBe(true);
     expect(stageOpen({ '1-1': 3 }, '9-9')).toBe(false);
+    // 2장은 1장 보스를 깨야 열린다
+    expect(stageOpen({ '1-1': 3, '1-2': 3, '1-3': 3, '1-4': 3 }, '2-1')).toBe(false);
+    expect(stageOpen({ '1-5': 1 }, '2-1')).toBe(true);
+    expect(starTotal({ '1-1': 3, '2-5': 3 })).toBe(6);
     expect(starTotal({ '1-1': 3, '1-2': 2, x: 3 })).toBe(5);
     expect(STAR_BOXES.at(-1)!.n).toBeLessThanOrEqual(STAGES.length * 3);
   });
@@ -265,7 +347,7 @@ describe('이야기 판 단계 정보', () => {
 
 describe('이야기 판 진행 저장', () => {
   const base = () => newProfile('p1', '나', 0);
-  const won = { clear: true, turns: 10, kills: 3, hp: 20, maxHp: 28, bombHits: 0 };
+  const won = { clear: true, turns: 10, kills: 3, hp: 20, maxHp: 28, bombHits: 0, losses: 0 };
 
   it('처음 깨면 처음 보상, 다시 깨면 작은 보상, 못 깨면 없음. 별은 가장 많은 수만 남는다', () => {
     const st = stageOf('1-5')!;

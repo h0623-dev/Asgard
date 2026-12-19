@@ -165,6 +165,36 @@ describe('game server', () => {
     a.close();
   }, 60000);
 
+  it('story chapter 2: opens after the chapter 1 boss and plays on the forest board', async () => {
+    const store = new MemoryStore();
+    const [token, p] = store.create(Date.now());
+    store.save({ ...p, story: { stars: { '1-1': 3, '1-2': 3, '1-3': 3, '1-4': 3 }, boxes: [] } });
+    const srv = new GameServer({ store, animScale: 0, botThinkMs: 0, turnSeconds: 0.05, queueSeconds: 0.3 });
+    const h = createServer();
+    srv.attach(new WebSocketServer({ server: h, path: '/ws' }));
+    await new Promise<void>((r) => h.listen(0, r));
+    const at = `ws://127.0.0.1:${(h.address() as AddressInfo).port}/ws`;
+    const a = new Client(at);
+    await a.hello(token);
+    a.send({ t: 'story', stage: '2-1' });
+    expect((await a.wait('error')).message).toContain('앞 단계');
+    a.close();
+    store.save({ ...store.byId(p.id)!, story: { stars: { '1-1': 3, '1-2': 3, '1-3': 3, '1-4': 3, '1-5': 1 }, boxes: [] } });
+    const b = new Client(at);
+    await b.hello(token);
+    b.send({ t: 'story', stage: '2-5' });
+    expect((await b.wait('error')).message).toContain('앞 단계');
+    b.send({ t: 'story', stage: '2-1' });
+    const start = await b.wait('start');
+    expect(start.state.board).toBe('forest');
+    expect(start.state.story?.stage).toBe('2-1');
+    b.send({ t: 'leave' });
+    await b.wait('left');
+    b.close();
+    srv.close();
+    h.close();
+  }, 20000);
+
   it('starts a rank match at once when the player stops waiting (quickNow)', async () => {
     const slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 5, queueSeconds: 30 });
     const h = createServer();

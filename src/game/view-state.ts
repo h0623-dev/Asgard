@@ -171,6 +171,15 @@ export function applyEvent(v: GameView, e: GameEvent): void {
       if (e.me.pick?.cost) p.gauge -= e.me.pick.cost;
       const m = v.story?.mons.find((x) => x.id === e.mon);
       if (m?.boss) m.hp = e.foe.hpAfter;
+      if (v.story && e.winner === 'mon') v.story.losses = (v.story.losses ?? 0) + 1;
+      break;
+    }
+    case 'mform': {
+      const m = v.story?.mons.find((x) => x.id === e.mon);
+      if (m) {
+        delete m.next;
+        Object.assign(m, { form: e.form, hp: e.hp, maxHp: e.hp, dice: e.dice, add: e.add, power: e.power });
+      }
       break;
     }
     case 'mdown': {
