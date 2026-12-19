@@ -81,8 +81,11 @@ export const bombName = (id: DecoId) => `bomb~${id}`;
 /** 판 위에 쓰는 UI 키트 그림(덤비기 때 상대 머리 위 '위험!'·화살표). 예전 에셋에는 없다(없으면 글자·도형으로) */
 export const BOARD_UI = ['danger', 'arrow_down'] as const;
 export const uiKey = (name: (typeof BOARD_UI)[number]) => `ui-${name}`;
+/** 이야기 판 몬스터 아틀라스(mon.png/mon.json). 프레임 이름: `${몬스터}_${동작}:${번호}`. 예전 에셋에는 없다(없으면 도형으로) */
+export const MON_KEY = 'bh-mon';
+export const MON_INFO_KEY = 'bh-mon-info';
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey), ...PAD_TYPES.map(padKey), ...BOARD_UI.map(uiKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, MON_KEY, MON_INFO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey), ...PAD_TYPES.map(padKey), ...BOARD_UI.map(uiKey)]);
 export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
 
 /**
@@ -197,6 +200,44 @@ export function queueArt(scene: Phaser.Scene): void {
       }
     }
   });
+}
+
+/** 몬스터 한 마리: 모든 동작이 같은 상자(w×h), foot = 칸 바닥 가운데의 상자 안 자리 */
+export interface MonPiece {
+  w: number;
+  h: number;
+  foot: { x: number; y: number };
+  /** 서 있는 모습(첫 동작)이 그려진 곳: 발밑 가운데(x, y)와 크기. 예전 몬스터 그림에는 없다 */
+  stand?: { x: number; y: number; w: number; h: number };
+  anims: Record<string, { frames: number[]; frame_ms: number[]; count: number }>;
+}
+
+/** 이야기 판이면 preload() 에서: 몬스터 그림을 받는다(이미 받았으면 그대로) */
+export function queueMon(scene: Phaser.Scene): void {
+  if (scene.textures.exists(MON_KEY)) return;
+  scene.load.setPath(ART_BASE);
+  scene.load.atlas(MON_KEY, 'mon.png', 'mon.json');
+  scene.load.json(MON_INFO_KEY, 'mon.json');
+}
+
+/** 몬스터 정보(없으면 null). 애니메이션 키: `mon:${몬스터}_${동작}`(걷기·숨쉬기는 되풀이, 나머지는 한 번) */
+export function registerMon(scene: Phaser.Scene): Record<string, MonPiece> | null {
+  if (!scene.textures.exists(MON_KEY) || !scene.cache.json.exists(MON_INFO_KEY)) return null;
+  const info = (scene.cache.json.get(MON_INFO_KEY) as { pieces?: Record<string, MonPiece> }).pieces;
+  if (!info) return null;
+  scene.textures.get(MON_KEY).setFilter(Phaser.Textures.FilterMode.NEAREST);
+  for (const [name, p] of Object.entries(info)) {
+    for (const [act, a] of Object.entries(p.anims)) {
+      const key = `mon:${name}_${act}`;
+      if (scene.anims.exists(key)) continue;
+      scene.anims.create({
+        key,
+        frames: a.frames.map((i, k) => ({ key: MON_KEY, frame: `${name}_${act}:${i}`, duration: a.frame_ms[k] })),
+        repeat: act === 'walk' || act === 'idle' ? -1 : 0,
+      });
+    }
+  }
+  return info;
 }
 
 /** 지형 조각 정보(없으면 null: 예전 에셋이면 지형 없이 그린다). 움직이는 조각의 애니메이션 키: `map:${조각}` */

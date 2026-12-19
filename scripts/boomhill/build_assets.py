@@ -361,6 +361,19 @@ FX = {
     'lose': ('010_ui/Game__Lose', 'glyphs', None, None),
 }
 
+# 이야기 판 몬스터(src/shared/story.ts MONSTERS 와 이름이 같아야 한다): 이름 -> (원본 코드, {동작: 원본 동작 이름}).
+# 원본은 2d/070_monster/Monster__{코드}_{동작}. 한 몬스터의 동작은 모두 같은 기준점(칸 왼쪽 아래)으로 맞춰 같은 상자에 담는다.
+# 졸개는 걷기(가만히 서 있을 때도 제자리 걸음)·쓰러짐, 보스는 숨쉬기(깜빡임)·화남·공격·맞음·쓰러짐·만세.
+# 2026-12-19: 콜라보로 보일 수 있는 몬스터는 빼고(라이선스 6조) 붐힐 기본 몬스터만 쓴다.
+MONSTERS = {
+    'red': ('SM00', {'walk': 'Walking_Down', 'die': 'Die'}),
+    'orange': ('SM22', {'walk': 'Walking_Down', 'die': 'Die'}),
+    'purple': ('SM21', {'walk': 'Walking_Down', 'die': 'Die'}),
+    'slime': ('SM09', {'walk': 'Walking_Down', 'die': 'Die'}),
+    'skull': ('SM23', {'walk': 'Walking_Down', 'die': 'Die'}),
+    'seal': ('BM02', {'idle': 'Blink', 'anger': 'Anger', 'attack': 'AttackA', 'hit': 'HitDown', 'die': 'Die', 'hurrah': 'Hurrah'}),
+}
+
 # 꾸미기(src/shared/deco.ts DECOS 와 id 가 같아야 한다: tests/deco.test.ts 가 확인)
 # 캐릭터 장식: id -> 원본 CharDeco 코드. 코드 첫 글자가 부위: A 머리, E 등, G 손.
 # 방향마다(Down·Up·Left·Right) 따로 그림이 있고, 프레임 center 는 캐릭터 레이어와 같은 기준(칸 왼쪽 아래)이라 그대로 겹치면 맞는다.
@@ -604,6 +617,10 @@ def list_paths():
     for src, *_ in FX.values():
         print(f'/2d/{src}.png')
         print(f'/2d/{src}.json')
+    for code, acts in MONSTERS.values():
+        for act in acts.values():
+            print(f'/2d/070_monster/Monster__{code}_{act}.png')
+            print(f'/2d/070_monster/Monster__{code}_{act}.json')
     for code in DECO_WEAR.values():
         print(f'/2d/030_avatar/CharDeco__CharDeco_{code}*')
     for code in DECO_BOMB.values():
@@ -751,6 +768,48 @@ def build_fx(bnb_dir, out_dir, Image):
             cells.append((f'{name}:{i}', im, False))
     sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
     write_atlas(out_dir, 'fx', sheet, frames, pieces)
+    return len(pieces), sheet.size
+
+
+def build_mon(bnb_dir, out_dir, Image):
+    """이야기 판 몬스터를 한 장(mon.png)에 모은다. frames 키: '몬스터_동작:번호'.
+    pieces[몬스터]: {w, h, foot{x, y}(칸 바닥 가운데의 상자 안 자리), stand{x, y, w, h}(서 있는 모습의 발밑 가운데와 크기),
+    anims{동작: {frames, frame_ms, count}}}.
+    한 몬스터의 모든 동작은 같은 상자(w×h)라 동작을 바꿔도 제자리에 있다. 얼굴 그림은 mon/{몬스터}.png."""
+    A = 400
+    pieces, cells = {}, []
+    os.makedirs(os.path.join(out_dir, 'mon'), exist_ok=True)
+    for name, (code, acts) in MONSTERS.items():
+        canv, orders = {}, {}
+        for act, src in acts.items():
+            frames, anims = atlas_frames(os.path.join(bnb_dir, '2d', '070_monster', f'Monster__{code}_{src}'), Image)
+            order, ms = longest_anim(frames, anims)
+            orders[act] = (order, ms)
+            for i in sorted(set(order)):
+                im, c = frames[i]
+                cv = Image.new('RGBA', (A * 2, A * 2), (0, 0, 0, 0))
+                cv.alpha_composite(im, (A - c['x'], A + CELL - 1 - c['y']))
+                canv[(act, i)] = cv
+        boxes = [cv.getbbox() for cv in canv.values() if cv.getbbox()]
+        x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        info = {'w': x1 - x0, 'h': y1 - y0, 'foot': {'x': A + CELL // 2 - x0, 'y': A + CELL - 1 - y0}, 'anims': {}}
+        # 서 있는 모습(첫 동작: 걷기·숨쉬기)이 실제로 그려진 곳. 큰 보스는 원본 기준점이 몸 가운데가 아니라 이것으로 세운다
+        first = next(iter(acts))
+        sb = [canv[(first, i)].getbbox() for i in sorted(set(orders[first][0]))]
+        sb = [b for b in sb if b]
+        sx0, sy0, sx1, sy1 = min(b[0] for b in sb), min(b[1] for b in sb), max(b[2] for b in sb), max(b[3] for b in sb)
+        info['stand'] = {'x': (sx0 + sx1) // 2 - x0, 'y': sy1 - y0, 'w': sx1 - sx0, 'h': sy1 - sy0}
+        # 앱 화면(이야기 지도·대사 창)에 쓰는 얼굴 그림: 첫 동작의 첫 프레임, 그려진 곳만
+        canv[(first, orders[first][0][0])].crop((sx0, sy0, sx1, sy1)).save(os.path.join(out_dir, 'mon', f'{name}.png'), optimize=True)
+        for act, (order, ms) in orders.items():
+            uniq = sorted(set(order))
+            for k, i in enumerate(uniq):
+                cells.append((f'{name}_{act}:{k}', canv[(act, i)].crop((x0, y0, x1, y1)), False))
+            info['anims'][act] = {'frames': [uniq.index(i) for i in order], 'frame_ms': ms, 'count': len(uniq)}
+        pieces[name] = info
+    sheet, frames = pack_atlas(cells, MAP_SHEET_W, Image)
+    write_atlas(out_dir, 'mon', sheet, frames, pieces)
     return len(pieces), sheet.size
 
 
@@ -1212,6 +1271,8 @@ def build(hub_dir, bnb_dir, out_dir):
     n_fx, fx_size = build_fx(bnb_dir, out_dir, Image)
     # 4) 꾸미기(캐릭터 장식·물풍선·이름표)
     n_deco = build_deco(bnb_dir, out_dir, Image)
+    # 4-1) 이야기 판 몬스터
+    n_mon, mon_size = build_mon(bnb_dir, out_dir, Image)
     # 5) 화면(UI) 조각: 버튼·판넬·창·아이콘·그림·글자
     ui = build_ui(bnb_dir, out_dir, Image)
 
@@ -1221,10 +1282,12 @@ def build(hub_dir, bnb_dir, out_dir):
                    'dice': {'src': DICE_SRC, 'frames': DICE},
                    'map': {name: src for name, (src, _) in MAP.items()},
                    'fx': {name: src for name, (src, *_) in FX.items()},
+                   'monsters': {name: code for name, (code, _) in MONSTERS.items()},
                    'deco': {'wear': DECO_WEAR, 'bomb': DECO_BOMB, 'plate': DECO_PLATE, 'dice': DECO_DICE},
                    'ui': ui}, f, ensure_ascii=False, indent=1)
     print(f'ok: kit {sum(len(v) for v in KIT_FILES.values())} files, characters +{len(BOMBERS)}, icons {len(ICONS)}, dice {len(DICE)}, '
           f'map pieces {n_map} ({map_size[0]}x{map_size[1]}), fx {n_fx} ({fx_size[0]}x{fx_size[1]}), deco {n_deco}, '
+          f'monsters {n_mon} ({mon_size[0]}x{mon_size[1]}), '
           f'ui {sum(len(v) for v in ui.values())}')
 
 

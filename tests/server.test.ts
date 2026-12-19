@@ -123,6 +123,48 @@ describe('game server', () => {
     a.close();
   }, 25000);
 
+  it('story: opens stages in order, pays first-clear and replay coins, keeps the best stars', async () => {
+    const a = new Client();
+    const w = await a.hello();
+    expect(w.profile.story).toEqual({ stars: {}, boxes: [] });
+    a.send({ t: 'story', stage: '1-2' });
+    expect((await a.wait('error')).message).toContain('앞 단계');
+    a.send({ t: 'story', stage: 'nope' });
+    expect((await a.wait('error')).message).toContain('없는 단계');
+    a.send({ t: 'storyBox', n: 5 });
+    expect((await a.wait('error')).message).toContain('별을 5개');
+    let coins = w.profile.coins;
+    let clears = 0;
+    for (let i = 0; i < 8 && clears < 2; i++) {
+      a.send({ t: 'story', stage: '1-1' });
+      const start = await a.wait('start');
+      expect(start.seats).toHaveLength(1);
+      expect(start.state.story?.stage).toBe('1-1');
+      expect(start.state.story?.mons.length).toBe(3);
+      const res = await a.wait('result', () => true, 20000);
+      const out = res.story!;
+      expect(out.stage).toBe('1-1');
+      expect(res.profile.coins).toBe(coins + out.coins);
+      coins = res.profile.coins;
+      if (out.stars[0]) {
+        clears++;
+        expect(out.first).toBe(clears === 1);
+        expect(out.coins).toBe(clears === 1 ? 200 : 30);
+        expect(res.profile.story.stars['1-1']).toBe(out.best);
+        expect(out.best).toBeGreaterThanOrEqual(out.stars.filter(Boolean).length);
+      } else expect(out.coins).toBe(0);
+    }
+    expect(clears).toBe(2);
+    // 1-1 을 깼으니 1-2 가 열린다. 나가면 바로 끝나고 다시 시작할 수 있다
+    a.send({ t: 'story', stage: '1-2' });
+    expect((await a.wait('start')).state.story?.stage).toBe('1-2');
+    a.send({ t: 'leave' });
+    await a.wait('left');
+    a.send({ t: 'story', stage: '1-2' });
+    expect((await a.wait('start')).state.story?.stage).toBe('1-2');
+    a.close();
+  }, 60000);
+
   it('starts a rank match at once when the player stops waiting (quickNow)', async () => {
     const slow = new GameServer({ store: new MemoryStore(), animScale: 0, botThinkMs: 0, turnSeconds: 5, queueSeconds: 30 });
     const h = createServer();

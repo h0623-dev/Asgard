@@ -163,6 +163,35 @@ export function applyEvent(v: GameView, e: GameEvent): void {
     case 'finish':
       v.players[e.seat].finished = true;
       break;
+    // ── 이야기 판 ──
+    case 'mfight': {
+      const p = v.players[e.seat];
+      p.hp = e.me.hpAfter;
+      if (e.me.pick?.card) removeCard(v, e.seat, e.me.pick.card);
+      if (e.me.pick?.cost) p.gauge -= e.me.pick.cost;
+      const m = v.story?.mons.find((x) => x.id === e.mon);
+      if (m?.boss) m.hp = e.foe.hpAfter;
+      break;
+    }
+    case 'mdown': {
+      if (v.story) {
+        v.story.mons = v.story.mons.filter((x) => x.id !== e.mon);
+        if (!e.boss) v.story.kills++;
+      }
+      heal(v, e.seat, e.heal);
+      if (e.gauge) v.players[e.seat].gauge = Math.min(GAUGE_MAX, v.players[e.seat].gauge + e.gauge);
+      break;
+    }
+    case 'bomb':
+      if (v.story?.bomb) v.story.bomb.tile = e.tile;
+      break;
+    case 'boom':
+      if (e.seat !== null) {
+        v.players[e.seat].hp = e.hpAfter;
+        if (v.story) v.story.bombHits++;
+      }
+      if (v.story?.bomb) v.story.bomb.tile = null;
+      break;
     case 'flag': {
       const f = (v.flags ?? []).find((x) => x.tile === e.tile);
       if (f) f.side = v.players[e.seat].side;

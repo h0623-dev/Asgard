@@ -6,10 +6,11 @@ import { CHARACTERS, ITEMS, SIDE_NAMES } from '../shared/data.ts';
 import { diceOf, type DecoId } from '../shared/deco.ts';
 import type { SeatInfo } from '../shared/protocol.ts';
 import { SECOND_HEAD, firstFaces, type BattleSide, type GameEvent } from '../shared/rules.ts';
+import { monName } from '../shared/story.ts';
 import { sfx } from '../audio/sound.ts';
 import { el } from './dom.ts';
 import { DieView } from './dice.ts';
-import { cardIcon, portrait } from './pics.ts';
+import { cardIcon, monPic, portrait } from './pics.ts';
 import { SEAT_CSS, wait } from './theme.ts';
 
 /** 멈춘 주사위(나온 수 딱지). skin: 굴린 사람의 꾸미기 주사위 */
@@ -276,4 +277,99 @@ export async function showQuickBattle(host: HTMLElement, e: Extract<GameEvent, {
   sfx(L.blocked ? 'clash' : 'hit');
   await wait(ms * 0.9);
   await fadeOut(box, ms * 0.1);
+}
+
+/**
+ * 이야기 판 몬스터 싸움: 내 팀(공격 자리 캐릭터, 무작위 카드·기술) 대 몬스터(정해 둔 주사위 + 힘).
+ * 전투 장면(showBattle)과 같은 창. 끝까지 같으면 몬스터가 이긴다. ms = protocol.ts animMs(mfight)
+ */
+export async function showMonFight(host: HTMLElement, e: Extract<GameEvent, { e: 'mfight' }>, seats: SeatInfo[], tint: number, ms: number): Promise<void> {
+  const me = e.me;
+  const foe = e.foe;
+  const mName = monName(e.kind);
+  const box = el('div', { class: 'bt mon-fight' });
+  const arena = el('div', { class: 'bt-arena' });
+  const mkSide = (cls: string, color: string, role: string, head: HTMLElement, n: number) => {
+    const slots = Array.from({ length: n }, () => el('div', { class: 'die-slot sm' }));
+    const part = {
+      tags: el('div', { class: 'bt-tags' }), dice: el('div', { class: 'bt-dice' }, ...slots), slots,
+      total: el('div', { class: 'bt-total' }, '?'), calc: el('div', { class: 'bt-calc' }), res: el('div', { class: 'bt-res' }),
+      root: el('div', {}),
+    };
+    part.root = el('div', { class: `bt-side ${cls}`, style: `--c:${color}` }, el('div', { class: 'bt-role' }, role), head, part.tags, part.dice, part.total, part.calc, part.res);
+    return part;
+  };
+  const A = mkSide('atk me', SEAT_CSS[tint], '내 팀', el('div', { class: 'bt-head' }, portrait(me.char, 54, '', tint), el('div', { class: 'bt-name' }, el('b', {}, CHARACTERS[me.char].name), el('small', {}, seats[me.seat]?.name ?? ''))), me.dice.length);
+  const B = mkSide(`def foe${e.boss ? ' boss' : ''}`, e.boss ? '#ff5a4a' : '#b07cff', e.boss ? '보스' : '몬스터', el('div', { class: 'bt-head' }, monPic(e.kind, mName, 54), el('div', { class: 'bt-name' }, el('b', {}, mName), el('small', {}, `주사위 ${foe.dice.length}개 + ${foe.add}`))), foe.dice.length);
+  arena.append(A.root, el('div', { class: 'bt-vs' }, 'VS'), B.root);
+  const note = el('div', { class: 'bt-note' });
+  const verdict = el('div', { class: 'bt-verdict' });
+  box.append(arena, note, verdict);
+  host.append(box);
+
+  await wait(ms * 0.06);
+  A.tags.append(pickTag(me, tint) ?? el('div', { class: 'bt-tag none' }, '맨손'));
+  B.tags.append(el('div', { class: 'bt-tag none' }, e.boss ? '보스의 힘' : '몬스터의 힘'));
+  await wait(ms * 0.07);
+  const was = (dice: number[], changed: number[]) => dice.map((v, i) => (changed.includes(i) ? Math.max(1, Math.min(6, v === 6 ? 2 : 5)) : v));
+  const skin = diceOf(seats[me.seat]?.look, me.char);
+  await Promise.all([tumble(A.slots, was(me.dice, me.changed), ms * 0.2, '', skin), tumble(B.slots, was(foe.dice, foe.changed), ms * 0.2)]);
+  await wait(ms * 0.04);
+  if (me.changed.length || foe.changed.length) {
+    for (const i of me.changed) { A.slots[i].replaceChildren(dieFace(me.dice[i], 'star', skin)); A.slots[i].classList.add('changed'); }
+    for (const i of foe.changed) { B.slots[i].replaceChildren(dieFace(foe.dice[i], 'snipe')); B.slots[i].classList.add('changed'); }
+    await wait(ms * 0.08);
+  }
+  const bits = [`주사위 ${sum(me.dice)}`];
+  if (me.wit) bits.push(`작전 +${me.wit}`);
+  if (me.weather) bits.push(`날씨 ${me.weather > 0 ? '+' : ''}${me.weather}`);
+  if (me.bond) bits.push(`인연 +${me.bond}`);
+  if (me.bonus) bits.push(`기술 +${me.bonus}`);
+  A.calc.textContent = bits.join(' ');
+  B.calc.textContent = `주사위 ${sum(foe.dice)} 힘 ${foe.add >= 0 ? '+' : ''}${foe.add}`;
+  A.total.textContent = String(me.before);
+  B.total.textContent = String(foe.before);
+  A.total.classList.add('show');
+  B.total.classList.add('show');
+  if (e.rerolls) note.textContent = e.rerolls >= 5 ? '끝까지 같아서 몬스터가 이긴다!' : `같은 값이라 ${e.rerolls}번 다시 굴렸다!`;
+  await wait(ms * 0.12);
+  if (e.swapped) {
+    note.textContent = '악마 카드! 두 값이 뒤바뀐다';
+    note.classList.add('devil');
+    A.total.classList.add('swap');
+    B.total.classList.add('swap');
+    await wait(ms * 0.06);
+    A.total.textContent = String(me.total);
+    B.total.textContent = String(foe.total);
+    A.total.classList.remove('swap');
+    B.total.classList.remove('swap');
+    await wait(ms * 0.06);
+  }
+  const win = e.winner === 'me';
+  (win ? A : B).root.classList.add('win');
+  (win ? B : A).root.classList.add('lose');
+  if (win) {
+    A.res.textContent = '승리!';
+    A.res.classList.add('good');
+    if (e.boss) {
+      B.res.textContent = `-${foe.damage}${foe.hpAfter <= 0 ? ' · 쓰러짐!' : ` · 남은 체력 ${foe.hpAfter}`}`;
+      verdict.textContent = foe.hpAfter <= 0 ? `${mName}을(를) 쓰러뜨렸다!` : `${mName}에게 ${foe.damage} 피해! 아직 버틴다`;
+    } else {
+      B.res.textContent = '쓰러짐!';
+      verdict.textContent = `${mName}을(를) 무찔렀다!`;
+    }
+    B.res.classList.add('hurt');
+    sfx('win');
+  } else {
+    B.res.textContent = '승리!';
+    B.res.classList.add('good');
+    if (me.blocked === 'guard') { A.res.textContent = '철벽! 피해·밀림 없음'; A.res.classList.add('block'); }
+    else if (me.blocked === 'shield') { A.res.textContent = `방패! 피해 없음${me.push ? ` · ${me.push}칸 밀림` : ''}`; A.res.classList.add('block'); }
+    else { A.res.textContent = `-${me.damage}${me.hpAfter <= 0 ? ' · 쓰러짐!' : me.push ? ` · ${me.push}칸 밀림` : ''}`; A.res.classList.add('hurt'); }
+    verdict.textContent = `${mName}에게 졌다…`;
+    sfx('lose');
+  }
+  verdict.classList.add('show');
+  await wait(ms * 0.3);
+  await fadeOut(box, ms * 0.06);
 }

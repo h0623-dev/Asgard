@@ -71,6 +71,15 @@ export function portrait(id: CharId, size = 40, extra = '', seat?: number): HTML
   return box;
 }
 
+/** 이야기 판 몬스터 그림(public/boomhill/mon/, 서 있는 첫 모습). 그림이 없으면 이름 첫 글자 */
+export function monPic(kind: string, name: string, size = 40, extra = ''): HTMLElement {
+  const box = el('div', { class: `pic mon m-${kind} ${extra}`, style: `--s:${size}px` });
+  const fb = () => box.append(fallback(name.slice(0, 1), `m-${kind}`));
+  if (artOk) box.append(img(`${ART_BASE}mon/${kind}.png`, name, fb));
+  else fb();
+  return box;
+}
+
 /** 아이템 카드 아이콘 */
 export function cardIcon(id: ItemId, size = 30): HTMLElement {
   const box = el('div', { class: 'pic card-ico', style: `--s:${size}px` });

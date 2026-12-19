@@ -107,6 +107,24 @@ export interface Trap { tile: number; owner: number; turns: number }
 /** 속성 깃발(1:1 대결): side = 차지한 편(아직 아무도 없으면 null) */
 export interface FlagState { tile: number; el: Element; side: number | null }
 
+// ── 이야기 판(혼자 하는 판, 단계 정보는 src/shared/story.ts) ──
+/** 졸개 몬스터가 쓰러지며 주는 것: 기술 게이지, 체력, 카드 1장 */
+export type MonDrop = 'gauge' | 'heal' | 'card';
+/**
+ * 이야기 판 몬스터. 칸에 서 있다가 그 칸을 지나가거나 멈춘 팀과 꼭 싸운다(덤빌지 고르지 않는다, 부엉이가 지켜 주면 졸개는 그냥 지나간다).
+ * kind: 그림·이름(story.ts 의 MONSTERS). 졸개는 한 번 지면 사라지고, 보스(boss)는 체력(hp)이 0 이 될 때까지 골 칸을 지킨다.
+ * dice·add: 몬스터의 전투 주사위 수와 더하는 값, power: 이겼을 때 주는 피해(+ 차이의 절반).
+ */
+export interface Monster { id: number; kind: string; tile: number; dice: number; add: number; power: number; drop?: MonDrop; boss?: boolean; hp?: number; maxHp?: number }
+/** 이야기 판 단계를 여는 값(createGame 의 opts.story). rounds: 턴 제한, from: 출발 칸(없으면 판의 출발), bomb: 물폭탄 피해(없으면 물폭탄 없음) */
+export interface StorySetup { stage: string; rounds: number; from?: number; mons: Omit<Monster, 'id'>[]; bomb?: number }
+/** 이야기 판이 끝났을 때: 깼는지, 쓴 턴, 쓰러뜨린 졸개 수, 남은 체력, 물폭탄 맞은 수(별 조건은 story.ts 의 starsOf) */
+export interface StoryResult { clear: boolean; turns: number; kills: number; hp: number; maxHp: number; bombHits: number }
+/** 물폭탄: tile 에 놓였다가 내 차례가 끝날 때 터진다(그 칸에 서 있으면 damage). 터지면 다음 물폭탄을 바로 놓는다 */
+export interface StoryState { stage: string; rounds: number; mons: Monster[]; bomb: { damage: number; tile: number | null } | null; kills: number; bombHits: number; result?: StoryResult }
+/** 몬스터 싸움의 몬스터 쪽: damage = 보스에게 준 피해, hpAfter = 보스 남은 체력(졸개는 0) */
+export interface MonSide { dice: number[]; changed: number[]; add: number; before: number; total: number; damage: number; hpAfter: number }
+
 export type Pick = { k: 'none' } | { k: 'card'; slot: number } | { k: 'skill'; idx: number };
 
 export interface BattleState {
@@ -171,6 +189,8 @@ export interface GameState {
   winner: number | null;
   /** 끝났을 때 순위(자리 번호) */
   ranking: number[] | null;
+  /** 이야기 판만: 몬스터·물폭탄·턴 제한 */
+  story?: StoryState;
 }
 
 export type Action =
@@ -216,7 +236,8 @@ export type GameEvent =
   | { e: 'branch'; seat: number; options: number[]; steps: number }
   | { e: 'meet'; seat: number; foe: number; tile: number; steps: number }
   | { e: 'pass'; seat: number; foe: number }
-  | { e: 'push'; seat: number; path: number[]; reason: 'banana' | 'lose' | 'fate' }
+  /** boss: 이야기 판 보스를 이겼지만 아직 버티는 보스에게 튕겨 나감 */
+  | { e: 'push'; seat: number; path: number[]; reason: PushReason }
   /** 팀전 밀어주기: seat 이 지나치며 우리 편 ally 를 steps 칸 보냄(left = 내 남은 칸, 나는 그대로 다 간다). 밀린 편의 이동은 뒤따르는 move 등 */
   | { e: 'help'; seat: number; ally: number; left: number; steps: number }
   | { e: 'jump'; seat: number; to: number; reason: 'warp' | 'fate' }
@@ -239,8 +260,20 @@ export type GameEvent =
   | { e: 'flag'; seat: number; tile: number; el: Element; from: number | null; heal: number }
   /** 한 바퀴 돌아 내 출발 칸에 닿음(카드 1장은 뒤따르는 draw) */
   | { e: 'lap'; seat: number }
-  /** side: 이긴 편(개인전은 이긴 자리) */
-  | { e: 'end'; ranking: number[]; reason: EndReason; winner: number; side: number };
+  /** 이야기 판: 몬스터와 마주침(싸움 결과는 뒤따르는 mfight) */
+  | { e: 'mclash'; seat: number; mon: number; tile: number }
+  /** 이야기 판 몬스터 싸움. me = 내 팀(공격 자리), foe = 몬스터. 끝까지 같으면 몬스터가 이긴다 */
+  | { e: 'mfight'; seat: number; mon: number; kind: string; tile: number; boss: boolean; me: BattleSide; foe: MonSide; winner: 'me' | 'mon'; rerolls: number; swapped: boolean }
+  /** 몬스터가 쓰러짐. drop: 준 것(카드는 뒤따르는 draw) */
+  | { e: 'mdown'; seat: number; mon: number; kind: string; tile: number; boss: boolean; drop?: MonDrop; heal?: number; gauge?: number }
+  /** 물폭탄을 tile 에 놓음(내 차례가 끝날 때 터진다). null 이면 놓을 칸이 없음 */
+  | { e: 'bomb'; tile: number | null }
+  /** 물폭탄이 터짐: 그 칸에 서 있던 팀(seat, 없으면 null)이 damage 만큼 */
+  | { e: 'boom'; tile: number; seat: number | null; damage: number; hpAfter: number }
+  /** side: 이긴 편(개인전은 이긴 자리). story: 이야기 판 결과 */
+  | { e: 'end'; ranking: number[]; reason: EndReason; winner: number; side: number; story?: StoryResult };
+
+export type PushReason = 'banana' | 'lose' | 'fate' | 'boss';
 
 /** 판이 끝난 까닭: 골, 상대 탈락, 깃발 4개, 라운드 끝 */
 export type EndReason = 'goal' | 'ko' | 'flags' | 'rounds';
@@ -266,13 +299,16 @@ export function teamPower(p: { team: TeamMember[]; bonds?: readonly BondId[] }):
   return charStats(p.team[0].id, p.team[0].level).power + bondFx(p.bonds).power;
 }
 
-/** bonds: false 면 인연을 켜지 않는다(정해진 흐름대로 가야 하는 튜토리얼 판) */
-export interface GameOptions { bonds?: boolean }
+/** bonds: false 면 인연을 켜지 않는다(정해진 흐름대로 가야 하는 튜토리얼 판). story: 이야기 판 단계(혼자 하는 판, 1명) */
+export interface GameOptions { bonds?: boolean; story?: StorySetup }
 
 export function createGame(setups: PlayerSetup[], seed: number, board = 'village', mode: ModeId = 'solo', opts: GameOptions = {}): GameState {
   const def = MODES[mode];
   if (!def) throw new Error('없는 판 방식입니다');
-  if (mode === 'solo' ? setups.length < 2 || setups.length > 4 : setups.length !== def.seats) {
+  const story = opts.story;
+  if (story) {
+    if (mode !== 'solo' || setups.length !== 1) throw new Error('이야기 판은 혼자 하는 개인전입니다');
+  } else if (mode === 'solo' ? setups.length < 2 || setups.length > 4 : setups.length !== def.seats) {
     throw new Error(mode === 'solo' ? '2~4명이 필요합니다' : `${def.seats}명이 필요합니다`);
   }
   const b = BOARDS[board];
@@ -303,11 +339,22 @@ export function createGame(setups: PlayerSetup[], seed: number, board = 'village
     s.firstRoll = { face, side };
     s.first = s.turn = players.find((p) => p.side === side)!.seat;
   }
+  if (story) {
+    s.story = {
+      stage: story.stage, rounds: story.rounds, kills: 0, bombHits: 0,
+      mons: story.mons.map((m, i) => ({ ...m, id: i + 1, ...(m.boss ? { hp: m.hp ?? m.maxHp ?? 1, maxHp: m.maxHp ?? m.hp ?? 1 } : {}) })),
+      bomb: story.bomb ? { damage: story.bomb, tile: null } : null,
+    };
+    const from = story.from ?? b.start;
+    players[0].tile = from;
+    players[0].trail = [...b.route[from]];
+  }
   for (const p of players) {
     // 늦게 굴리는 자리 보정(headStart)
     for (let i = 0; i < headStart(s, p.seat); i++) { p.tile = b.tiles[p.tile].next[0]; p.trail.push(p.tile); }
     for (let i = 0; i < HAND_START; i++) p.hand.push(nextCard(s, p));
   }
+  if (s.story?.bomb) placeBomb(s);
   return s;
 }
 
@@ -326,8 +373,9 @@ export function headStart(s: { board: string; mode?: ModeId; first?: number }, s
   return (seat - first + n) % n + (sideOf(mode, seat) !== sideOf(mode, first) ? b.secondHead ?? SECOND_HEAD : 0);
 }
 
-/** 이 판의 마지막 라운드 */
-export const roundsOf = (s: { mode?: ModeId }): number => ((s.mode ?? 'solo') === 'duel' ? DUEL_ROUNDS : MAX_ROUNDS);
+/** 이 판의 마지막 라운드(이야기 판은 단계의 턴 제한. 혼자 하니 라운드 = 내 턴) */
+export const roundsOf = (s: { mode?: ModeId; story?: { rounds: number } }): number =>
+  (s.story ? s.story.rounds : (s.mode ?? 'solo') === 'duel' ? DUEL_ROUNDS : MAX_ROUNDS);
 /** 자리의 출발 칸(둥근 판은 자리마다 다르다) */
 export function startOf(s: AnyState, seat: number): number {
   const b = boardOf(s);
@@ -395,6 +443,7 @@ export function itemBlockReason(s: AnyState, seat: number, slot: number): string
     if (item === 'banana' && s.players[t].trail.length <= 1) return '상대가 출발점에 있습니다';
   }
   if (item === 'balloon') {
+    if (s.story) return '이야기 판에서는 쓸 수 없습니다';
     const t = tileOf(s, p.tile);
     if (t.type === 'start' || t.type === 'goal') return '출발·골 칸에는 놓을 수 없습니다';
   }
@@ -589,7 +638,15 @@ function advance(s: GameState, ev: GameEvent[]): void {
     mv.steps--;
     p.gauge = Math.min(GAUGE_MAX, p.gauge + GAUGE_PER_STEP);
     const t = tileOf(s, nxt);
-    if (t.type === 'goal') { flush(); s.move = null; finish(s, p, ev); return; }
+    if (t.type === 'goal') {
+      flush();
+      // 이야기 판: 보스가 골 칸을 지키고 있으면 보스와 싸운다
+      const boss = bossAt(s, nxt);
+      if (boss) { startMonFight(s, p, boss, 'goal', ev); return; }
+      s.move = null;
+      finish(s, p, ev);
+      return;
+    }
     if (boardOf(s).ring) {
       if (p.trail.length > TRAIL_KEEP) p.trail.splice(0, p.trail.length - TRAIL_KEEP);
       // 한 바퀴: 내 출발 칸에 닿으면 카드 1장
@@ -619,6 +676,8 @@ function advance(s: GameState, ev: GameEvent[]): void {
  */
 function passBy(s: GameState, p: PlayerState, tile: number, ev: GameEvent[], flush: () => void): boolean {
   const mv = s.move!;
+  const mon = monAt(s, p, tile);
+  if (mon) { flush(); startMonFight(s, p, mon, 'continue', ev); return true; }
   const ally = pushTarget(s, p, tile);
   if (ally) {
     flush();
@@ -652,6 +711,11 @@ function pushTarget(s: GameState, p: PlayerState, tile: number): PlayerState | n
 /** 멈춘 칸: 상대가 있으면 전투, 없으면 발판 효과 */
 function land(s: GameState, p: PlayerState, ev: GameEvent[]): void {
   const t = tileOf(s, p.tile);
+  if (s.story && t.type !== 'start') {
+    // 이야기 판: 멈춘 칸의 몬스터(골 칸에 그대로 있으면 보스와 다시)
+    const mon = t.type === 'goal' ? bossAt(s, p.tile) : monAt(s, p, p.tile);
+    if (mon) { startMonFight(s, p, mon, t.type === 'goal' ? 'goal' : 'land', ev); return; }
+  }
   if (t.type !== 'start') {
     const foe = foeAt(s, p, p.tile);
     if (foe) { startBattle(s, p, foe, 'land', false, ev); return; }
@@ -811,7 +875,7 @@ function springTrap(s: GameState, p: PlayerState, trap: Trap, ev: GameEvent[]): 
   ev.push({ e: 'trap', seat: p.seat, tile: p.tile, owner: trap.owner, needle, turns: needle ? 0 : trap.turns });
 }
 
-function pushBack(p: PlayerState, n: number, reason: 'banana' | 'lose' | 'fate', ev: GameEvent[]): void {
+function pushBack(p: PlayerState, n: number, reason: PushReason, ev: GameEvent[]): void {
   const idx = Math.max(0, p.trail.length - 1 - n);
   const path = p.trail.slice(idx, p.trail.length - 1).reverse();
   if (!path.length) return;
@@ -869,7 +933,11 @@ function endGame(s: GameState, reason: EndReason, winner: number | null, ev: Gam
   s.winner = winner;
   s.ranking = standings(s);
   s.winner = s.ranking[0];
-  ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner, side: s.players[s.winner].side });
+  if (s.story) {
+    const p = s.players[0];
+    s.story.result = { clear: reason === 'goal', turns: Math.min(s.round, s.story.rounds), kills: s.story.kills, hp: p.hp, maxHp: p.maxHp, bombHits: s.story.bombHits };
+  }
+  ev.push({ e: 'end', ranking: [...s.ranking], reason, winner: s.winner, side: s.players[s.winner].side, ...(s.story?.result ? { story: { ...s.story.result } } : {}) });
 }
 
 /** 지금 움직이던 사람의 일이 끝남: 밀어주기로 멈춰 둔 이동이 있으면 그것부터 이어 가고, 없으면 다음 차례로 */
@@ -889,6 +957,8 @@ function endTurn(s: GameState, ev: GameEvent[]): void {
   s.helped = [];
   const me = s.players[s.turn];
   if (me.peace > 0) me.peace--;
+  // 이야기 판 물폭탄: 내 차례가 끝날 때 터지고 다음 것을 놓는다
+  if (s.story?.bomb && bombTurn(s, ev)) return;
   s.move = null;
   s.pending = null;
   s.challenge = null;
@@ -1157,6 +1227,178 @@ function retire(s: GameState, p: PlayerState, by: PlayerState, ev: GameEvent[]):
   const sides = new Set(left.map((o) => o.side));
   if (!isTeamMode(s) && by.stats.kos >= KO_TO_WIN && alive(by)) endGame(s, 'ko', by.seat, ev);
   else if (sides.size <= 1) endGame(s, 'ko', alive(by) ? by.seat : left[0]?.seat ?? by.seat, ev);
+}
+
+// ── 이야기 판: 몬스터 싸움·물폭탄 ──
+/** 몬스터에게 졌을 때 가장 많이 밀려나는 칸(싸움 차이만큼, 적어도 1칸. 철벽이면 0) */
+export const MON_PUSH = 4;
+/** 보스를 이겼지만 보스가 버티면 튕겨 나가는 칸 */
+export const BOSS_BOUNCE = 3;
+/** 졸개가 주는 것: 기술 게이지·체력 */
+export const MON_GAUGE = 20;
+export const MON_HEAL = 5;
+
+/** 이 칸을 지키는 졸개(부엉이가 지켜 주면 없음) */
+function monAt(s: GameState, p: PlayerState, tile: number): Monster | null {
+  if (!s.story || p.peace > 0) return null;
+  return s.story.mons.find((m) => !m.boss && m.tile === tile) ?? null;
+}
+/** 이 칸(골)을 지키는 보스 */
+function bossAt(s: GameState, tile: number): Monster | null {
+  return s.story?.mons.find((m) => m.boss && m.tile === tile) ?? null;
+}
+
+/**
+ * 몬스터와 싸움: 덤빌지 고르지 않고 바로 싸운다. 내 팀은 보통 전투처럼(공격 자리 주사위 + 작전·날씨·인연, 무작위 카드·기술),
+ * 몬스터는 정해 둔 주사위 + 더하는 값. 끝까지 같으면 몬스터가 이긴다.
+ * 이기면: 졸개는 쓰러지고(주는 것을 받고) 남은 칸을 계속 가거나(continue) 멈춘 칸 효과(land). 보스는 공격력 + 차이의 절반만큼 체력이 줄고,
+ *   0 이 되면 골인, 버티면 BOSS_BOUNCE 칸 튕겨 나간다.
+ * 지면: 몬스터 공격력 + 차이의 절반만큼 피해(방패·철벽은 0), 차이만큼(1~MON_PUSH칸) 밀려나고 차례가 끝난다. 체력이 0 이면 실패.
+ */
+function startMonFight(s: GameState, p: PlayerState, mon: Monster, resume: 'land' | 'continue' | 'goal', ev: GameEvent[]): void {
+  const steps = s.move?.steps ?? 0;
+  s.move = null;
+  ev.push({ e: 'mclash', seat: p.seat, mon: mon.id, tile: mon.tile });
+  const pk = applyPick(p, randomPick(s, p));
+  const mods = pk.mods;
+  const base = battleBase(s, p.seat, 'atk');
+  const wit = charStats(p.team[2].id, p.team[2].level).wit;
+  const w = weatherMod(s.weather, base.char);
+  const bd = bondBattle(p, 'atk');
+  const sum = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
+  const swapped = mods.devil;
+  let rerolls = 0;
+  let dP: number[] = [];
+  let dM: number[] = [];
+  let chP: number[] = [];
+  let chM: number[] = [];
+  let rawP = 0;
+  let rawM = 0;
+  let tP = 0;
+  let tM = 0;
+  for (;;) {
+    dP = rollSet(s, base.dice + mods.dice, mods.reroll);
+    dM = rollSet(s, mon.dice, false);
+    chP = [];
+    chM = [];
+    if (mods.star) for (const i of pickIdx(dP, 2, false)) { dP[i] = 6; chP.push(i); }
+    if (mods.snipe) for (const i of pickIdx(dM, 2, true)) { dM[i] = 1; chM.push(i); }
+    rawP = Math.max(0, sum(dP) + wit + w + bd + mods.flat);
+    rawM = Math.max(0, sum(dM) + mon.add);
+    [tP, tM] = swapped ? [rawM, rawP] : [rawP, rawM];
+    if (tP !== tM || rerolls >= 5) break;
+    rerolls++;
+  }
+  const win = tP > tM;
+  const diff = Math.abs(tP - tM);
+  p.stats.battles++;
+  let dealt = 0;
+  let damage = 0;
+  let push = 0;
+  let blocked: BattleSide['blocked'] = null;
+  if (win) {
+    p.stats.wins++;
+    if (mon.boss) {
+      dealt = teamPower(p) + Math.floor(diff / 2) + (mods.loot ? 4 : 0);
+      mon.hp = Math.max(0, (mon.hp ?? 0) - dealt);
+    }
+  } else {
+    blocked = mods.guard ? 'guard' : mods.shield ? 'shield' : null;
+    damage = blocked ? 0 : mon.power + Math.floor(diff / 2);
+    p.hp = Math.max(0, p.hp - damage);
+    push = mods.guard || p.hp <= 0 ? 0 : Math.max(1, Math.min(diff, MON_PUSH));
+  }
+  ev.push({
+    e: 'mfight', seat: p.seat, mon: mon.id, kind: mon.kind, tile: mon.tile, boss: !!mon.boss, winner: win ? 'me' : 'mon', rerolls, swapped,
+    me: {
+      seat: p.seat, role: 'atk', char: base.char, helper: p.team[2].id, dice: dP, changed: [...new Set(chP)], wit, weather: w, bond: bd, bonus: mods.flat,
+      before: rawP, total: tP, pick: pk.info, damage, blocked, push, hpAfter: p.hp,
+    },
+    foe: { dice: dM, changed: [...new Set(chM)], add: mon.add, before: rawM, total: tM, damage: dealt, hpAfter: mon.boss ? mon.hp ?? 0 : win ? 0 : 1 },
+  });
+  const st = s.story!;
+  if (!win) {
+    if (p.hp <= 0) { storyOut(s, p, ev); return; }
+    if (push > 0) pushBack(p, push, 'lose', ev);
+    endTurn(s, ev);
+    return;
+  }
+  if (mon.boss && (mon.hp ?? 0) > 0) {
+    pushBack(p, BOSS_BOUNCE, 'boss', ev);
+    endTurn(s, ev);
+    return;
+  }
+  // 몬스터가 쓰러짐
+  st.mons = st.mons.filter((m) => m !== mon);
+  const down: Extract<GameEvent, { e: 'mdown' }> = { e: 'mdown', seat: p.seat, mon: mon.id, kind: mon.kind, tile: mon.tile, boss: !!mon.boss };
+  if (mon.boss) {
+    ev.push(down);
+    finish(s, p, ev);
+    return;
+  }
+  st.kills++;
+  p.stats.kos++;
+  if (mon.drop === 'gauge') {
+    const before = p.gauge;
+    p.gauge = Math.min(GAUGE_MAX, p.gauge + MON_GAUGE);
+    ev.push({ ...down, drop: 'gauge', gauge: p.gauge - before });
+  } else if (mon.drop === 'heal') ev.push({ ...down, drop: 'heal', heal: heal(p, MON_HEAL) });
+  else if (mon.drop === 'card') { ev.push({ ...down, drop: 'card' }); drawCard(s, p, ev); }
+  else ev.push(down);
+  if (resume === 'continue' && steps > 0) {
+    s.move = { seat: p.seat, steps };
+    advance(s, ev);
+    return;
+  }
+  const t = tileOf(s, p.tile);
+  tileEffect(s, p, t.type, t, ev);
+}
+
+/** 이야기 판 실패(체력 0) */
+function storyOut(s: GameState, p: PlayerState, ev: GameEvent[]): void {
+  p.out = true;
+  p.hp = 0;
+  p.skip = 0;
+  p.jail = 0;
+  s.outs.push(p.seat);
+  ev.push({ e: 'out', seat: p.seat, by: -1 });
+  endGame(s, 'ko', null, ev);
+}
+
+/** 물폭탄을 내 앞 2~7칸(본길 쪽, 골 칸은 빼고)에 놓는다. 갈림길에서 다른 길로 가면 피할 수 있다 */
+function placeBomb(s: GameState, ev?: GameEvent[]): void {
+  const bomb = s.story!.bomb!;
+  const p = s.players[0];
+  const far = 2 + randomInt(s, 6);
+  let t = p.tile;
+  let at: number | null = null;
+  for (let i = 0; i < far; i++) {
+    const next = tileOf(s, t).next;
+    if (!next.length) break;
+    t = next[0];
+    if (tileOf(s, t).type === 'goal') break;
+    at = t;
+  }
+  bomb.tile = at;
+  ev?.push({ e: 'bomb', tile: at });
+}
+
+/** 내 차례 끝: 물폭탄이 터지고 다음 것을 놓는다. 물폭탄에 쓰러져 판이 끝나면 true */
+function bombTurn(s: GameState, ev: GameEvent[]): boolean {
+  const st = s.story!;
+  const bomb = st.bomb!;
+  if (bomb.tile !== null) {
+    const tile = bomb.tile;
+    const hit = s.players.find((o) => alive(o) && o.tile === tile) ?? null;
+    if (hit) {
+      hit.hp = Math.max(0, hit.hp - bomb.damage);
+      st.bombHits++;
+    }
+    ev.push({ e: 'boom', tile, seat: hit?.seat ?? null, damage: hit ? bomb.damage : 0, hpAfter: hit?.hp ?? 0 });
+    if (hit && hit.hp <= 0) { storyOut(s, hit, ev); return true; }
+  }
+  placeBomb(s, ev);
+  return false;
 }
 
 /** seat 자리에서 보이는 상태: 다른 팀의 카드는 장수만. seat=-1은 관전 */

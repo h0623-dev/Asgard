@@ -41,6 +41,7 @@ import { TopUp, walletHead } from './wallet-ui.ts';
 import { el } from './dom.ts';
 import { googleButton } from './google-mark.ts';
 import { giftCodeForm } from './gift-ui.ts';
+import { openStoryMap } from './story-ui.ts';
 import { showModal, toast } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import { soundToggles } from './sound-ui.ts';
@@ -606,7 +607,11 @@ export class Lobby {
     room.addEventListener('click', () => this.roomSheet());
     const practice = el('button', { type: 'button', class: 'btn' }, '연습');
     practice.addEventListener('click', () => this.practiceSheet());
-    dock.append(this.modeRow(), quick, el('div', { class: 'dock-row' }, room, practice));
+    // 이야기 판(혼자, 몬스터): 아직 한 번도 깨지 않았으면 NEW
+    const fresh = !Object.keys(this.p?.story.stars ?? {}).length;
+    const story = el('button', { type: 'button', class: 'btn story-btn' }, '이야기', fresh ? el('i', { class: 'new-badge' }, 'NEW') : '');
+    story.addEventListener('click', () => { sfx('click'); openStoryMap({ profile: () => this.p, send: (m) => this.host.send(m) }); });
+    dock.append(this.modeRow(), quick, el('div', { class: 'dock-row' }, story, room, practice));
     return dock;
   }
 

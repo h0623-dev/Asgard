@@ -32,7 +32,9 @@ import { showModal, toast, type ModalAction } from './modal.ts';
 import { openReport } from './report-ui.ts';
 import type { ReportReason } from '../shared/report.ts';
 import { soundToggles } from './sound-ui.ts';
-import { showBattle, showClash, showFirstDie, showJudge, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
+import { showBattle, showClash, showFirstDie, showJudge, showMonFight, showMoveDice, showQuickBattle, type PopAt } from './overlays.ts';
+import { monName, stageOf } from '../shared/story.ts';
+import { openStage, playTalk, storyEndText, storyHud, storyResult } from './story-ui.ts';
 import { cardIcon, hasArt, icon, plateName, portrait, uiIcon, uiPic } from './pics.ts';
 import { DIE_REST, dieSrc, preloadDice } from './dice.ts';
 import { EMOTE_TEXT, PLACE_LABEL, TILE_HELP, weatherShort, weatherText } from './texts.ts';
@@ -60,7 +62,7 @@ type ResultMsg = Extract<ServerMsg, { t: 'result' }>;
 type Job = { t: 'events'; events: GameEvent[]; state: GameView; deadline: number } | { t: 'result'; msg: ResultMsg } | { t: 'watchEnd'; ranking: number[] }
   | { t: 'first'; roll: { face: number; side: number } };
 
-const PUSH_TEXT = { banana: '바나나에 미끄러졌다!', lose: '밀려났다!', fate: '운명에 밀려났다!' } as const;
+const PUSH_TEXT = { banana: '바나나에 미끄러졌다!', lose: '밀려났다!', fate: '운명에 밀려났다!', boss: '튕겨 나갔다!' } as const;
 const FATE_TEXT = { lucky: '같은 수! 카드 2장', back3: '3칸 뒤로…', back6: '6칸 뒤로…', start: '출발점으로!' } as const;
 
 interface Chip { root: HTMLElement; hpFill: HTMLElement; hpText: HTMLElement; gauge: HTMLElement; cards: HTMLElement; info: HTMLElement; badge: HTMLElement; emote: HTMLElement }
@@ -141,6 +143,9 @@ export class MatchView {
   private mini: MiniChat | null = null;
   private chatBtn: HTMLButtonElement | null = null;
   private chatUnread = 0;
+  /** 이야기 판: 판 위 목표 칸, 싸움 뒤 제자리로 돌아갈 몬스터(내 말이 밀려난 뒤) */
+  private storyBar: ReturnType<typeof storyHud> = null;
+  private monBack: number | null = null;
 
   constructor(root: HTMLElement, host: MatchHost, start: StartMsg, local: boolean) {
     this.root = root;
@@ -434,6 +439,12 @@ export class MatchView {
       return { root, hpFill, hpText, gauge, cards, info, badge, emote };
     });
 
+    // 이야기 판: 자리 칸 옆에 목표 칸(단계·남은 턴·별 조건·보스 체력)
+    if (this.final.story) {
+      this.storyBar = storyHud(this.final.story.stage);
+      if (this.storyBar) { players.classList.add('story'); players.append(this.storyBar.el); }
+    }
+
     this.field = el('div', { class: 'm-field' });
     this.fx = el('div', { class: 'm-fx' });
     this.logEl = el('div', { class: 'm-log' });
@@ -482,7 +493,8 @@ export class MatchView {
     const v = this.view;
     const b = BOARDS[v.board];
     const last = roundsOf(v);
-    setText(this.roundEl, `${Math.min(v.round, last)}/${last}R${this.tutorial ? ' · 튜토리얼' : this.practice ? ' · 연습' : ''}`);
+    setText(this.roundEl, v.story ? `${Math.min(v.round, last)}/${last}턴 · 이야기` : `${Math.min(v.round, last)}/${last}R${this.tutorial ? ' · 튜토리얼' : this.practice ? ' · 연습' : ''}`);
+    this.storyBar?.update(v);
     setText(this.weatherEl, weatherShort(v.weather));
     this.weatherEl.dataset.el = v.weather ?? '';
     v.players.forEach((p, i) => {
@@ -837,6 +849,13 @@ export class MatchView {
 
   private name(seat: number): string { return this.seats[seat]?.name ?? '?'; }
 
+  /** 이야기 판: 싸움에 이긴 몬스터를 칸 가운데로 돌려보낸다(내 말이 밀려난 뒤나 다음 차례에) */
+  private monHome(): void {
+    if (this.monBack === null) return;
+    this.scene?.monHome(this.monBack);
+    this.monBack = null;
+  }
+
   /** AI 끼리 싸우는 전투: 전투 무대 없이 판 위에 결과만 짧게(서버도 그만큼만 기다린다 — protocol.ts quickBattle) */
   private quick(a: number, b: number): boolean {
     const bots: boolean[] = [];
@@ -906,6 +925,7 @@ export class MatchView {
     const ms = (n: number) => n / speed;
     switch (e.e) {
       case 'turn':
+        this.monHome();
         sc.setTurn(e.seat);
         if (e.seat === this.seat) { this.banner('내 차례!'); sfx('turn'); navigator.vibrate?.(30); }
         break;
@@ -935,6 +955,7 @@ export class MatchView {
       case 'push':
         sc.floatSeat(e.seat, PUSH_TEXT[e.reason], '#ffd0a0');
         await sc.push(e.seat, e.path, ms(150));
+        this.monHome();
         await wait(ms(300));
         break;
       case 'help': {
@@ -1049,8 +1070,9 @@ export class MatchView {
         break;
       }
       case 'out':
-        this.banner(`${this.name(e.seat)} 탈락!`, 1400);
-        this.log(`${this.name(e.by)}이(가) ${this.name(e.seat)}을(를) 탈락시켰다`);
+        // 이야기 판: 몬스터·물폭탄에 체력이 다 떨어짐(by = -1)
+        this.banner(e.by < 0 ? '체력이 다 떨어졌다…' : `${this.name(e.seat)} 탈락!`, 1400);
+        this.log(e.by < 0 ? `${this.name(e.seat)}: 체력이 다 떨어졌다` : `${this.name(e.by)}이(가) ${this.name(e.seat)}을(를) 탈락시켰다`);
         await sc.out(e.seat, ms(1250));
         break;
       case 'finish':
@@ -1074,6 +1096,55 @@ export class MatchView {
         await wait(ms(800));
         break;
       }
+      case 'mclash': {
+        const kind = this.view.story?.mons.find((m) => m.id === e.mon)?.kind ?? '';
+        this.log(`${this.name(e.seat)} 앞에 ${monName(kind)}! 싸우자!`);
+        await sc.monClash(e.seat, e.mon, ms(650));
+        break;
+      }
+      case 'mfight': {
+        const max = this.view.story?.mons.find((m) => m.id === e.mon)?.maxHp ?? 0;
+        await showMonFight(this.fx, e, this.seats, this.tint[e.seat] ?? 0, ms(e.boss ? 3350 : 2350));
+        const win = e.winner === 'me';
+        sc.monResult(e.seat, e.mon, win, e.boss ? { hp: e.foe.hpAfter, max } : undefined);
+        if (!win) {
+          const me = e.me;
+          this.alertMe(e.seat, `${monName(e.kind)}에게 졌다!`, me.blocked ? '피해를 막았다' : `체력 -${me.damage}${me.push ? ` · ${me.push}칸 밀림` : ''}`, 'bad');
+          this.log(`${this.name(e.seat)}: ${monName(e.kind)}에게 졌다${me.damage ? ` (체력 -${me.damage})` : ''}`);
+        } else if (e.boss && e.foe.hpAfter > 0) {
+          this.log(`${monName(e.kind)}에게 ${e.foe.damage} 피해! 남은 체력 ${e.foe.hpAfter}`);
+        }
+        if (!win || (e.boss && e.foe.hpAfter > 0)) this.monBack = e.mon;
+        await wait(ms(200));
+        break;
+      }
+      case 'mdown': {
+        const gift = e.drop === 'gauge' ? `기술 +${e.gauge ?? 0}%` : e.drop === 'heal' ? `체력 +${e.heal ?? 0}` : e.drop === 'card' ? '카드 +1' : '';
+        if (e.boss) {
+          this.banner(`${monName(e.kind)}을(를) 쓰러뜨렸다!`, 1800);
+          this.log(`${monName(e.kind)}을(를) 쓰러뜨렸다! 골인!`);
+          await sc.monDown(e.mon, ms(1500));
+        } else {
+          sc.floatTile(e.tile, gift ? `무찔렀다! ${gift}` : '무찔렀다!', '#ffe14d');
+          this.log(`${this.name(e.seat)}: ${monName(e.kind)}을(를) 무찔렀다${gift ? ` · ${gift}` : ''}`);
+          await sc.monDown(e.mon, ms(650));
+        }
+        break;
+      }
+      case 'bomb':
+        sc.setBomb(e.tile);
+        if (e.tile !== null) this.log('물폭탄이 놓였다! 내 차례가 끝나면 빨간 칸이 터진다');
+        await wait(ms(350));
+        break;
+      case 'boom':
+        await sc.boom(e.tile, e.seat !== null, ms(e.seat !== null ? 1050 : 600));
+        if (e.seat !== null) {
+          sc.hurt(e.seat);
+          sc.floatSeat(e.seat, `물폭탄! -${e.damage}`, '#ff8a8a');
+          this.alertMe(e.seat, '물폭탄에 맞았다!', `체력 -${e.damage}`, 'bad');
+          this.log(`${this.name(e.seat)}: 물폭탄에 맞았다 (체력 -${e.damage})`);
+        } else sc.floatTile(e.tile, '펑!', '#9fd8ff');
+        break;
       case 'lap':
         sc.floatSeat(e.seat, '한 바퀴! 카드 +1', '#ffe9a0');
         this.log(`${this.name(e.seat)}: 한 바퀴를 돌았다`);
@@ -1081,7 +1152,8 @@ export class MatchView {
         break;
       case 'end':
         this.ended = true;
-        if (e.reason === 'flags') { sc.hurrah(e.winner); this.banner(`${this.name(e.winner)} 승리! (깃발 4개)`, 1800); }
+        if (e.story) this.banner(storyEndText(e.story), 1800);
+        else if (e.reason === 'flags') { sc.hurrah(e.winner); this.banner(`${this.name(e.winner)} 승리! (깃발 4개)`, 1800); }
         else if (e.reason === 'rounds') this.banner(`${roundsOf(this.view)}라운드 끝!${BOARDS[this.view.board].ring ? ' 깃발이 많은 쪽이 승리' : ''}`, 1600);
         else if (this.team) this.banner(`${SIDE_NAMES[e.side]} 승리!${e.reason === 'ko' ? ' (모두 탈락시켰다)' : ''}`, 1600);
         else if (e.reason === 'ko') this.banner(`${this.name(e.winner)} 승리! (탈락시키기)`, 1600);
@@ -1235,6 +1307,13 @@ export class MatchView {
       ]);
       return;
     }
+    if (this.final.story) {
+      showModal('이야기 판을 그만할까요?', '그만두면 이번 판은 보상 없이 끝나요. 언제든 다시 할 수 있어요.', [
+        { label: '계속하기', primary: true, back: true },
+        { label: '그만하기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
+      ]);
+      return;
+    }
     showModal('판에서 나갈까요?', '나가면 이번 판 보상을 받지 못하고, 남은 판은 AI가 대신 둡니다.', [
       { label: '계속하기', primary: true, back: true },
       { label: '나가기', danger: true, onClick: () => { if (!this.host.send({ t: 'leave' })) this.host.endMatch(); } },
@@ -1245,6 +1324,7 @@ export class MatchView {
     this.ended = true;
     this.renderControls();
     await wait(300);
+    if (m.story) { await this.showStoryResult(m, m.story); return; }
     sfx(m.place === 1 ? 'goal' : 'lose');
     const f = this.final;
     const rows = this.resultRows(m.ranking);
@@ -1280,6 +1360,23 @@ export class MatchView {
         : (m.place === 1 ? '1등! 축하합니다' : `${PLACE_LABEL[m.place - 1] ?? ''}`);
     showModal(title, body,
       [{ label: '로비로', primary: true, back: true, onClick: () => this.host.endMatch() }], { cls: 'result' });
+  }
+
+  /** 이야기 판 결과: 깼으면 끝 대사 → 별·보상 창(다음 단계·다시 하기·로비로) */
+  private async showStoryResult(m: ResultMsg, o: NonNullable<ResultMsg['story']>): Promise<void> {
+    const st = stageOf(o.stage);
+    if (!st) { this.host.endMatch(); return; }
+    const clear = o.stars[0];
+    sfx(clear ? 'goal' : 'lose');
+    if (clear) { await wait(600); await playTalk(st.after); }
+    const r = this.final.story?.result;
+    const { title, body, next } = storyResult(o, r);
+    const story = { profile: () => m.profile, send: (msg: ClientMsg) => this.host.send(msg) };
+    const go = (id: string) => { this.host.endMatch(); openStage(story, id); };
+    const actions: ModalAction[] = [{ label: '로비로', back: true, onClick: () => this.host.endMatch() }, { label: '다시 하기', onClick: () => go(st.id) }];
+    if (next) actions.push({ label: '다음 단계', primary: true, onClick: () => go(next.id) });
+    else actions[clear ? 0 : 1].primary = true;
+    showModal(title, body, actions, { cls: 'result story-result-modal' });
   }
 
   /** 순위 줄들(팀전은 편마다 나눈다) */
@@ -1348,6 +1445,8 @@ export class MatchView {
 
   private introText(): string {
     const f = this.final;
+    const st = f.story ? stageOf(f.story.stage) : undefined;
+    if (st) return `${st.id} ${st.name} · ${st.goal}`;
     const side = this.team ? ` · 나는 ${SIDE_NAMES[f.players[this.seat].side]}` : '';
     return `${BOARDS[f.board].name} · ${MODES[f.mode].name}${side}`;
   }

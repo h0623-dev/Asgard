@@ -47,6 +47,7 @@ import {
   SANCTION_REPORTERS, SANCTION_WINDOW_MS, cleanReportText, isReportReason, kstTime, muteText, type ReportReason,
 } from '../src/shared/report.ts';
 import { sparkDeco, sparkShard, sparkSummon } from '../src/shared/sparks.ts';
+import { applyStory, openStarBox, stageOf, stageOpen, storySetup } from '../src/shared/story.ts';
 import { completeTutorial } from '../src/shared/tutorial.ts';
 import {
   CHAT_CHANNELS, EMOTES, PLAZA_HISTORY, PLAZA_LIST_MAX, PROTOCOL_VERSION, QUEUE_SECONDS, TURN_SECONDS, animMs, startDelayMs,
@@ -199,8 +200,10 @@ interface Match {
   state: GameState;
   seats: SeatRt[];
   practice: boolean;
-  /** 랭크전(빠른 대전) / 친선전(방) / 연습 */
+  /** 랭크전(빠른 대전) / 친선전(방) / 연습(이야기 판도 연습으로 친다) */
   kind: MatchKind;
+  /** 이야기 판이면 단계 id(혼자, 보상은 applyStory) */
+  story?: string;
   /** 시작할 때 사람 수(랭크 점수: 다른 사람이 있었나) */
   humans: number;
   /** 관전하는 사람들(판 자리는 없다) */
@@ -437,6 +440,11 @@ export class GameServer {
       case 'buyDeco': this.applyProfile(s, buyDeco(s.profile, msg.id, msg.char, msg.pay ?? 'coins')); return;
       case 'wearDeco': this.applyProfile(s, wearDeco(s.profile, msg.kind, msg.id, msg.char)); return;
       case 'tutorialDone': if (!s.profile.tutorial) this.applyProfile(s, completeTutorial(s.profile)); return;
+      case 'story':
+        if (this.busy(s)) return;
+        this.startStory(s, msg.stage);
+        return;
+      case 'storyBox': this.applyProfile(s, openStarBox(s.profile, msg.n)); return;
       case 'quick': this.joinQueue(s, modeOf(msg.mode)); return;
       case 'cancel': this.leaveQueue(s); return;
       case 'quickNow': if (s.queued) this.flushQueue(s.queued); return;
@@ -850,7 +858,10 @@ export class GameServer {
     this.leaveQueue(s);
     this.leaveRoom(s);
     const m = s.match;
-    if (m && !m.ended) {
+    if (m && !m.ended && m.story) {
+      // 이야기 판은 혼자 하니 나가면 바로 끝낸다(보상 없음)
+      this.dropMatch(m);
+    } else if (m && !m.ended) {
       // 판을 나가면 그 자리는 끝까지 봇이 둔다(보상 없음). 랭크전은 꼴찌로 기록한다
       const rt = m.seats[s.seat];
       if (m.kind === 'rank' && rt.profileId && s.profile) this.forfeit(m, s);
@@ -933,6 +944,40 @@ export class GameServer {
     this.log(`match ${m.id} start (${mode}, ${boardId}): ${seats.map((r) => r.name).join(', ')}${practice ? ' (practice)' : ''}`);
     this.schedule(m, startDelayMs(state));
     for (const r of seats) if (r.session) this.sendStart(r.session, m);
+  }
+
+  /**
+   * 이야기 판 시작: 혼자(봇 없음), 마을 판, 단계의 몬스터·턴 제한. 열린 단계만(앞 단계를 깨야 열린다).
+   * 판 화면은 연습 판과 같은 메시지를 쓰고, 끝나면 finish 가 applyStory 로 별·보상을 준다
+   */
+  private startStory(s: Session, id: unknown): void {
+    const st = stageOf(id);
+    if (!st) { this.send(s, { t: 'error', message: '없는 단계입니다' }); return; }
+    if (!stageOpen(s.profile!.story.stars, st.id)) { this.send(s, { t: 'error', message: '앞 단계를 먼저 깨 주세요' }); return; }
+    const team = teamOf(s.profile!);
+    const seats: SeatRt[] = [{ session: s, profileId: s.profile!.id, name: s.profile!.name, bot: false, connected: true, team, look: lookOf(s.profile!, team.map((t) => t.id)) }];
+    const state = createGame([{ name: s.profile!.name, bot: false, team, deck: deckOf(s.profile!) }], randomInt(0, 2 ** 31), 'village', 'solo', { story: storySetup(st) });
+    const m: Match = {
+      id: randomBytes(6).toString('base64url'), state, seats, practice: true, kind: 'practice', story: st.id, humans: 1, watchers: new Set(),
+      timer: null, deadlineAt: 0, ended: false,
+    };
+    this.matches.set(m.id, m);
+    s.match = m;
+    s.seat = 0;
+    this.active.set(s.profile!.id, m);
+    this.log(`match ${m.id} start (story ${st.id}): ${s.profile!.name}`);
+    this.schedule(m, startDelayMs(state));
+    this.sendStart(s, m);
+  }
+
+  /** 판을 보상 없이 바로 끝낸다(이야기 판을 나갔을 때) */
+  private dropMatch(m: Match): void {
+    m.ended = true;
+    if (m.timer) clearTimeout(m.timer);
+    m.timer = null;
+    for (const r of m.seats) if (r.profileId) this.active.delete(r.profileId);
+    this.matches.delete(m.id);
+    this.log(`match ${m.id} dropped`);
   }
 
   private sendStart(s: Session, m: Match): void {
@@ -1123,6 +1168,7 @@ export class GameServer {
     m.ended = true;
     if (m.timer) clearTimeout(m.timer);
     const ranking = m.state.ranking!;
+    if (m.story) { this.finishStory(m); return; }
     m.seats.forEach((r, seat) => {
       if (!r.profileId) return;
       this.active.delete(r.profileId);
@@ -1153,6 +1199,31 @@ export class GameServer {
     m.watchers.clear();
     this.matches.delete(m.id);
     this.log(`match ${m.id} end: ${ranking.map((s) => m.seats[s].name).join(' > ')}`);
+  }
+
+  /** 이야기 판 끝: 별·처음 깸 보상(applyStory), 하루 미션은 '판 하기'·'전투 이기기'만 센다 */
+  private finishStory(m: Match): void {
+    const st = stageOf(m.story)!;
+    const r = m.seats[0];
+    const result = m.state.story!.result!;
+    if (r.profileId) {
+      this.active.delete(r.profileId);
+      const base = r.session?.profile ?? this.store.byId(r.profileId);
+      if (base) {
+        const now = Date.now();
+        const done = applyStory(base, st, result);
+        const profile = trackMatch(done.profile, { kind: 'practice', wins: m.state.players[0].stats.wins, kos: 0, first: false }, now);
+        this.store.save(profile);
+        if (r.session) {
+          r.session.profile = profile;
+          r.session.match = null;
+          r.session.seat = -1;
+          this.send(r.session, { t: 'result', ranking: m.state.ranking!, coins: done.outcome.coins, place: result.clear ? 1 : 2, profile, kind: 'practice', story: done.outcome });
+        }
+      }
+    }
+    this.matches.delete(m.id);
+    this.log(`match ${m.id} end: story ${st.id} ${result.clear ? 'clear' : 'fail'}`);
   }
 
   private emote(s: Session, id: unknown): void {

@@ -7,6 +7,7 @@ import type { CharWear, DecoId, DecoKind, Look } from './deco.ts';
 import type { FriendRel } from './friends.ts';
 import type { MatchKind, Profile, SeasonRecord, Summoned } from './progression.ts';
 import type { ReportReason } from './report.ts';
+import type { StoryOutcome } from './story.ts';
 import type { PayWith } from './wallet.ts';
 import type { Action, GameEvent, GameView } from './rules.ts';
 export type { Profile };
@@ -160,6 +161,10 @@ export type ClientMsg =
   | { t: 'wearDeco'; kind: DecoKind; id: DecoId | null; char?: CharId }
   /** 튜토리얼을 끝까지 했다(판은 기기 안에서 돈다. 서버는 처음 한 번만 코인을 준다) */
   | { t: 'tutorialDone' }
+  /** 이야기 판 단계 시작(src/shared/story.ts 의 단계 id, 열린 단계만) */
+  | { t: 'story'; stage: string }
+  /** 별 상자 열기(STAR_BOXES 의 n) */
+  | { t: 'storyBox'; n: number }
   /** 다른 이용자 신고(uid: 공개 번호, text: 적은 글 100자까지). 서버가 notice 로 받았다고 알린다 */
   | { t: 'report'; uid: string; reason: ReportReason; text?: string }
   /** 내 길드 정보와 길드 채팅 지난 글 받기(길드 화면을 열 때) */
@@ -206,7 +211,8 @@ export type ServerMsg =
   | { t: 'seats'; seats: SeatInfo[] }
   | { t: 'emote'; seat: number; id: EmoteId }
   /** place: 개인전은 등수, 팀전은 이긴 편 1 · 진 편 2. kind: 랭크전·친선전·연습. delta: 랭크 점수 변화(랭크전만) */
-  | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile; kind?: MatchKind; delta?: number }
+  /** story: 이야기 판 결과(받은 별·처음 깸·보상) */
+  | { t: 'result'; ranking: number[]; coins: number; place: number; profile: Profile; kind?: MatchKind; delta?: number; story?: StoryOutcome }
   | { t: 'left' }
   /** 계정을 지웠다. 이 연결은 더 이상 계정이 없다(다시 hello 하면 새 손님 계정) */
   | { t: 'deleted' }
@@ -287,6 +293,12 @@ export function animMs(events: GameEvent[], bots: readonly boolean[] = []): numb
       case 'clash': ms += quickBattle(bots, e.a, e.b) ? QUICK_CLASH_MS : 1400; break;
       case 'battle': ms += quickBattle(bots, e.a.seat, e.b.seat) ? QUICK_BATTLE_MS : 6000; break;
       case 'out': ms += 1300; break;
+      // 이야기 판: 몬스터 싸움은 짧은 판 위 싸움(보스는 조금 길게), 물폭탄
+      case 'mclash': ms += 700; break;
+      case 'mfight': ms += e.boss ? 3600 : 2600; break;
+      case 'mdown': ms += e.boss ? 1600 : 700; break;
+      case 'bomb': ms += 500; break;
+      case 'boom': ms += e.seat !== null ? 1200 : 700; break;
       case 'fate': case 'escape': ms += 1300; break;
       case 'jail': case 'trap': case 'item': case 'joker': ms += 700; break;
       case 'skill': ms += 900; break;

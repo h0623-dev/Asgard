@@ -10,6 +10,7 @@ import { emptyDecoState, repairDecoState, type DecoState } from './deco.ts';
 import { defaultDecks, repairDecks, type SavedDeck } from './deck.ts';
 import { repairDex, type DexKey } from './dex.ts';
 import { RANK_START, rankDelta, seasonOf, softReset, tierOf, type TierId } from './ranking.ts';
+import { emptyStory, repairStory, type StoryProgress } from './story.ts';
 import type { TeamMember } from './rules.ts';
 
 /** 반짝 조각 상점에서 이번 주(week: 그 주 월요일, 한국 시간)에 산 횟수(src/shared/sparks.ts) */
@@ -66,6 +67,8 @@ export interface Profile extends DecoState {
   mutedUntil: number;
   /** 받은 도감 선물('c:캐릭터' · 'b:인연', src/shared/dex.ts) */
   dex: DexKey[];
+  /** 이야기 판 진행: 단계마다 받은 별, 연 별 상자(src/shared/story.ts) */
+  story: StoryProgress;
   // 꾸미기(decos·wear·bomb·dice·plate)는 DecoState(src/shared/deco.ts)
 }
 
@@ -98,7 +101,7 @@ export function newProfile(id: string, name: string, now: number): Profile {
     chars: Object.fromEntries(STARTER_TEAM.map((c) => [c, 1])), shards: {}, sparks: 0, sparkShop: { week: '', summon: 0, shard: 0 },
     team: [...STARTER_TEAM], stats: { games: 0, firsts: 0, modes: {} }, createdAt: now,
     rank: { season: '', points: RANK_START, games: 0, wins: 0, best: RANK_START }, seasons: [], recent: [],
-    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, tutorial: false, mutedUntil: 0, dex: [], ...emptyDecoState(),
+    ...emptyDaily(), decks: defaultDecks(), deckSlot: 0, tutorial: false, mutedUntil: 0, dex: [], story: emptyStory(), ...emptyDecoState(),
   };
 }
 
@@ -150,7 +153,7 @@ export function repairProfile(p: Profile): Profile {
   return {
     id: p.id, name: p.name, coins: Math.max(0, Math.floor(p.coins || 0)), gems: Math.max(0, num(p.gems)), chars, shards, sparks, sparkShop, team,
     stats: { games: p.stats?.games ?? 0, firsts: p.stats?.firsts ?? 0, modes }, createdAt: p.createdAt ?? 0,
-    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, mutedUntil: Math.max(0, num(p.mutedUntil)), dex: repairDex(p.dex), ...repairDecoState({ ...p, chars }),
+    rank, seasons, recent, ...repairDaily(p), ...repairDecks(p), tutorial: p.tutorial === true, mutedUntil: Math.max(0, num(p.mutedUntil)), dex: repairDex(p.dex), story: repairStory(p.story), ...repairDecoState({ ...p, chars }),
   };
 }
 

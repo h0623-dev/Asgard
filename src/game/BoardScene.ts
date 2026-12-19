@@ -12,11 +12,11 @@
  */
 import Phaser from 'phaser';
 import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile } from '../shared/data.ts';
-import type { FlagState, GameView, Trap } from '../shared/rules.ts';
+import type { FlagState, GameView, Monster, Trap } from '../shared/rules.ts';
 import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR, isPadType } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
-import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, padKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, uiKey, type Kit } from './art.ts';
+import { FLAG_ICON, MAP_KEY, MON_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, padKey, queueArt, queueDecos, queueMon, registerAnims, registerMap, registerMon, soleLift, teamChar, uiKey, type Kit, type MonPiece } from './art.ts';
 import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
@@ -49,6 +49,19 @@ export interface BoardInit {
   onReady: (scene: BoardScene) => void;
   onTileTap: (tile: number) => void;
 }
+
+/** 이야기 판 몬스터(판 위). 보스는 머리 위에 체력 막대 */
+interface MonMark {
+  id: number;
+  kind: string;
+  boss: boolean;
+  tile: number;
+  root: Phaser.GameObjects.Container;
+  body: Phaser.GameObjects.Sprite | null;
+  hp: { fill: Phaser.GameObjects.Rectangle; w: number; label: Phaser.GameObjects.Text } | null;
+}
+/** 몬스터 그림이 없을 때(예전 에셋) 도형 색 */
+const MON_COLOR: Record<string, number> = { red: 0xe8483a, orange: 0xf29a2e, purple: 0x9a5ad8, slime: 0x58c46a, skull: 0xb8b8c8, seal: 0x5a8ad8 };
 
 interface Token {
   seat: number;
@@ -108,7 +121,11 @@ export class BoardScene extends Phaser.Scene {
 
   private statics: Phaser.GameObjects.GameObject[] = [];
   /** 발판 물건(특수 칸 위에 선 붐힐 물건): 둥실거림은 update() 에서 */
-  private pads: { im: Phaser.GameObjects.Image; sh: Phaser.GameObjects.Ellipse; y: number; phase: number }[] = [];
+  private pads: { im: Phaser.GameObjects.Image; sh: Phaser.GameObjects.Ellipse; y: number; phase: number; tile: number }[] = [];
+  /** 이야기 판: 몬스터 그림 정보(없으면 도형), 판 위 몬스터, 물폭탄 */
+  private monInfo: Record<string, MonPiece> | null = null;
+  private mons = new Map<number, MonMark>();
+  private bombMark: Phaser.GameObjects.Container | null = null;
   private tokens: Token[] = [];
   private traps = new Map<number, Phaser.GameObjects.Container>();
   /** 속성 깃발(1:1 대결): 칸 → 깃발 그림(차지한 편의 색) */
@@ -135,6 +152,7 @@ export class BoardScene extends Phaser.Scene {
     if (!this.art) return;
     queueArt(this);
     queueDecos(this, this.cfg.looks ?? []);
+    if (this.view.story) queueMon(this);
     this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
       // 지형·전투 연출·꾸미기 그림이 없는 예전 에셋이면 그것만 빼고 그린다(전투는 DOM 연출로, 꾸미기는 기본 모습으로)
       if (optionalKey(file.key)) return;
@@ -151,6 +169,10 @@ export class BoardScene extends Phaser.Scene {
       try { this.mapInfo = this.art ? registerMap(this) : null; } catch (err) {
         console.warn('붐힐 지형을 읽지 못해 발판으로 그립니다', err);
         this.mapInfo = null;
+      }
+      try { this.monInfo = this.art && this.view.story ? registerMon(this) : null; } catch (err) {
+        console.warn('몬스터 그림을 읽지 못해 도형으로 그립니다', err);
+        this.monInfo = null;
       }
     }
     this.marker = this.add.graphics().setDepth(D.text - 1);
@@ -312,6 +334,7 @@ export class BoardScene extends Phaser.Scene {
     this.buildStatic();
     this.buildTokens();
     this.syncTraps(this.view.traps);
+    this.syncStory(true);
     this.drawMarker();
     this.setWeather(this.view.weather);
     if (this.hlTiles.length) this.highlight(this.hlTiles);
@@ -583,7 +606,7 @@ export class BoardScene extends Phaser.Scene {
       const y = this.cy(t) + (im.displayHeight + travel) / 2;
       im.setY(y);
       const sh = this.keep(this.add.ellipse(x, y - cell * 0.02, Math.min(im.displayWidth, cell * 0.5), cell * 0.1, 0x000000, 0.28).setDepth(depth - 0.01));
-      this.pads.push({ im, sh, y, phase: t.id * 0.9 });
+      this.pads.push({ im, sh, y, phase: t.id * 0.9, tile: t.id });
     }
   }
 
@@ -945,6 +968,7 @@ export class BoardScene extends Phaser.Scene {
     this.placeTokens();
     this.syncStatus();
     this.syncTraps(view.traps);
+    this.syncStory(false);
     this.syncFlags(this.view.flags ?? []);
     this.setWeather(view.weather);
     this.turnSeat = view.phase === 'ended' ? -1 : view.turn;
@@ -989,6 +1013,223 @@ export class BoardScene extends Phaser.Scene {
   removeTrap(tile: number): void {
     this.traps.get(tile)?.destroy();
     this.traps.delete(tile);
+  }
+
+  // ── 이야기 판: 몬스터·보스·물폭탄 ─────────────────────
+  /** 판 위 몬스터와 물폭탄을 상태에 맞춘다. all 이면(화면 크기가 바뀜) 다시 만든다 */
+  private syncStory(all: boolean): void {
+    const st = this.view.story;
+    const want = new Map((st?.mons ?? []).map((m) => [m.id, m]));
+    for (const [id, mk] of this.mons) {
+      const m = want.get(id);
+      if (all || !m || m.tile !== mk.tile) { this.tweens.killTweensOf(mk.root); mk.root.destroy(); this.mons.delete(id); }
+    }
+    for (const m of want.values()) {
+      const mk = this.mons.get(m.id);
+      if (!mk) this.makeMon(m);
+      else { mk.root.setPosition(this.cx(this.tile(m.tile)), this.fy(this.tile(m.tile))); this.setMonHp(m.id, m.hp ?? 0, m.maxHp ?? 0, false); }
+    }
+    if (all || !st?.bomb || st.bomb.tile !== this.bombTile()) this.setBomb(st?.bomb?.tile ?? null);
+    this.hidePads();
+  }
+
+  /** 몬스터가 선 특수 칸은 발판 물건을 숨긴다(겹쳐 보이지 않게) */
+  private hidePads(): void {
+    const taken = new Set([...this.mons.values()].map((m) => m.tile));
+    for (const p of this.pads) { p.im.setVisible(!taken.has(p.tile)); p.sh.setVisible(!taken.has(p.tile)); }
+  }
+
+  private makeMon(m: Monster): void {
+    const t = this.tile(m.tile);
+    const { cell } = this;
+    const boss = !!m.boss;
+    const root = this.add.container(this.cx(t), this.fy(t)).setDepth(this.fy(t) + 0.45);
+    const info = this.monInfo?.[m.kind];
+    let body: Phaser.GameObjects.Sprite | null = null;
+    let top: number;
+    if (this.art && info?.stand) {
+      const st = info.stand;
+      // 졸개는 발판 한 칸 안(폭 0.8칸), 보스는 골 칸 위에 크게(폭 1.5칸)
+      const scale = boss ? (cell * 1.5) / st.w : Math.min(this.S * 0.95, (cell * 0.8) / st.w);
+      const act = boss ? 'idle' : 'walk';
+      root.add(this.add.ellipse(0, -cell * 0.02, st.w * scale * 0.85, cell * (boss ? 0.3 : 0.16), 0x000000, 0.3));
+      body = this.add.sprite(0, 0, MON_KEY, `${m.kind}_${act}:0`).setOrigin(st.x / info.w, st.y / info.h).setScale(scale);
+      body.play({ key: `mon:${m.kind}_${act}`, startFrame: m.id % Math.max(1, info.anims[act]?.frames.length ?? 1) });
+      root.add(body);
+      top = st.h * scale;
+    } else {
+      const r = cell * (boss ? 0.55 : 0.28);
+      root.add(this.add.circle(0, -r, r, MON_COLOR[m.kind] ?? 0x9a5ad8).setStrokeStyle(Math.max(1.5, cell * 0.05), 0x1b2238));
+      root.add(this.text(0, -r, boss ? '보스' : '!', boss ? 0.3 : 0.32));
+      top = r * 2;
+    }
+    let hp: MonMark['hp'] = null;
+    if (boss) {
+      const w = cell * 1.3;
+      const h = cell * 0.17;
+      const y = -top - cell * 0.18;
+      root.add(this.add.rectangle(0, y, w + cell * 0.08, h + cell * 0.08, 0x1b2238).setStrokeStyle(Math.max(1, cell * 0.03), 0xffffff));
+      const fill = this.add.rectangle(-w / 2, y, w, h, 0xff4a4a).setOrigin(0, 0.5);
+      const label = this.text(0, y - cell * 0.24, '', 0.22, '#ffe0e0');
+      root.add([fill, label]);
+      hp = { fill, w, label };
+    }
+    const mk: MonMark = { id: m.id, kind: m.kind, boss, tile: m.tile, root, body, hp };
+    this.mons.set(m.id, mk);
+    if (boss) this.setMonHp(m.id, m.hp ?? 0, m.maxHp ?? 0, false);
+  }
+
+  /** 보스 체력 막대 */
+  setMonHp(id: number, hp: number, max: number, animate = true): void {
+    const bar = this.mons.get(id)?.hp;
+    if (!bar || max <= 0) return;
+    const w = Math.max(0, bar.w * Math.min(1, hp / max));
+    bar.label.setText(`체력 ${hp}/${max}`);
+    this.tweens.killTweensOf(bar.fill);
+    if (animate) this.tweens.add({ targets: bar.fill, width: w, duration: 400, ease: 'Cubic.easeOut' });
+    else bar.fill.width = w;
+  }
+
+  private monAnim(mk: MonMark, act: string, back: string): void {
+    const body = mk.body;
+    if (!body?.active || !this.anims.exists(`mon:${mk.kind}_${act}`)) return;
+    body.play(`mon:${mk.kind}_${act}`);
+    body.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => { if (body.active && this.anims.exists(`mon:${mk.kind}_${back}`)) body.play(`mon:${mk.kind}_${back}`); });
+  }
+
+  /** 몬스터와 마주침: 말과 몬스터가 칸 양쪽으로 비켜 서서 부딪친다 */
+  async monClash(seat: number, id: number, ms: number): Promise<void> {
+    const tk = this.tokens[seat];
+    const mk = this.mons.get(id);
+    if (!tk || !mk) return;
+    const t = this.tile(mk.tile);
+    tk.tile = mk.tile;
+    tk.moving = false;
+    this.follow(seat);
+    const gap = this.cell * (mk.boss ? 0.62 : 0.3);
+    const x = this.cx(t);
+    tk.root.setPosition(x - gap, this.fy(t));
+    tk.facing = 'right';
+    if (tk.body?.active) tk.body.play(`${tk.look}:walk_right`, true);
+    if (mk.boss) this.monAnim(mk, 'anger', 'idle');
+    await Promise.all([
+      this.tween({ targets: mk.root, x: x + gap * (mk.boss ? 0.25 : 0.6), duration: ms * 0.25, ease: 'Quad.easeOut' }),
+      wait(ms * 0.25),
+    ]);
+    const d = this.cell * 0.16;
+    await Promise.all([
+      this.tween({ targets: tk.root, x: tk.root.x + d, duration: ms * 0.18, yoyo: true, ease: 'Quad.easeIn' }),
+      this.tween({ targets: mk.root, x: mk.root.x - d, duration: ms * 0.18, yoyo: true, ease: 'Quad.easeIn' }),
+    ]);
+    this.splash(mk.tile);
+    sfx('clash');
+    this.cameras.main.shake(Math.min(220, ms * 0.3), 0.006);
+    this.idle(tk);
+  }
+
+  /** 싸움 결과: 이기면 몬스터가 맞고(보스는 체력이 준다), 지면 몬스터가 때리고 내 말이 빨갛게 */
+  monResult(seat: number, id: number, win: boolean, hp?: { hp: number; max: number }): void {
+    const mk = this.mons.get(id);
+    if (!mk) return;
+    if (win) {
+      if (mk.boss) this.monAnim(mk, 'hit', 'idle');
+      const body = mk.body;
+      if (body?.active) { body.setTint(0xff8080); this.time.delayedCall(320, () => { if (body.active) body.clearTint(); }); }
+      this.tweens.add({ targets: mk.root, x: mk.root.x + this.cell * 0.08, duration: 50, yoyo: true, repeat: 3 });
+      if (hp) this.setMonHp(id, hp.hp, hp.max);
+    } else {
+      if (mk.boss) this.monAnim(mk, 'attack', 'idle');
+      else this.tweens.add({ targets: mk.root, y: mk.root.y - this.cell * 0.2, duration: 140, yoyo: true, ease: 'Quad.easeOut' });
+      this.hurt(seat);
+    }
+  }
+
+  /** 몬스터가 제자리(칸 가운데)로 돌아간다(싸움에 져서 내 말이 밀려난 뒤) */
+  monHome(id: number): void {
+    const mk = this.mons.get(id);
+    if (!mk) return;
+    this.tweens.add({ targets: mk.root, x: this.cx(this.tile(mk.tile)), duration: 300, ease: 'Quad.easeOut' });
+  }
+
+  /** 몬스터가 쓰러진다: 쓰러지는 동작 → 흐려지며 사라진다 */
+  async monDown(id: number, ms: number): Promise<void> {
+    const mk = this.mons.get(id);
+    if (!mk) return;
+    this.mons.delete(id);
+    sfx('pop');
+    const body = mk.body;
+    if (body?.active && this.anims.exists(`mon:${mk.kind}_die`)) body.play(`mon:${mk.kind}_die`);
+    else this.splash(mk.tile);
+    mk.hp?.fill.setVisible(false);
+    await wait(ms * 0.55);
+    await this.tween({ targets: mk.root, alpha: 0, duration: ms * 0.35 });
+    mk.root.destroy();
+    this.hidePads();
+  }
+
+  /** 보스를 쓰러뜨림: 쓰러지는 동작이 길다 */
+  bossDown(id: number): number {
+    const mk = this.mons.get(id);
+    const a = mk && this.anims.get(`mon:${mk.kind}_die`);
+    return a ? a.duration : 800;
+  }
+
+  private bombTile(): number | null {
+    return (this.bombMark?.getData('tile') as number | undefined) ?? null;
+  }
+
+  /** 물폭탄(내 차례가 끝나면 터진다): 칸 위 빨간 경고 테두리와 키트 물풍선 */
+  setBomb(tile: number | null): void {
+    if (this.bombMark) { this.tweens.killTweensOf([this.bombMark, ...this.bombMark.list]); this.bombMark.destroy(); }
+    this.bombMark = null;
+    if (tile === null) return;
+    const t = this.tile(tile);
+    const { cell, S } = this;
+    const c = this.add.container(this.cx(t), this.cy(t)).setDepth(this.fy(t) + 0.3).setData('tile', tile);
+    const ring = this.add.graphics();
+    ring.lineStyle(Math.max(2, cell * 0.08), 0xff3b30, 1).strokeRoundedRect(-cell * 0.44, -cell * 0.44, cell * 0.88, cell * 0.88, cell * 0.14);
+    ring.fillStyle(0xff3b30, 0.22).fillRoundedRect(-cell * 0.44, -cell * 0.44, cell * 0.88, cell * 0.88, cell * 0.14);
+    c.add(ring);
+    this.tweens.add({ targets: ring, alpha: 0.35, duration: 420, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    let ball: Phaser.GameObjects.GameObject & Phaser.GameObjects.Components.Transform;
+    if (this.art) {
+      const meta = this.kit!.effects.balloon;
+      const o = kitOrigin(meta, 'feet');
+      const sp = this.add.sprite(0, cell * 0.36, kitKey('balloon'), 0).setOrigin(o.x, o.y).setScale(S * 0.7);
+      sp.play('balloon:idle');
+      ball = sp;
+    } else {
+      ball = this.add.circle(0, 0, cell * 0.22, 0x3d7dff).setStrokeStyle(Math.max(1, cell * 0.05), 0xffffff);
+    }
+    c.add(ball);
+    const sc = ball.scaleX;
+    this.tweens.add({ targets: ball, scaleX: sc * 1.08, scaleY: sc * 1.08, duration: 300, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    c.setScale(0.2);
+    this.tweens.add({ targets: c, scale: 1, duration: 260, ease: 'Back.easeOut' });
+    this.bombMark = c;
+  }
+
+  /** 물폭탄이 터진다: 물줄기가 십자로 퍼지고, 맞았으면 화면이 흔들린다 */
+  async boom(tile: number, hit: boolean, ms: number): Promise<void> {
+    const t = this.tile(tile);
+    this.setBomb(null);
+    sfx('pop');
+    if (this.art) {
+      const meta = this.kit!.effects.stream;
+      const o = kitOrigin(meta, 'feet');
+      const x = this.cx(t);
+      const y = this.fy(t) + this.cell * 0.14;
+      const arms: [string, number, number][] = [['FireC10', 0, 0], ['FireL10', -1, 0], ['FireR10', 1, 0], ['FireU10', 0, -1], ['FireD10', 0, 1]];
+      for (const [a, dx, dy] of arms) {
+        if (!this.anims.exists(`stream:${a}`)) continue;
+        const s = this.add.sprite(x + dx * this.cell * 0.8, y + dy * this.cell * 0.8, kitKey('stream'), 0).setOrigin(o.x, o.y).setScale(this.S * 0.85).setDepth(D.fx);
+        s.play(`stream:${a}`);
+        s.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => s.destroy());
+        this.time.delayedCall(1500, () => { if (s.active) s.destroy(); });
+      }
+    } else this.splash(tile);
+    if (hit) this.cameras.main.shake(Math.min(260, ms * 0.3), 0.008);
+    await wait(ms * 0.5);
   }
 
   highlight(tiles: number[] | null): void {
