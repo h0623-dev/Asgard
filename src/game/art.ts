@@ -10,6 +10,7 @@ import type { CharWear, DecoId, Look } from '../shared/deco.ts';
 import { dressSheet, wearKey, wornIds, type DecoJson, type WearArt } from '../ui/dress.ts';
 import { DIE_CYCLE, DIE_REST } from '../ui/dice.ts';
 import { recolor } from '../ui/recolor.ts';
+import { PAD_TYPES, padName, type PadType } from '../ui/texts.ts';
 import type { MapPieceInfo } from './village-map.ts';
 
 export { ART_BASE };
@@ -53,6 +54,8 @@ export const FLAG_ICON = (side: number | null): (typeof FLAG_ICONS)[number] => (
 /** 붐힐 주사위(kit/icons/die*.png, 멈춘 모습과 구르는 모습): 운명의 주사위 칸, 전투 주사위. 예전 에셋에는 없다 */
 export const DIE_ICONS = DIE_CYCLE;
 export const iconKey = (name: string) => `icon-${name}`;
+/** 발판 물건 그림 키(src/ui/texts.ts PAD_TYPES). 예전 에셋에는 없다(없으면 칸 안에 예전 표시를 그린다) */
+export const padKey = (t: PadType) => iconKey(padName(t));
 
 /** 주사위 그림을 다 받았으면 true(픽셀 그림이라 키울 때 번지지 않게 한다) */
 export function diceReady(scene: Phaser.Scene): boolean {
@@ -79,7 +82,7 @@ export const bombName = (id: DecoId) => `bomb~${id}`;
 export const BOARD_UI = ['danger', 'arrow_down'] as const;
 export const uiKey = (name: (typeof BOARD_UI)[number]) => `ui-${name}`;
 /** 없어도 판은 그릴 수 있는 파일(받지 못하면 그것만 빼고 그린다). 꾸미기 그림(deco-, kit-bomb~)도 그렇다 */
-export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey), ...BOARD_UI.map(uiKey)]);
+export const OPTIONAL_KEYS = new Set<string>([MAP_KEY, MAP_INFO_KEY, FX_KEY, FX_INFO_KEY, DECO_KEY, ...ITEM_IDS.map(cardKey), ...CHAR_IDS.map(teamMaskKey), ...DIE_ICONS.map(iconKey), ...FLAG_ICONS.map(iconKey), ...PAD_TYPES.map(padKey), ...BOARD_UI.map(uiKey)]);
 export const optionalKey = (key: string) => OPTIONAL_KEYS.has(key) || key.startsWith('deco-') || key.startsWith(kitKey('bomb~'));
 
 /**
@@ -177,6 +180,7 @@ export function queueArt(scene: Phaser.Scene): void {
   load.setPath(ART_BASE);
   for (const name of [...BOARD_ICONS, ...DIE_ICONS, ...FLAG_ICONS]) load.image(iconKey(name), `kit/icons/${name}.png`);
   for (const id of ITEM_IDS) load.image(cardKey(id), `kit/icons/card_${id}.png`);
+  for (const t of PAD_TYPES) load.image(padKey(t), `kit/icons/${padName(t)}.png`);
   for (const name of BOARD_UI) load.image(uiKey(name), `ui/${name}.png`);
   load.atlas(FX_KEY, 'fx.png', 'fx.json');
   load.json(FX_INFO_KEY, 'fx.json');

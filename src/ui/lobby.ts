@@ -53,7 +53,7 @@ import { onWideChange, toRight, twoPane } from './panes.ts';
 import { STATE_LABEL, cardHead, helpButton, paras } from './card-bits.ts';
 import { SPARK_SHARD, SPARK_SUMMON } from '../shared/sparks.ts';
 import { leadOf } from '../shared/deco.ts';
-import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex } from './texts.ts';
+import { ELEMENT_COLOR, HOW_TO_PLAY, TILE_HELP, TILE_LOOK, hex, isPadType, padName } from './texts.ts';
 import { signed, tierPill } from './tier.ts';
 
 export interface LobbyState {
@@ -1430,7 +1430,12 @@ export class Lobby {
       : el('span', { class: 'muted' }, '개인정보처리방침은 출시 빌드에서 열립니다');
     const tiles = () => {
       const box = el('div', { class: 'legend' });
-      for (const t of TILE_ORDER) box.append(el('div', { class: 'legend-row' }, el('span', { class: `tile-chip t-${t}`, style: `--t:${hex(TILE_LOOK[t].color)}` }, TILE_LOOK[t].glyph === '골' ? '' : TILE_LOOK[t].glyph), el('b', {}, TILE_NAMES[t]), el('span', {}, TILE_HELP[t])));
+      for (const t of TILE_ORDER) {
+        // 판에서 물건이 서는 칸은 그 물건 그림을(그림이 없으면 기호)
+        const glyph = TILE_LOOK[t].glyph === '골' ? '' : TILE_LOOK[t].glyph;
+        const chip = el('span', { class: `tile-chip t-${t}`, style: `--t:${hex(TILE_LOOK[t].color)}` }, isPadType(t) ? icon(padName(t), glyph, 20) : glyph);
+        box.append(el('div', { class: 'legend-row' }, chip, el('b', {}, TILE_NAMES[t]), el('span', {}, TILE_HELP[t])));
+      }
       return box;
     };
     const items = () => {

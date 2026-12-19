@@ -83,6 +83,15 @@ ICONS = {
     'tile_curse': '050_item/Item__BlackDevil',
     'tile_arena': '050_item/Item__Punch',
     'tile_joker': '050_item/Item__RandomBox',
+    # 발판 물건 (src/game/BoardScene.ts PAD_OBJECTS): 특수 칸 위에 서서 둥실거리는 물건. 이름은 pad_<칸 종류>
+    'pad_item': '050_item/Item__Present',
+    'pad_bless': '040_tile/Tile04__Chest01',
+    'pad_curse': '050_item/Item__RedDevil',
+    'pad_boost': '050_item/Item__Shoe',
+    'pad_fate': '050_item/Item__RandomBox',
+    'pad_gauge': '050_item/Item__SuperStar',
+    'pad_lucky': '050_item/Item__CoinPocketGold',
+    'pad_unlucky': '050_item/Item__BananaGround',
     # 속성 깃발(1:1 대결, src/game/BoardScene.ts): 결과 화면의 깃발. 빨강 그대로가 자리 0, FLAG_TINTS 로 파랑·회색을 만든다
     'tile_flag': '010_ui/Game__Result_CaptainFlag',
     # 이모티콘(src/shared/protocol.ts EMOTES)

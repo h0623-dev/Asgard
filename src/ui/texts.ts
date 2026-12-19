@@ -44,6 +44,15 @@ export const EMOTE_TEXT: Record<EmoteId, string> = { hi: '안녕!', gg: '잘했�
 
 export const PLACE_LABEL = ['1등', '2등', '3등', '4등', '5등', '6등'];
 
+/**
+ * 발판 물건이 서는 특수 칸(보드와 칸 설명에 같이 쓴다). 그림은 kit/icons/pad_<칸 종류>.png:
+ * 선물상자(item)·파란 보물함(bless)·빨간 악마(curse)·신발(boost)·나무 상자(fate)·무지개 별(gauge)·금화 주머니(lucky)·바나나(unlucky)
+ */
+export const PAD_TYPES = ['item', 'bless', 'curse', 'boost', 'fate', 'gauge', 'lucky', 'unlucky'] as const satisfies readonly TileType[];
+export type PadType = (typeof PAD_TYPES)[number];
+export const isPadType = (t: TileType): t is PadType => (PAD_TYPES as readonly TileType[]).includes(t);
+export const padName = (t: PadType) => `pad_${t}`;
+
 /** 칸 색과 기호(보드와 칸 설명에 같이 쓴다) */
 export const TILE_LOOK: Record<TileType, { color: number; glyph: string }> = {
   start: { color: 0x56627e, glyph: '출발' },

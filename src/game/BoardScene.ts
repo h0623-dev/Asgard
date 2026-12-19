@@ -13,10 +13,10 @@
 import Phaser from 'phaser';
 import { BOARDS, ELEMENT_NAMES, type Board, type CharId, type Element, type Tile } from '../shared/data.ts';
 import type { FlagState, GameView, Trap } from '../shared/rules.ts';
-import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR } from '../ui/texts.ts';
+import { ELEMENT_COLOR, TILE_LOOK, WARP_COLOR, isPadType } from '../ui/texts.ts';
 import { SEAT_COLORS, mixColor, wait } from '../ui/theme.ts';
 import { DIE_REST, DIE_ROLL } from '../ui/dice.ts';
-import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, uiKey, type Kit } from './art.ts';
+import { FLAG_ICON, MAP_KEY, bombArt, charMeta, diceReady, iconKey, kitKey, kitOrigin, optionalKey, padKey, queueArt, queueDecos, registerAnims, registerMap, soleLift, teamChar, uiKey, type Kit } from './art.ts';
 import type { Look } from '../shared/deco.ts';
 import { mapLayout } from './theme-maps.ts';
 import { WORLD_MARGIN, worldView, type MapPieceInfo } from './village-map.ts';
@@ -104,6 +104,8 @@ export class BoardScene extends Phaser.Scene {
   private intro = 0;
 
   private statics: Phaser.GameObjects.GameObject[] = [];
+  /** 발판 물건(특수 칸 위에 선 붐힐 물건): 둥실거림과 전체 지도에서 키우기는 update() 에서 */
+  private pads: { im: Phaser.GameObjects.Image; sh: Phaser.GameObjects.Ellipse; y: number; s: number; phase: number }[] = [];
   private tokens: Token[] = [];
   private traps = new Map<number, Phaser.GameObjects.Container>();
   /** 속성 깃발(1:1 대결): 칸 → 깃발 그림(차지한 편의 색) */
@@ -188,6 +190,7 @@ export class BoardScene extends Phaser.Scene {
 
   update(time: number, delta: number): void {
     this.updateCamera(Math.min(delta, 100));
+    this.bobPads(time);
     const tk = this.tokens[this.turnSeat];
     if (!tk || this.view.phase === 'ended') { this.marker.setVisible(false); return; }
     const bounce = Math.sin(time / 180) * this.cell * 0.08;
@@ -350,6 +353,7 @@ export class BoardScene extends Phaser.Scene {
     // 칸 표시
     const mg = this.keep(this.add.graphics().setDepth(D.mark));
     for (const t of this.board.tiles) this.drawMark(mg, t);
+    this.buildPadObjects();
     for (const c of this.flagMarks.values()) c.destroy();
     this.flagMarks.clear();
     this.syncFlags(this.view.flags ?? []);
@@ -546,7 +550,50 @@ export class BoardScene extends Phaser.Scene {
     return true;
   }
 
+  /** 이 칸에 세울 발판 물건의 그림 키(그림이 없거나 특수 칸이 아니면 null: 칸 안 표시를 그린다) */
+  private padOf(t: Tile): string | null {
+    if (!this.art || !isPadType(t.type)) return null;
+    const key = padKey(t.type);
+    return this.textures.exists(key) ? key : null;
+  }
+
+  /**
+   * 발판 물건: 특수 칸의 색 판 위에 붐힐 물건을 세운다(칸 안 작은 표시 대신). 발 밑에 그림자.
+   * 물풍선 함정(fy+0.2)·말(fy+0.5)보다 뒤, 아래 칸의 물건보다는 앞
+   */
+  private buildPadObjects(): void {
+    const { cell } = this;
+    this.pads = [];
+    for (const t of this.board.tiles) {
+      const key = this.padOf(t);
+      if (!key) continue;
+      this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+      const x = this.cx(t);
+      const y = this.cy(t) + cell * 0.12;
+      const depth = this.fy(t) + 0.1;
+      const sh = this.keep(this.add.ellipse(x, y - 1, cell * 0.5, cell * 0.14, 0x000000, 0.28).setDepth(depth - 0.01));
+      const im = this.keep(this.add.image(x, y, key).setOrigin(0.5, 1).setDepth(depth));
+      // 보물함은 키가 커 보이게 조금 더 크게
+      const s = (cell * (t.type === 'bless' ? 0.9 : 0.76)) / im.height;
+      im.setScale(s);
+      this.pads.push({ im, sh, y, s, phase: t.id * 0.9 });
+    }
+  }
+
+  /** 발판 물건이 위아래로 둥실거린다. 멀리서 볼 때(전체 지도·처음 판 보기)는 크게(최대 1.5배) */
+  private bobPads(time: number): void {
+    if (!this.pads.length) return;
+    const z = this.cameras.main.zoom;
+    const grow = z < 1 ? Math.min(1.5, 2 - z) : 1;
+    const amp = this.cell * 0.03;
+    for (const p of this.pads) {
+      p.im.setScale(p.s * grow).setY(p.y - amp * (1 - Math.cos(time / 260 + p.phase)));
+      p.sh.setScale(grow);
+    }
+  }
+
   private drawMark(g: Phaser.GameObjects.Graphics, t: Tile): void {
+    if (this.padOf(t)) return;
     const { cell } = this;
     const x = this.cx(t);
     const y = this.cy(t);
